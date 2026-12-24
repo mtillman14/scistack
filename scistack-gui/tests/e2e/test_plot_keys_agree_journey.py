@@ -31,6 +31,7 @@ from gui_e2e import require_playwright  # noqa: E402
 require_playwright()
 
 from gui_e2e import (  # noqa: E402,F401 (page is a fixture)
+    plot_reply,
     STEP_TIMEOUT_MS, board, figures_by, gui_server, key_saved, keys_tab, node, not_used, open_canvas, open_keys_window, page,
     screenshot, seed, stored_keys, type_and_save, unuse_key, use_key,
 )
@@ -160,12 +161,6 @@ def _body(response) -> dict:
 
 def _sent(response) -> dict:
     return json.loads(response.request.post_data or "{}").get("spec", {})
-
-
-def _resolving(page, needle: str = ""):
-    return page.expect_response(
-        lambda r: "/api/plot/resolve" in r.url and needle in (r.request.post_data or ""), timeout=STEP_TIMEOUT_MS
-    )
 
 
 MUSCLE = {"LHAM": "HAM", "RHAM": "HAM", "LRF": "RF", "RRF": "RF"}
@@ -341,7 +336,7 @@ def test_keys_are_made_in_one_window_and_a_plot_uses_the_projects(page, server):
     # Side is on the board now, not in "Not used".
     wait(page, "d.board.keys.includes('Side') && d.board.keys.includes('OnLeft') && d.notUsed.join() === 'Half'")
     keep = page.locator('[data-testid="where-key-keep"][data-key="OnLeft"]')
-    with _resolving(page, '"include":["Left"]') as resolved:
+    with plot_reply(page, '"include":["Left"]') as resolved:
         keep.select_option("true")
     _body(resolved.value)
     assert _sent(resolved.value)["filters"] == [{"column": "OnLeft", "include": ["Left"]}]
@@ -350,7 +345,7 @@ def test_keys_are_made_in_one_window_and_a_plot_uses_the_projects(page, server):
     keys_tab(dialog, "where")
     # Renamed in the window: the plot's filter named the old outcome and
     # would keep no row, so it is dropped (every row again).
-    with _resolving(page, '"filters":[]') as resolved:
+    with plot_reply(page, '"filters":[]') as resolved:
         type_and_save(page, dialog.get_by_test_id("derived-key-true"), "Port")
     _body(resolved.value)
     page.get_by_test_id("derived-keys-close").click()

@@ -45,6 +45,7 @@ from gui_e2e import require_playwright  # noqa: E402
 require_playwright()
 
 from gui_e2e import (  # noqa: E402,F401 (page is a fixture)
+    plot_reply,
     STEP_TIMEOUT_MS, board, board_move, figures_by, gui_server, make_key, node, open_canvas, page, screenshot, seed, server_log_lines,
     stored_keys, unuse_key, use_key,
 )
@@ -184,12 +185,6 @@ def _sent(response) -> dict:
     return json.loads(response.request.post_data or "{}").get("spec", {})
 
 
-def _resolving(page, needle: str = ""):
-    return page.expect_response(
-        lambda r: "/api/plot/resolve" in r.url and needle in (r.request.post_data or ""), timeout=STEP_TIMEOUT_MS
-    )
-
-
 MUSCLE_SIDE = {"LHAM": "L", "RHAM": "R"}
 
 
@@ -282,7 +277,7 @@ def test_a_panel_per_column_painted_ipsi_or_contra(page, server):
     assert on_board["counts"]["panel"] == "2 panels per figure", on_board["counts"]
     assert on_board["counts"]["mark"] == "1 line per panel", on_board["counts"]
     if page.evaluate(DOM)["colourBy"] != "key:IpsiContra":
-        with _resolving(page, '"colour_by":"IpsiContra"') as resolved:
+        with plot_reply(page, '"colour_by":"IpsiContra"') as resolved:
             page.get_by_test_id("layer-colour-by").select_option("key:IpsiContra")
         _body(resolved.value)
     drawn = "d.figures.length === 1 && d.figures[0].traces.filter(t => t.hover).length === 2"

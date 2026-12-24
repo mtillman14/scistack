@@ -26,7 +26,7 @@ from gui_e2e import require_playwright  # noqa: E402
 
 require_playwright()
 
-from gui_e2e import BOARD_JS, STEP_TIMEOUT_MS, board, board_move, gui_server, node, open_canvas, page, screenshot, seed  # noqa: E402,F401 (page is a fixture)
+from gui_e2e import BOARD_JS, STEP_TIMEOUT_MS, board, board_move, gui_server, node, open_canvas, page, screenshot, seed, plot_reply  # noqa: E402,F401 (page is a fixture)
 
 log = logging.getLogger(__name__)
 
@@ -175,7 +175,7 @@ def test_three_moves_reach_the_figure_and_each_says_what_it_will_draw(page, serv
     wait(page, "d.status.startsWith('trial → Separate panels: 2 figures × 3 panels × 2 lines, in every layer')")
     page.locator('[data-testid="board-row"][data-row="average"]').hover()
     wait(page, "d.status === 'trial → Averaged together: 2 figures × 1 panel × 2 lines, 3 records each.'")
-    with page.expect_response(lambda r: "/api/plot/resolve" in r.url, timeout=STEP_TIMEOUT_MS) as resolved:
+    with plot_reply(page) as resolved:
         page.locator('[data-testid="board-target"][data-row="average"]').click()
     sent = json.loads(resolved.value.request.post_data)["spec"]
     assert sent["figure_by"] == ["subject"] and sent["layers"][0]["group_by"] == ["subject", "session"], sent
@@ -198,7 +198,7 @@ def test_three_moves_reach_the_figure_and_each_says_what_it_will_draw(page, serv
 
     # (4) By drag and drop: session becomes a panel each, for every layer.
     chip = page.locator('[data-testid="board-chip"][data-key="session"]')
-    with page.expect_response(lambda r: "/api/plot/resolve" in r.url, timeout=STEP_TIMEOUT_MS) as resolved:
+    with plot_reply(page) as resolved:
         chip.drag_to(page.locator('[data-testid="board-row"][data-row="panel"]'))
     sent = json.loads(resolved.value.request.post_data)["spec"]
     assert sent["roles"] == {"session": "facet"}, (sent["roles"], sent["figure_by"])

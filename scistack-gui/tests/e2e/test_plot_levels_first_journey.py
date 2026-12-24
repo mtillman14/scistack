@@ -28,6 +28,7 @@ from gui_e2e import require_playwright  # noqa: E402
 require_playwright()
 
 from gui_e2e import (  # noqa: E402,F401 (page is a fixture)
+    plot_reply,
     BOARD_JS, GROUP_BY_JS, STEP_TIMEOUT_MS, board_move, board_nudge, figures_by, group_down_to, gui_server, make_key, rail_tab, node,
     open_canvas, page, screenshot, seed, stored_keys, unuse_key, use_key,
 )
@@ -304,12 +305,6 @@ def _counts(seen: dict) -> tuple[str, str]:
     return seen["board"]["counts"]["mark"], seen["board"]["counts"]["average"]
 
 
-def _resolving(page, needle: str = ""):
-    return page.expect_response(
-        lambda r: "/api/plot/resolve" in r.url and needle in (r.request.post_data or ""), timeout=STEP_TIMEOUT_MS
-    )
-
-
 def _bars(seen: dict) -> list[float]:
     return sorted(v for trace in seen["figure"]["traces"] if trace["type"] == "bar" for v in trace["y"])
 
@@ -355,7 +350,7 @@ def test_figure_level_first_then_a_blank_layer_its_data_its_type_and_its_level(p
     assert seen["inputs"] == [{"slot": "value", "text": "⋔ StepLength", "empty": False}]
 
     if seen["plotType"]["value"] != "bar":
-        with _resolving(page, '"kind":"bar"') as resolved:
+        with plot_reply(page, '"kind":"bar"') as resolved:
             page.get_by_test_id("layer-function").select_option("bar")
         _body(resolved.value)
     wait(page, "d.plotType.value === 'bar' && / bars? per panel$/.test(d.board.counts.mark)")
@@ -425,7 +420,7 @@ def test_figure_level_first_then_a_blank_layer_its_data_its_type_and_its_level(p
     # (4b) its Variable Variant: the layer takes the variable's name and a
     # plot type from the backend (the first layer's, since it can draw it).
     page.get_by_test_id("layer-input-value").click()
-    with _resolving(page, '"PeakTime"') as resolved:
+    with plot_reply(page, '"PeakTime"') as resolved:
         _pick(page, "PeakTime")
     _body(resolved.value)
     layers = _sent(resolved.value)["layers"]
@@ -483,7 +478,7 @@ def test_a_line_per_trial_or_its_mean_per_session_and_an_axis_line_as_a_plot_typ
     page.get_by_test_id("add-layer").click()
     wait(page, "d.settingsLayer === 'Layer' && d.inputs.length === 1 && d.inputs[0].empty")
     page.get_by_test_id("layer-input-value").click()
-    with _resolving(page, '"PeakTime"') as resolved:
+    with plot_reply(page, '"PeakTime"') as resolved:
         _pick(page, "PeakTime")
     # The select holds only its own value until the resolve's capabilities
     # arrive, so wait for the offer itself, not for the select being enabled
@@ -492,7 +487,7 @@ def test_a_line_per_trial_or_its_mean_per_session_and_an_axis_line_as_a_plot_typ
     seen = dom(page, server, "line-3-peak-added")
     axis = next(o for o in seen["plotType"]["options"] if o["value"] == "axis_line")
     assert axis["text"] == "Axis line (event marker)" and not axis["disabled"], axis
-    with _resolving(page, '"kind":"axis_line"') as resolved:
+    with plot_reply(page, '"kind":"axis_line"') as resolved:
         page.get_by_test_id("layer-function").select_option("axis_line")
     body = _body(resolved.value)
     shapes = body["figures"][0]["figure"]["layout"].get("shapes", [])
@@ -553,12 +548,12 @@ def test_group_by_splits_within_a_panel_or_between_panels_in_any_order(page, ser
     grid = page.get_by_test_id("rail-group-Figure").get_by_test_id("panel-grid")
     grid.wait_for(timeout=STEP_TIMEOUT_MS)
     assert page.get_by_test_id("panel-grid").count() == 1, "one panel grid in the rail"
-    with _resolving(page, '"n_cols":1') as resolved:
+    with plot_reply(page, '"n_cols":1') as resolved:
         grid.get_by_label("N columns").fill("1")
         grid.get_by_label("N columns").press("Enter")
     _body(resolved.value)
     log.info("[panels] one column sent: %s", _sent(resolved.value).get("facet"))
-    with _resolving(page) as resolved:
+    with plot_reply(page) as resolved:
         grid.get_by_label("N columns").fill("")
         grid.get_by_label("N columns").press("Enter")
     assert not (_sent(resolved.value).get("facet") or {}).get("n_cols"), "cleared: the grid is automatic again"
@@ -646,7 +641,7 @@ def test_a_figure_per_session_holds_every_subject_whatever_the_key_order(page, s
     assert _sent(resolved)["figure_by"] == ["subject", "session"] and _body(resolved)["figure_count"] == 4
     wait(page, "d.board.rows.figure.join() === 'subject,session'")
     if page.evaluate(DOM)["plotType"]["value"] != "bar":
-        with _resolving(page, '"kind":"bar"'):
+        with plot_reply(page, '"kind":"bar"'):
             page.get_by_test_id("layer-function").select_option("bar")
 
     # One figure per session, every subject in it: subject leaves the figures.
@@ -669,6 +664,57 @@ def test_a_figure_per_session_holds_every_subject_whatever_the_key_order(page, s
     assert page.smoke_errors == [], page.smoke_errors
 
 
+#: The canvas nodes that are not wholly inside the canvas, by label.
+OUTSIDE = """() => {
+  const pane = document.querySelector('.react-flow').getBoundingClientRect()
+  return [...document.querySelectorAll('.react-flow__node')].filter(n => {
+    const b = n.getBoundingClientRect()
+    return b.left < pane.left || b.right > pane.right || b.top < pane.top || b.bottom > pane.bottom
+  }).map(n => n.innerText.split('\\n')[0])
+}"""
+
+
+@pytest.mark.parametrize("slowdown", [1, 6, 20])
+def test_the_canvas_opens_with_every_node_in_view_on_a_slow_machine(page, server, slowdown):
+    """The first fit ran after a fixed 50 ms. On a busy machine only some nodes
+    were measured by then, so it zoomed in on those and left ``Emg`` under the
+    side panel (v0.4.87's CI run)."""
+    page.context.new_cdp_session(page).send("Emulation.setCPUThrottlingRate", {"rate": slowdown})
+    open_canvas(page, server)
+    screenshot(page, server, f"levels-fit-{slowdown}")
+    outside = page.evaluate(OUTSIDE)
+    assert outside == [], outside
+    assert page.smoke_errors == [], page.smoke_errors
+
+
+def test_a_late_redraw_is_not_taken_for_the_reply_to_a_move(page, server):
+    """The redraw that follows a resize is held until the next move's request
+    is out, so its reply is always the first to arrive (``plot_reply``)."""
+    _open(page, server, "Emg")
+    figures = page.evaluate(DOM)["board"]["rows"]["figure"]
+    assert len(figures) == 3, figures
+    board_move(page, figures[1], "mark")
+
+    held = []
+
+    def hold(route):
+        if json.loads(route.request.post_data or "{}").get("reuse_resolved"):
+            held.append(route)
+            return
+        late = [old.fetch() for old in held]
+        for old, reply in zip(held, late):
+            old.fulfill(response=reply)
+        held.clear()
+        route.continue_()
+
+    page.route("**/api/plot/resolve", hold)
+    with page.expect_request(lambda r: "reuse_resolved" in (r.post_data or "")):
+        page.set_viewport_size({"width": 1150, "height": 700})
+    resolved = board_move(page, figures[2], "mark")
+    assert _sent(resolved)["figure_by"] == [figures[0]], _sent(resolved)["figure_by"]
+    page.unroute("**/api/plot/resolve")
+
+
 def test_columns_are_chosen_beside_the_variable_and_a_level_the_data_lacks_is_greyed(page, server):
     _open(page, server, "Emg")
     resolved = figures_by(page, ["subject"])
@@ -682,7 +728,7 @@ def test_columns_are_chosen_beside_the_variable_and_a_level_the_data_lacks_is_gr
     # (1b) the columns are picked right under the Variable Variant.
     page.get_by_test_id("layer-columns-summary-value").click()
     wait(page, "d.columns.length === 3 && d.columns.every(c => c[1])")
-    with _resolving(page, '"columns":["RHAM","LMG"]') as resolved:
+    with plot_reply(page, '"columns":["RHAM","LMG"]') as resolved:
         page.locator('[data-testid="layer-column"][data-column="RTA"]').uncheck()
     _body(resolved.value)
     wait(page, "d.columnsSummary === 'Columns: 2 of 3 (RHAM, LMG)'")
@@ -692,7 +738,7 @@ def test_columns_are_chosen_beside_the_variable_and_a_level_the_data_lacks_is_gr
     assert seen["figure"]["panels"] * 3 == panels_before * 2, (seen["figure"]["panels"], panels_before)
     assert seen["inputs"] == [{"slot": "value", "text": "⋔ Emg", "empty": False}]
 
-    with _resolving(page) as resolved:
+    with plot_reply(page) as resolved:
         page.get_by_test_id("layer-columns-only").click()
     assert "columns" not in _sent(resolved.value)["layers"][0]["slots"]["value"]
     wait(page, "d.columnsSummary === 'Columns: all 3'")
@@ -726,7 +772,7 @@ def test_a_stored_variable_is_a_key_like_a_schema_key_reordered_in_its_row(page,
     _figures(page, [], 1)
     wait(page, "d.plotType")
     if page.evaluate(DOM)["plotType"]["value"] != "bar":
-        with _resolving(page, '"kind":"bar"'):
+        with plot_reply(page, '"kind":"bar"'):
             page.get_by_test_id("layer-function").select_option("bar")
     # A bar per subject and session, the mean of its trials (a bar's own
     # default, said on the board: leaving the figures made every key a bar).
@@ -827,7 +873,7 @@ def test_a_chip_dropped_on_another_of_its_row_goes_before_it(page, server):
     chips = '[data-testid="board-chip"][data-row="figure"]'
     assert page.locator(chips).evaluate_all("els => els.map(el => [el.dataset.key, el.draggable])") == [["subject", True], ["session", True]]
 
-    with _resolving(page, '"figure_by":["session","subject"]') as resolved:
+    with plot_reply(page, '"figure_by":["session","subject"]') as resolved:
         page.locator(f'{chips}[data-key="session"]').drag_to(page.locator(f'{chips}[data-key="subject"]'))
     assert _body(resolved.value)["figure_count"] == 4, "the same figures, in another order"
     wait(page, "d.board.rows.figure.join() === 'session,subject' && d.keyOrder.join() === 'session,subject,trial'")
@@ -835,7 +881,7 @@ def test_a_chip_dropped_on_another_of_its_row_goes_before_it(page, server):
     assert seen["board"]["counts"]["figure"] == "4 figures"
 
     # And back: subject dropped on session goes before it again.
-    with _resolving(page, '"figure_by":["subject","session"]') as resolved:
+    with plot_reply(page, '"figure_by":["subject","session"]') as resolved:
         page.locator(f'{chips}[data-key="subject"]').drag_to(page.locator(f'{chips}[data-key="session"]'))
     _body(resolved.value)
     wait(page, "d.board.rows.figure.join() === 'subject,session'")
@@ -853,7 +899,7 @@ def test_a_layer_is_coloured_by_a_key_its_group_by_leaves_out(page, server):
     placed = _figures(page, [], 1)
     wait(page, "d.plotType")
     if page.evaluate(DOM)["plotType"]["value"] != "bar":
-        with _resolving(page, '"kind":"bar"'):
+        with plot_reply(page, '"kind":"bar"'):
             page.get_by_test_id("layer-function").select_option("bar")
     wait(page, "d.level && d.colourBy")
     resolved = group_down_to(page, "subject")
@@ -871,7 +917,7 @@ def test_a_layer_is_coloured_by_a_key_its_group_by_leaves_out(page, server):
     keys = [o["value"] for o in seen["colourBy"]["options"] if o["value"].startswith("key:")]
     assert keys == ["key:subject", "key:session", "key:trial"], seen["colourBy"]["options"]
 
-    with _resolving(page, '"colour_by":"session"') as resolved:
+    with plot_reply(page, '"colour_by":"session"') as resolved:
         rail_tab(page, "layers")
         page.get_by_test_id("layer-colour-by").select_option("key:session")
     log.info("[levels] colour by sent: %s", json.dumps(_sent(resolved.value)))
@@ -891,7 +937,7 @@ def test_a_layer_is_coloured_by_a_key_its_group_by_leaves_out(page, server):
     # One click moves the colour key to "Separate bars": now it splits AND paints.
     tick = page.get_by_test_id("board-unpainted-fix")
     assert tick.text_content().strip() == "Move it to Separate bars"
-    with _resolving(page, '"group_by"') as resolved:
+    with plot_reply(page, '"group_by"') as resolved:
         tick.click()
     _body(resolved.value)
     assert _sent(resolved.value)["layers"][0]["group_by"] == ["subject", "session"]
@@ -905,7 +951,7 @@ def test_a_layer_is_coloured_by_a_key_its_group_by_leaves_out(page, server):
     assert _counts(seen) == ("4 bars per panel", "3 records per bar")
     assert page.get_by_test_id("board-unpainted").count() == 0
     # Back to no colour of its own: the same four bars, the Group by kept.
-    with _resolving(page) as resolved:
+    with plot_reply(page) as resolved:
         rail_tab(page, "layers")
         page.get_by_test_id("layer-colour-by").select_option("")
     assert "colour_by" not in _sent(resolved.value)["layers"][0]

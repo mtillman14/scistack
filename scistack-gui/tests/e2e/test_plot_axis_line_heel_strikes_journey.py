@@ -26,7 +26,7 @@ from gui_e2e import require_playwright  # noqa: E402
 
 require_playwright()
 
-from gui_e2e import STEP_TIMEOUT_MS, board_move, figures_by, gui_server, make_key, node, open_canvas, page, screenshot, seed, use_key  # noqa: E402,F401 (page is a fixture)
+from gui_e2e import STEP_TIMEOUT_MS, board_move, figures_by, gui_server, make_key, node, open_canvas, page, screenshot, seed, use_key, plot_reply  # noqa: E402,F401 (page is a fixture)
 
 log = logging.getLogger(__name__)
 
@@ -204,12 +204,6 @@ def _sent(response) -> dict:
     return json.loads(response.request.post_data or "{}").get("spec", {})
 
 
-def _resolving(page, needle: str = ""):
-    return page.expect_response(
-        lambda r: "/api/plot/resolve" in r.url and needle in (r.request.post_data or ""), timeout=STEP_TIMEOUT_MS
-    )
-
-
 def _figure_per_trial(page) -> None:
     """One figure per subject x trial: on the key board, ``subject`` and
     ``trial`` in "Separate figures" and nothing else there."""
@@ -243,7 +237,7 @@ def test_heel_strikes_per_cycle_on_a_trials_trace_coloured_by_side(page, server)
     picker.wait_for(state="detached", timeout=STEP_TIMEOUT_MS)
     wait(page, "d.settingsLayer === 'Segmented' && d.plotType && d.plotType.options.some(o => o.value === 'axis_line')")
     dom(page, server, "1-segmented-added")
-    with _resolving(page, '"kind":"axis_line"') as resolved:
+    with plot_reply(page, '"kind":"axis_line"') as resolved:
         page.get_by_test_id("layer-function").select_option("axis_line")
     _body(resolved.value)
 
@@ -256,7 +250,7 @@ def test_heel_strikes_per_cycle_on_a_trials_trace_coloured_by_side(page, server)
 
     # The Columns fold is on an axis line too: keep startHSidx only.
     page.get_by_test_id("layer-columns-summary-value").click()
-    with _resolving(page, '"columns":["startHSidx"]') as resolved:
+    with plot_reply(page, '"columns":["startHSidx"]') as resolved:
         page.locator('[data-testid="layer-column"][data-column="segment"]').uncheck()
     _body(resolved.value)
 
@@ -280,7 +274,7 @@ def test_heel_strikes_per_cycle_on_a_trials_trace_coloured_by_side(page, server)
     assert keys == ["subject", "trial", "cycle"], keys
     own = [o for o in seen["colourBy"]["options"] if o["group"] == "Columns of Segmented"]
     assert [o["text"] for o in own] == ["Segmented.Side (2)"], own
-    with _resolving(page, '"colour_by"') as resolved:
+    with plot_reply(page, '"colour_by"') as resolved:
         page.get_by_test_id("layer-colour-by").select_option(own[0]["value"])
     sent = _sent(resolved.value)
     line = next(layer for layer in sent["layers"] if layer["kind"] == "axis_line")
@@ -300,7 +294,7 @@ def test_heel_strikes_per_cycle_on_a_trials_trace_coloured_by_side(page, server)
     assert seen["colourByError"] is None
 
     # Back to the trace's colour: one colour again, no legend entry left.
-    with _resolving(page) as resolved:
+    with plot_reply(page) as resolved:
         page.get_by_test_id("layer-colour-by").select_option("")
     assert "colour_by" not in next(l for l in _sent(resolved.value)["layers"] if l["kind"] == "axis_line")
     wait(page, "d.figure && new Set(d.figure.lines.map(l => l.colour)).size === 1 && d.figure.legend.length === 0")
@@ -330,7 +324,7 @@ def test_where_the_muscle_is_on_is_shaded_across_the_trace(page, server):
     picker.get_by_role("button", name="Apply").click()
     picker.wait_for(state="detached", timeout=STEP_TIMEOUT_MS)
     wait(page, "d.settingsLayer === 'Burst' && d.plotType && d.plotType.options.some(o => o.value === 'axis_line')")
-    with _resolving(page, '"kind":"axis_line"') as resolved:
+    with plot_reply(page, '"kind":"axis_line"') as resolved:
         page.get_by_test_id("layer-function").select_option("axis_line")
     _body(resolved.value)
     wait(page, "d.span && d.figure && d.figure.lines.length > 0")
@@ -338,7 +332,7 @@ def test_where_the_muscle_is_on_is_shaded_across_the_trace(page, server):
     assert seen["span"]["value"] == "" and seen["span"]["text"] == "Lines"
     assert seen["figure"]["spans"] == [], "lines first: a line at each value"
 
-    with _resolving(page, '"span":"mask"') as resolved:
+    with plot_reply(page, '"span":"mask"') as resolved:
         page.get_by_test_id("layer-span").select_option("mask")
     _body(resolved.value)
     wait(page, "d.span.value === 'mask' && d.figure && d.figure.spans.length === 1 && d.figure.lines.length === 0")
@@ -351,14 +345,14 @@ def test_where_the_muscle_is_on_is_shaded_across_the_trace(page, server):
     assert not seen["notes"], seen["notes"]
 
     # The layer's own colour paints the region.
-    with _resolving(page, '"colour":"#ff0000"') as resolved:
+    with plot_reply(page, '"colour":"#ff0000"') as resolved:
         page.get_by_test_id("layer-colour").fill("#ff0000")
     _body(resolved.value)
     wait(page, "d.figure && d.figure.spans.length === 1 && d.figure.spans[0].fill === '#ff0000'")
     dom(page, server, "span-3-red")
 
     # Back to lines: no region left.
-    with _resolving(page) as resolved:
+    with plot_reply(page) as resolved:
         page.get_by_test_id("layer-span").select_option("")
     assert "span" not in next(l for l in _sent(resolved.value)["layers"] if l["kind"] == "axis_line")
     wait(page, "d.figure && d.figure.spans.length === 0 && d.figure.lines.length > 0")
@@ -418,7 +412,7 @@ def test_keys_read_from_column_names_make_a_figure_per_joint_coloured_by_side(pa
     else:
         raise AssertionError(f"the layer's rows never settled on Side alone: {page.evaluate(DOM)['groupBy']}")
     assert dict(page.evaluate(DOM)["groupBy"]).get("Side") is True
-    with _resolving(page, '"colour_by":"Side"') as resolved:
+    with plot_reply(page, '"colour_by":"Side"') as resolved:
         page.get_by_test_id("layer-colour-by").select_option(label="Side")
     sent = _sent(resolved.value)
     _body(resolved.value)

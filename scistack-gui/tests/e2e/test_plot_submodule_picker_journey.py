@@ -30,6 +30,7 @@ from gui_e2e import require_playwright  # noqa: E402
 require_playwright()
 
 from gui_e2e import (  # noqa: E402,F401 (page is a fixture)
+    plot_reply,
     STEP_TIMEOUT_MS,
     api_get,
     api_post,
@@ -250,7 +251,7 @@ def test_the_picker_opens_a_submodule(page, server):
     page.get_by_test_id("dag-picker-breadcrumb").wait_for(state="detached", timeout=STEP_TIMEOUT_MS)
     dom = picker_dom(page, server, "4-back-on-main", SUBMODULE, axis_on="cutoff")
     assert dom["nodes"]["cutoff"]["levels"] == {"5": False, "10": True}, "the choice survives leaving the submodule"
-    with page.expect_response(lambda r: "/api/plot/resolve" in r.url, timeout=STEP_TIMEOUT_MS) as resolved:
+    with plot_reply(page) as resolved:
         page.get_by_role("button", name="Apply").click()
     sent = json.loads(resolved.value.request.post_data)
     slots = [slot for layer in sent["spec"]["layers"] for slot in (layer.get("slots") or {}).values()]

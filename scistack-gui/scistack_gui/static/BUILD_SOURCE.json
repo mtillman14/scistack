@@ -1,7 +1,7 @@
 {
- "hash": "b0e28a009ab156480ffe6b42069a8aaf8d8399a99f59ce2efffd2132d5f1e90e",
+ "hash": "60a22111bf0bcac8f59701922179483239aae7a808b129be4b0ee2160e630898",
  "target": "standalone",
- "commit": "19cda3d7-dirty",
+ "commit": "ffe83689-dirty",
  "files": {
   "index.html": "def2c28bc82b23c78a7f8b53d99fb075e6eee60bcafbbf819206367f858bfa8e",
   "package-lock.json": "4ea35c82e162a9399f34ac6eff1d2ef4abe8529c80e31f6671664c825ede5a2c",
@@ -22,7 +22,7 @@
   "src/components/DAG/OptionalArgumentPicker.tsx": "070d360a96bee2776f39a99185e7634d8b964f67e9c19fdb4fb0420830531385",
   "src/components/DAG/ParameterNode.tsx": "3f3c3c810add502f3e7fb8a37afc288d5741ea804c0abf7dee7ee7165e9aa10d",
   "src/components/DAG/PathInputNode.tsx": "1163afe049ec04bcbda2eee162d76a7cc353d860bc8e15eeb11de812e197be2d",
-  "src/components/DAG/PipelineDAG.tsx": "8296ae254351cc32b4fe11f69c29cba8e2574188cd382c0c23597ce31d050ca5",
+  "src/components/DAG/PipelineDAG.tsx": "b69b070507fbf3467d6e13c04896bc762c5b562447590930d92b71b525cb6355",
   "src/components/DAG/PipelineNode.tsx": "6e18762dd2cf2156ef4e59801e1926d0a54867bc71e1ed5f2025df157269aa6c",
   "src/components/DAG/PortNode.tsx": "1df97f35e6073cd7ad58fcdc94bfb3389aec5439714d8a62e74a02a79605f351",
   "src/components/DAG/SchemaKeysButton.tsx": "14f8ac516dafbd3496d9182fe93df96fcab73a4fb75798a092546598d013f714",
@@ -30,6 +30,7 @@
   "src/components/DAG/WhereChips.tsx": "224c3d0fd0d62bea0a6c6d298f91fb2752d06ad651878c5210613fdfd9517701",
   "src/components/DAG/canvasRefreshLog.ts": "99d2c1585c45111c0d6a5b3df3f8fddfc213b66d47c6d7d4c46bc309a9dd9cc8",
   "src/components/DAG/columnChipTitle.ts": "0ea259a9dd307af9a968fe33797a3f5027f43f540c44019dddafb1d94c92a0c6",
+  "src/components/DAG/fitWhenMeasured.ts": "cc1de4d5c2d184d03e1c288d6eefd64d17e0ab208db0f2a9e3eb933049f870e6",
   "src/components/DAG/followSelection.ts": "75aa8e0252ef37d7361840c49472d1e2c7579ce14fbb398c5e3d17419f2eb4b8",
   "src/components/DAG/glueConsumers.ts": "8e8b56e92bfa42269996963fbbbc641e8f0a2cb2245df53910b987b28b8daa7f",
   "src/components/DAG/glueHandles.ts": "9bd2e4f499e537f26652b49b6c4f17f04020e79090a6d6a7e2df03d477bc0fa5",

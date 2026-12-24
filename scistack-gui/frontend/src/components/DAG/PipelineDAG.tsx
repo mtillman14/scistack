@@ -14,6 +14,7 @@
  */
 
 import { followSelection } from './followSelection'
+import { allMeasured } from './fitWhenMeasured'
 import { showMessage, askConfirm, askText } from '../dialogs'
 import { useEffect, useLayoutEffect, useCallback, useMemo, useRef, useState } from 'react'
 import {
@@ -149,6 +150,8 @@ export default function PipelineDAG() {
   const { openStep, view: stepView } = useStepView()
   const { clipboard, setClipboard } = useClipboard()
   const isFirstLoad = useRef(true)
+  // A load that wants the viewport fitted, until its nodes have sizes.
+  const fitWanted = useRef(false)
   // Last mouse position over the canvas (screen coords) — Cmd/Ctrl+V has
   // no drop point of its own, so it pastes wherever the cursor currently
   // is, same idea as the existing drag-and-drop's screenToFlowPosition use.
@@ -374,11 +377,19 @@ export default function PipelineDAG() {
     // Fit the viewport on the very first load and on every scope switch.
     if (isFirstLoad.current || scopeChanged) {
       isFirstLoad.current = false
-      // Small delay so React Flow has rendered the nodes before fitting.
-      setTimeout(() => fitView({ padding: 0.2 }), 50)
+      // An empty canvas has nothing to fit: left wanted, the first node dropped
+      // on it would jump the view.
+      fitWanted.current = initialised.length > 0
     }
 
-  }, [setNodes, setEdges, fitView, currentScope, getDirtyPatch])
+  }, [setNodes, setEdges, currentScope, getDirtyPatch])
+
+  useEffect(() => {
+    if (!fitWanted.current || !allMeasured(nodes)) return
+    fitWanted.current = false
+    console.info(`[canvas] fitted to ${nodes.length} nodes`)
+    void fitView({ padding: 0.2 })
+  }, [nodes, fitView])
 
   // One refresh out at a time, one more waiting (latestOnly.ts): quick tab
   // switches and dag_updated bursts used to send a get_pipeline each. The
@@ -618,10 +629,13 @@ export default function PipelineDAG() {
       .then(() => {
         setExtractDraft({ open: false, name: '', error: '' })
         setSelectedIds([])
+        // Deselect on the canvas too. The box around a selection takes every
+        // click inside it, and the new submodule lands inside this one.
+        setNodes(prev => prev.map(n => (n.selected ? { ...n, selected: false } : n)))
         bumpGraph()
       })
       .catch(err => setExtractDraft(d => ({ ...d, error: (err as Error).message })))
-  }, [extractDraft.name, selectedIds, currentScope, bumpGraph])
+  }, [extractDraft.name, selectedIds, currentScope, bumpGraph, setNodes])
 
   // Double-click a pipeline node → descend into the child scope (push the
   // navigation crumb; the crumb carries the binding so the breadcrumb can

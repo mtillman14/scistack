@@ -38,6 +38,7 @@ from gui_e2e import require_playwright  # noqa: E402
 require_playwright()
 
 from gui_e2e import (  # noqa: E402,F401 (page is a fixture)
+    plot_reply,
     STEP_TIMEOUT_MS, board, board_move, figures_by, gui_server, key_saved, keys_tab, make_key, node, open_canvas, open_keys_window,
     page, screenshot, seed, server_log_lines, stored_keys, type_and_save, unuse_key, use_key,
 )
@@ -168,12 +169,6 @@ def _sent(response) -> dict:
     return json.loads(response.request.post_data or "{}").get("spec", {})
 
 
-def _resolving(page, needle: str = ""):
-    return page.expect_response(
-        lambda r: "/api/plot/resolve" in r.url and needle in (r.request.post_data or ""), timeout=STEP_TIMEOUT_MS
-    )
-
-
 MUSCLE = {"LHAM": "HAM", "RHAM": "HAM"}
 MUSCLE_SIDE = {"LHAM": "L", "RHAM": "R"}
 
@@ -224,7 +219,7 @@ def test_each_muscle_on_its_own_legs_cycles_is_a_where_key_and_one_select(page, 
     seen = board(page)
     assert seen["rows"]["figure"] == ["Muscle"] and seen["rows"]["mark"] == ["MuscleSide"] and seen["rows"]["panel"] == [], seen
     if page.evaluate(DOM)["colourBy"] != "key:MuscleSide":
-        with _resolving(page, '"colour_by":"MuscleSide"') as resolved:
+        with plot_reply(page, '"colour_by":"MuscleSide"') as resolved:
             page.get_by_test_id("layer-colour-by").select_option("key:MuscleSide")
         _body(resolved.value)
     wait(page, f"{LINES} === '[6,7]'")
@@ -285,7 +280,7 @@ def test_each_muscle_on_its_own_legs_cycles_is_a_where_key_and_one_select(page, 
 
     # "Only where": each muscle on its own leg's cycles, in one select.
     keep = page.locator('[data-testid="where-key-keep"][data-key="OwnLeg"]')
-    with _resolving(page, '"include":["True"]') as resolved:
+    with plot_reply(page, '"include":["True"]') as resolved:
         keep.select_option("true")
     _body(resolved.value)
     assert _sent(resolved.value)["filters"] == [{"column": "OwnLeg", "include": ["True"]}]
@@ -299,7 +294,7 @@ def test_each_muscle_on_its_own_legs_cycles_is_a_where_key_and_one_select(page, 
     _says(page, "Only where: OwnLeg = True")
 
     # The other outcome: each muscle on the other leg's cycles.
-    with _resolving(page, '"include":["False"]') as resolved:
+    with plot_reply(page, '"include":["False"]') as resolved:
         keep.select_option("false")
     _body(resolved.value)
     wait(page, f"{LINES} === '[11,2]'")
@@ -323,18 +318,18 @@ def test_each_muscle_on_its_own_legs_cycles_is_a_where_key_and_one_select(page, 
     wait(page, "d.dialogError && d.dialogError.includes('nothing')")
     assert stored_keys(server)["OwnLeg"]["formula"] == "MuscleSide == side", "a refused formula is not stored"
     # An outcome renamed: the plot's filter named the old one, so it is dropped.
-    with _resolving(page, '"filters":[]') as resolved:
+    with plot_reply(page, '"filters":[]') as resolved:
         type_and_save(page, dialog.get_by_test_id("derived-key-false"), "Contra")
     _body(resolved.value)
     page.get_by_test_id("derived-keys-close").click()
     wait(page, f"{LINES} === '[6,7]' && d.keep.OwnLeg === ''")
     assert "Only where:" not in page.inner_text("body"), "no caption while every row is plotted"
-    with _resolving(page, '"include":["Contra"]') as resolved:
+    with plot_reply(page, '"include":["Contra"]') as resolved:
         keep.select_option("false")
     _body(resolved.value)
     wait(page, f"{LINES} === '[11,2]'")
     _says(page, "Only where: OwnLeg = Contra")
-    with _resolving(page, '"filters":[]') as resolved:
+    with plot_reply(page, '"filters":[]') as resolved:
         keep.select_option("")
     _body(resolved.value)
     wait(page, f"{LINES} === '[6,7]'")
@@ -342,7 +337,7 @@ def test_each_muscle_on_its_own_legs_cycles_is_a_where_key_and_one_select(page, 
     # --- ONE layer's rows ("Rows", on the key board's layer half) --------------
     assert board(page)["layer"] == "EmgNorm", board(page)
     rows = page.locator('[data-testid="layer-rows-keep"][data-key="OwnLeg"]')
-    with _resolving(page, '"where"') as resolved:
+    with plot_reply(page, '"where"') as resolved:
         rows.select_option("true")
     _body(resolved.value)
     sent = _sent(resolved.value)
@@ -350,14 +345,14 @@ def test_each_muscle_on_its_own_legs_cycles_is_a_where_key_and_one_select(page, 
     assert sent["filters"] == [], "the layer's own filter is not the figure's"
     wait(page, f"{LINES} === '[1,12]'")
     _says(page, "Only where: EmgNorm: OwnLeg = True")
-    with _resolving(page) as resolved:
+    with plot_reply(page) as resolved:
         rows.select_option("")
     _body(resolved.value)
     assert "where" not in _sent(resolved.value)["layers"][0]
     wait(page, f"{LINES} === '[6,7]'")
 
     # --- back to "Not used": the plot lets go of it, the project keeps it ------
-    with _resolving(page, '"include":["True"]') as resolved:
+    with plot_reply(page, '"include":["True"]') as resolved:
         keep.select_option("true")
     _body(resolved.value)
     gone = unuse_key(page, "OwnLeg")

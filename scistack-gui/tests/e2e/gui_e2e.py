@@ -141,6 +141,14 @@ def make_page():
         pg.on("request", lambda r: out.add(r) if _canvas(r) else None)
         pg.on("requestfinished", lambda r: out.discard(r))
         pg.on("requestfailed", lambda r: out.discard(r))
+        # The last plot asked for (plot_reply).
+        pg.smoke_plot_asked = None  # type: ignore[attr-defined]
+
+        def _on_plot(r) -> None:
+            if "/api/plot/resolve" in r.url:
+                pg.smoke_plot_asked = _plot_spec(r)  # type: ignore[attr-defined]
+
+        pg.on("request", _on_plot)
         try:
             yield pg
         finally:
@@ -634,6 +642,28 @@ GROUP_BY_JS = """(() => {
 })()""".replace("__BOARD__", BOARD_JS)
 
 
+def _plot_spec(request) -> dict:
+    return json.loads(request.post_data or "{}").get("spec", {})
+
+
+def plot_reply(page, needle: str = ""):
+    """Expect the ``/api/plot/resolve`` response to what the block does: the
+    first for a plot that differs from the last one asked for before it (and
+    whose request holds ``needle``).
+
+    Plot Studio asks for the SAME plot again some 300 ms after its area changes
+    size (``reuse_resolved``), which a move on the board can cause. On a slow
+    machine that reply lands during the next action, and "any resolve" took it
+    for the new one (CI v0.4.87: figure_level 'trial', not 'subject')."""
+    before = page.smoke_plot_asked
+    return page.expect_response(
+        lambda r: "/api/plot/resolve" in r.url
+        and needle in (r.request.post_data or "")
+        and _plot_spec(r.request) != before,
+        timeout=STEP_TIMEOUT_MS,
+    )
+
+
 def board(page) -> dict | None:
     """The key board as the page shows it (``BOARD_JS``)."""
     return page.evaluate(f"() => {BOARD_JS}")
@@ -655,9 +685,7 @@ def board_move(page, key: str, row: str):
     assert target.get_attribute("data-available") == "1", f"{key} cannot go to {row}: {target.inner_text()}"
     # The resolve that SENT the move: a move always writes `figure_by`, and
     # the opening plot's own resolve (it has none) can still be in flight.
-    with page.expect_response(
-        lambda r: "/api/plot/resolve" in r.url and '"figure_by"' in (r.request.post_data or ""), timeout=STEP_TIMEOUT_MS
-    ) as resolved:
+    with plot_reply(page, '"figure_by"') as resolved:
         target.click()
     page.locator(f'[data-testid="board-chip"][data-key="{key}"][data-row="{row}"]').wait_for(timeout=STEP_TIMEOUT_MS)
     page.locator('[data-testid="key-board"][data-pending="0"]').wait_for(timeout=STEP_TIMEOUT_MS)
@@ -741,10 +769,7 @@ def use_key(page, key: str):
     chip = page.locator(f'[data-testid="board-unused-chip"][data-key="{key}"]')
     chip.wait_for(timeout=STEP_TIMEOUT_MS)
     assert chip.is_enabled(), f"{key} cannot be used here: {chip.get_attribute('title')}"
-    with page.expect_response(
-        lambda r: "/api/plot/resolve" in r.url and f'"{key}"' in (r.request.post_data or "") and '"uses"' in (r.request.post_data or ""),
-        timeout=STEP_TIMEOUT_MS,
-    ) as resolved:
+    with plot_reply(page, f'"{key}"') as resolved:
         chip.click()
     page.locator(f'[data-testid="board-chip"][data-key="{key}"]').wait_for(timeout=STEP_TIMEOUT_MS)
     page.locator('[data-testid="key-board"][data-pending="0"]').wait_for(timeout=STEP_TIMEOUT_MS)
@@ -758,7 +783,7 @@ def unuse_key(page, key: str):
     page.locator('[data-testid="key-board"][data-pending="0"]').wait_for(timeout=STEP_TIMEOUT_MS)
     page.locator(f'[data-testid="board-chip"][data-key="{key}"]').click()
     row = page.locator('[data-testid="board-row"][data-row="unused"]')
-    with page.expect_response(lambda r: "/api/plot/resolve" in r.url, timeout=STEP_TIMEOUT_MS) as resolved:
+    with plot_reply(page) as resolved:
         row.click()
     page.locator(f'[data-testid="board-unused-chip"][data-key="{key}"]').wait_for(timeout=STEP_TIMEOUT_MS)
     page.locator('[data-testid="key-board"][data-pending="0"]').wait_for(timeout=STEP_TIMEOUT_MS)
@@ -780,10 +805,7 @@ def board_nudge(page, key: str, direction: str, needle: str = ""):
     button = page.get_by_test_id(f"board-{direction}")
     button.wait_for(timeout=STEP_TIMEOUT_MS)
     assert button.is_enabled(), f"{key} has no neighbour to move {direction} past: {board(page)}"
-    with page.expect_response(
-        lambda r: "/api/plot/resolve" in r.url and needle in (r.request.post_data or ""),
-        timeout=STEP_TIMEOUT_MS,
-    ) as resolved:
+    with plot_reply(page, needle) as resolved:
         button.click()
     page.locator('[data-testid="key-board"][data-pending="0"]').wait_for(timeout=STEP_TIMEOUT_MS)
     logger.info("board: %s moved %s in its row: %s", key, direction, board(page))
