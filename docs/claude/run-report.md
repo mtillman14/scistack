@@ -172,9 +172,11 @@ Data popup column, so the same row rules apply.
   a WARN (`[run_outcomes]`), and the summary's count wins.
 * **Runs from before** lack `notes["left_out_recorded"]`: those tiles have
   `recorded: false` and show "?".
-* **Exclusions the run did not apply** are not shown as applied: when the call
-  names every key's values itself, exclusions are not consulted, and the
-  combination has the outcome it really had.
+* **Exclusions apply however the combinations were chosen** (`foreach_prepare.
+  _existing_combos`): `[]`, values named by the call or a tab's "Within", or
+  files on disk. Until 2026-12-23 the last three skipped the exclusion filter,
+  so a run from before can show a result at an excluded location. To run one,
+  include it again.
 
 It replaced "Changed since the previous run" (`combo_changes`, deleted) and
 "Inclusions and exclusions".

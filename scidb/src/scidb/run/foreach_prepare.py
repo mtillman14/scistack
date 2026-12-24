@@ -1049,6 +1049,16 @@ def _existing_filter_skip_reason(
     return None
 
 
+def _place(combo: dict, level) -> tuple:
+    return tuple(location_text(combo.get(k)) for k in level)
+
+
+def _existing_places(db, level) -> set:
+    """The places the database knows. Values named by the call make a product
+    that also holds places that do not exist; a report counts only these."""
+    return {tuple(location_text(v) for v in p) for p in db.distinct_schema_combinations(level)} if level else set()
+
+
 def _existing_combos(
     metadata_iterables: dict,
     inputs: dict,
@@ -1063,9 +1073,9 @@ def _existing_combos(
     locations: "LocationFilter | None" = None,
 ) -> "list[dict] | None":
     """Prepare stage: the combos to run, restricted to schema combinations that
-    exist in the database and not excluded — or None when the iterables were
-    explicit (or a PathInput drives discovery), leaving the Cartesian product
-    to scifor.
+    exist in the database and not excluded. When the iterables were explicit,
+    or a PathInput drives discovery, only exclusions restrict them; with
+    nothing excluded that is None, leaving the Cartesian product to scifor.
 
     THE one spelling of this filter: the dry-run preview calls it too, so the
     printed iteration count is the real run's (it used to carry its own copy,
@@ -1153,37 +1163,45 @@ def _existing_combos(
     if _exclusion_db is None:
         _exclusion_db = database_or_none()
 
-    if _exclusion_db is not None:
-        if all_combos is not None:
-            _before = len(all_combos)
-            _examples = all_combos[: _narrowing.SHOWN_MAX]
-            _excluded: list = []
-            all_combos = filter_excluded_combos(
-                all_combos,
-                _exclusion_db.dataset_schema_keys,
-                _exclusion_db,
-                outputs=_output_variables(outputs),
-                inputs=_input_variables(_with_merged_tables(inputs)),
-                left_out=_excluded,
-            )
-            for _combo, _why in _excluded:
-                if locations is None or locations.matches(_combo):
-                    narrowing.leave_out(EXCLUDED, _combo, _why.reason)
-            _after = len(all_combos)
-            narrowing.step(_narrowing.EXCLUSIONS, _before, _after, combos=_examples)
-            if _before != _after:
-                Log.info(
-                    f"schema exclusions removed {_before - _after} combo(s) "
-                    f"(from {_before} to {_after})"
-                )
-        else:
-            Log.debug(
-                "all_combos is None (explicit iterables); "
-                "exclusion filtering will be skipped at combo level"
-            )
-    else:
+    if _exclusion_db is None:
         Log.debug("no database available, skipping schema exclusion filtering")
-    return all_combos
+        return all_combos
+    # Exclusions apply however the combinations were chosen: named by the call
+    # or the tab's scope, or found on disk (until 2026-12-23 those ran).
+    named = all_combos
+    if named is None:
+        named = discovered_combos
+    if named is None:
+        named = [
+            dict(zip(metadata_iterables, c, strict=False))
+            for c in product(*metadata_iterables.values())
+        ]
+    excluded: list = []
+    kept = filter_excluded_combos(
+        named,
+        _exclusion_db.dataset_schema_keys,
+        _exclusion_db,
+        outputs=_output_variables(outputs),
+        inputs=_input_variables(_with_merged_tables(inputs)),
+        left_out=excluded,
+    )
+    if all_combos is None and not excluded:
+        return None
+    noted = excluded
+    if skip_reason and discovered_combos is None and any(is_loadable(v) for v in inputs.values()):
+        level = [k for k in metadata_iterables if k in _exclusion_db.dataset_schema_keys]
+        exists = _existing_places(_exclusion_db, level)
+        noted = [(c, why) for c, why in excluded if _place(c, level) in exists]
+    for combo, why in noted:
+        if locations is None or locations.matches(combo):
+            narrowing.leave_out(EXCLUDED, combo, why.reason)
+    narrowing.step(_narrowing.EXCLUSIONS, len(named), len(kept), combos=named[: _narrowing.SHOWN_MAX])
+    if excluded:
+        Log.info(
+            f"schema exclusions removed {len(excluded)} combo(s) (from {len(named)} to {len(kept)})"
+            + (f"; {skip_reason}" if skip_reason else "")
+        )
+    return kept
 
 
 def _refuse_self_cycle(fn_name: str, inputs: dict, outputs: "list | None") -> None:
@@ -2769,28 +2787,25 @@ def _expand_combos(
 
 
 def _leave_out_missing_inputs(
-    narrowing, inputs: dict, loaded: dict, level, full_combos: list, base_combos: "list | None",
-    metadata_iterables: dict, db, locations: "LocationFilter", where,
+    narrowing, inputs: dict, loaded: dict, level, full_combos: list, base_combos: "list[dict]",
+    from_product: bool, db, locations: "LocationFilter", where,
 ) -> None:
     """Note each combination that was asked for and has no call because an
     input has no data there, naming the input (the run report's "Missing
-    data"). *base_combos* None: every key's values came from the call, whose
-    product also holds places that do not exist; only existing ones count."""
+    data"). *from_product*: *base_combos* also holds places that do not exist
+    (:func:`_existing_places`), which do not count."""
     level = list(level)
     if not level or db is None:
         return
 
-    def at(combo) -> tuple:
-        return tuple(location_text(combo.get(k)) for k in level)
-
-    ran = {at(c) for c in full_combos}
-    if base_combos is None:
-        asked = {k: {location_text(v) for v in metadata_iterables.get(k) or ()} for k in level}
-        base_combos = [
-            dict(zip(level, place)) for place in db.distinct_schema_combinations(level)
-            if all(v in asked[k] for k, v in zip(level, place))
-        ]
-    missing = {at(c): c for c in base_combos if at(c) not in ran and locations.matches(c)}
+    ran = {_place(c, level) for c in full_combos}
+    missing = {
+        _place(c, level): c for c in base_combos
+        if _place(c, level) not in ran and locations.matches(c)
+    }
+    if missing and from_product:
+        exists = _existing_places(db, level)
+        missing = {place: c for place, c in missing.items() if place in exists}
     if not missing:
         return
     have: list = []  # (variable, its keys among the level, the places it has)
@@ -3089,19 +3104,21 @@ def _for_each_prepare(
         selection_axes=selection_axes,
     )
 
+    base_combos = all_combos if all_combos is not None else _discovered_combos
+    if base_combos is None:
+        base_combos = [
+            dict(zip(metadata_iterables, c, strict=False))
+            for c in product(*metadata_iterables.values())
+        ]
     _leave_out_missing_inputs(
-        narrowing, to_load, loaded_inputs, level, full_combos,
-        all_combos if all_combos is not None else _discovered_combos,
-        metadata_iterables, resolved_db or db or database_or_none(),
+        narrowing, to_load, loaded_inputs, level, full_combos, base_combos,
+        _discovered_combos is None and _existing_filter_skip_reason(
+            to_load, needs_resolve, _discovered_combos, _disk_filled, resolved_db
+        ) is not None,
+        resolved_db or db or database_or_none(),
         LocationFilter.of(selection.locations), where,
     )
     if not full_combos:
-        base_combos = all_combos if all_combos is not None else _discovered_combos
-        if base_combos is None:
-            base_combos = [
-                dict(zip(metadata_iterables, c, strict=False))
-                for c in product(*metadata_iterables.values())
-            ]
         if base_combos:
             # The existing-data filter does not run when no key was `[]`
             # (every value given by the call or the scope), so the key to

@@ -248,10 +248,60 @@ def test_what_a_run_left_out_never_changes_how_a_step_stands(tmp_path, monkeypat
     assert with_rows == without
 
 
-def test_an_exclusion_the_run_did_not_apply_is_not_shown_as_applied(db):
-    """Values the call names are not filtered by exclusions (found 2026-12-23,
-    reported). Whatever is decided, the tile says what the run did."""
+def _excluded_two(db):
     _seed()
     exclude_schema("subject withdrew", subject="2")
+
+
+def test_an_exclusion_applies_to_values_the_call_names(db):
+    """Regression (2026-12-23): with every key's values given, exclusions were
+    skipped and the excluded subject ran."""
+    _excluded_two(db)
     _go(subject=["1", "2"], trial=["1"])
-    assert _outcomes(db, ro_step)[0] == {ro.NEW_RESULT: 2}
+    counts, cells, _ = _outcomes(db, ro_step)
+    assert counts == {ro.NEW_RESULT: 1, ro.EXCLUDED: 1}
+    assert cells["subject=2|trial=1"]["detail"] == "Excluded: subject withdrew"
+
+
+def test_excluded_and_missing_count_only_places_that_exist(db):
+    """Subject 2 has one trial; the call names three."""
+    _excluded_two(db)
+    _seed(RoExtra, (("1", "1"),))
+    _go(ro_two, {"signal": RoRaw, "extra": RoExtra}, subject=["1", "2", "9"], trial=["1", "2", "3", "4"])
+    assert _outcomes(db, ro_two)[0] == {ro.NEW_RESULT: 1, ro.MISSING_DATA: 2, ro.EXCLUDED: 1}
+
+
+def test_an_exclusion_applies_inside_a_tab_scope(db):
+    """The scope gives its keys' values, so it looked like the case above."""
+    from scidb.store.key_scope import within
+
+    _excluded_two(db)
+    with within({"subject": ["1", "2"]}):
+        _go(ro_mean, outputs=(RoMean,), subject=[])
+    assert _outcomes(db, ro_mean)[0] == {ro.NEW_RESULT: 1, ro.EXCLUDED: 1}
+
+
+def test_naming_only_an_excluded_place_runs_nothing(db):
+    _excluded_two(db)
+    _go(subject=["2"], trial=["1"])
+    assert not db._duck.fetchall("SELECT 1 FROM _record WHERE type = 'RoOut'")
+
+
+def test_an_included_place_under_an_exclusion_still_runs(db):
+    _seed()
+    exclude_schema("bad day", subject="1")
+    include_schema("this one is fine", subject="1", trial="2")
+    _go(subject=["1"], trial=["1", "2", "3"])
+    assert _outcomes(db, ro_step)[0] == {ro.NEW_RESULT: 1, ro.EXCLUDED: 2}
+
+
+@pytest.mark.parametrize("keys", [{"subject": [], "trial": []}, {"subject": ["1", "2"], "trial": ["1"]}])
+def test_an_exclusion_applies_to_files(db, tmp_path, keys):
+    """A loader into an empty database: found on disk, or named by the call."""
+    for s in ("1", "2"):
+        (tmp_path / f"s{s}_t1.txt").write_text("1 2 3")
+    exclude_schema("subject withdrew", subject="2")
+    _go(ro_load, {"path": PathInput("s{subject}_t{trial}.txt", name="RO_FILES", root_folder=str(tmp_path))}, (RoRaw,), **keys)
+    counts, cells, _ = _outcomes(db, ro_load)
+    assert counts == {ro.NEW_RESULT: 1, ro.EXCLUDED: 1}
+    assert cells["subject=1|trial=1"]["state"] == ro.NEW_RESULT
