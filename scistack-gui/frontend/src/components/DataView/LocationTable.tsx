@@ -89,9 +89,13 @@ export function useLocationRows(
   return { rows, shown, ticked, setStates, expanded, setExpanded }
 }
 
-/** Every state as a tile: how many locations are in it, its meaning on hover. */
-export function StateFilter({ reply, table, who }: { reply: DataViewReply; table: LocationRows; who: string }) {
-  const counts = useMemo(() => stateCounts(table.rows, reply.columns), [table.rows, reply])
+/** Every state as a tile: how many locations are in it, its meaning on hover.
+ *  *judged*: the counts the backend's status line is made of (the step view),
+ *  so the tiles and the line above them are the same numbers. */
+export function StateFilter({ reply, table, who, judged }: {
+  reply: DataViewReply; table: LocationRows; who: string; judged?: Record<string, number>
+}) {
+  const counts = useMemo(() => judged ?? stateCounts(table.rows, reply.columns), [judged, table.rows, reply])
   return (
     <Tiles
       who={who}

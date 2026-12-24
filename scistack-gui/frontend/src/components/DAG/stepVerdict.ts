@@ -42,6 +42,8 @@ export interface StepVerdict {
   /** The same in words (scidb `StepVerdict.coverage_text`). */
   coverage_text?: string
   needs_running: boolean
+  /** The keys the step runs per; null when that is not known. */
+  level?: string[] | null
   notes?: string[]
 }
 

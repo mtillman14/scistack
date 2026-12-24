@@ -57,6 +57,14 @@ Plan: `.claude/plan-derived-keys-and-group-by-structure.md` (stages A1, A2).
 >   (`ScidbSource._keyed_values`, `_attach_groupings`) and the generated
 >   code (`codegen._key_name_lines`) rename the column from
 >   `source_name`. `ScidbSource.project_keys` passes the key's name.
+> - **A variable key can stop being readable (2026-12-24).** Keys stored
+>   before 2026-12-17 may pin a code version by number (`v2`), which names
+>   nothing now and is never guessed at. `derived_keys.problem_of` is THE
+>   test: a run filtering by the key is refused before it loads anything
+>   (`current_definitions`), naming the key and the repair, and the window
+>   shows it (`problem`) with **Use the current variant**. That button is the
+>   only repair in the GUI: re-picking a variable with one variant gives an
+>   empty selection, which the picker's `onApply` reads as "not picked again".
 > - **A rename carries the formulas (2026-12-15).** `rename_derived_key`
 >   stores every where key that names the key again with the new name, in
 >   one transaction; only DELETING a key a formula uses is refused. A plot

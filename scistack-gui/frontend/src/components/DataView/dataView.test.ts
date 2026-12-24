@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildRows, deletePlanText, cellFor, inheritedFrom, isRollUp, plotAtCell, plotAtLabel, columnHeader, dataKindText, dataKindTitle, filterRows, notInRun, outcomeFor, runOnlyLocations, stateCounts, footerTitle, legendEntries, locationKey, parseKey, sortTableRows, searchTableRows, filterTableRows, tableCellText, type Column, type OutcomeCell, type OutcomeColumn, type TableRow } from './dataView.js'
+import { buildRows, deletePlanText, cellFor, inheritedFrom, isRollUp, plotAtCell, plotAtLabel, columnHeader, dataKindText, dataKindTitle, filterRows, judgedColumns, notInRun, outcomeFor, runOnlyLocations, stateCounts, footerTitle, legendEntries, locationKey, parseKey, sortTableRows, searchTableRows, filterTableRows, tableCellText, type Column, type OutcomeCell, type OutcomeColumn, type TableRow } from './dataView.js'
 
 const KEYS = ['subject', 'trial']
 
@@ -86,6 +86,24 @@ test('places only the run knows are added, inside the tab scope', () => {
   assert.deepEqual(runOnlyLocations(run, ['subject=1|trial=1'], { subject: ['1'] }), ['subject=1|trial=9'])
   // A step per subject over rows per trial: the subject is already there.
   assert.deepEqual(runOnlyLocations(ran(['subject'], { 'subject=1': ['new_result'] }), ['subject=1|trial=1']), [])
+})
+
+test('a step is judged by what it writes, not by its finer inputs', () => {
+  // User, 2026-12-24: one outdated result per subject, read from many trials,
+  // showed "Outdated 44" under "0 of 1 up to date".
+  const rows = buildRows(['subject=1|trial=1', 'subject=1|trial=2', 'subject=1|trial=3', 'subject=2'], KEYS)
+  const input = { ...column('In', KEYS, { 'subject=1|trial=1': 'outdated', 'subject=1|trial=2': 'outdated', 'subject=1|trial=3': 'outdated' }), role: 'input' as const }
+  const output = { ...column('Out', ['subject'], { 'subject=1': 'present', 'subject=2': 'excluded' }), role: 'output' as const }
+  const judged = judgedColumns([input, output])
+  assert.deepEqual(judged.map(c => c.variable), ['Out'])
+  assert.deepEqual(filterRows(rows, judged, ['outdated']), [], 'a stale input is not a stale result')
+  assert.deepEqual(filterRows(rows, judged, ['present']).map(r => r.children.length), [3])
+  assert.deepEqual(judgedColumns([input]).map(c => c.variable), ['In'], 'a step that writes no variable')
+})
+
+test('what a run did not cover is counted at the keys it ran per', () => {
+  const rows = buildRows(['subject=1|trial=1', 'subject=2|trial=1', 'subject=2|trial=2', 'subject=2|trial=3'], KEYS)
+  assert.equal(notInRun(rows, ran(['subject'], { 'subject=1': ['new_result'] })), 1)
 })
 
 test('a state counts the locations that have it in any column', () => {

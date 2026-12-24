@@ -17,7 +17,7 @@ import { LatestOnly } from '../DAG/latestOnly'
 import { statesForReason, type StepVerdict } from '../DAG/stepVerdict'
 import CellPane, { type Selected } from '../DataView/CellPane'
 import LocationTable, { StateFilter, useLocationRows, type RunBeside } from '../DataView/LocationTable'
-import { notInRun, type Column, type DataViewReply } from '../DataView/dataView'
+import { judgedColumns, notInRun, type Column, type DataViewReply } from '../DataView/dataView'
 import { styles } from '../DataView/dataViewStyles'
 import { openDataView } from '../DataView/openDataView'
 
@@ -43,7 +43,10 @@ export default function StepNow({ functionName, node, graph, onGoTo, run, onNotI
   const [selected, setSelected] = useState<Selected | null>(null)
   const [source, setSource] = useState('')
   const columns = useMemo(() => reply?.columns ?? [], [reply])
-  const table = useLocationRows('StepView', reply, columns, undefined, run)
+  // The tiles are about the step: they filter by what it writes, and their
+  // counts are the verdict's own (one per combination, not per input row).
+  const judged = useMemo(() => judgedColumns(columns), [columns])
+  const table = useLocationRows('StepView', reply, judged, undefined, run)
   const runColumn = run?.column
   const missed = useMemo(() => (reply && runColumn ? notInRun(table.rows, runColumn) : null), [reply, table.rows, runColumn])
   useEffect(() => { onNotInRun(missed) }, [missed, onNotInRun])
@@ -123,7 +126,12 @@ export default function StepNow({ functionName, node, graph, onGoTo, run, onNotI
         {reply && reply.within_text && (
           <span data-testid="step-within">Within: <b>{reply.within_text}</b></span>
         )}
-        {reply && <StateFilter reply={reply} table={table} who="StepView now" />}
+        {reply && (
+          <span data-testid="step-now-unit" title="The tiles count the step's own results, one per combination it runs. Its inputs are columns of the table; their own step's view counts them.">
+            {judged.map(c => c.variable).join(', ')}{reply.verdict.level?.length ? ` per ${reply.verdict.level.join(', ')}` : ''}:
+          </span>
+        )}
+        {reply && <StateFilter reply={reply} table={table} who="StepView now" judged={reply.verdict.state_counts} />}
         {reply && (
           <button type="button" style={styles.linkBtn}
             title="Open the Data view on these variables at every location, whatever this tab is limited to"

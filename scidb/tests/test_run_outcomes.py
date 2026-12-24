@@ -213,6 +213,24 @@ def test_a_run_from_before_says_not_recorded(db, monkeypatch):
     assert tiles[ro.NEW_RESULT]["recorded"] and tiles[ro.NEW_RESULT]["count"] == 4
 
 
+def test_what_an_old_run_did_count_is_shown(db, monkeypatch):
+    """User, 2026-12-24: "2 combinations: 1 computed, 1 no data" stood above
+    tiles that showed only the computed one (the other tile said "?")."""
+    from scidb.provenance.run_summary import RunRecorder
+
+    _seed()
+    monkeypatch.setattr(RunRecorder, "_notes", lambda self, up_to_date: {})
+    _go()
+    summary = run_summaries(db._duck, "ro_step", limit=1)[0]
+    # As a run from before stored it: the loop met the place with no data.
+    db._duck.con._raw.execute("UPDATE _run_summary SET total = 5, no_data = 1 WHERE run_id = ?", [summary.run_id])
+    tiles = {t["outcome"]: t for t in run_report(db, summary.run_id).to_dict()["outcomes"]["tiles"]}
+    assert (tiles[ro.MISSING_DATA]["count"], tiles[ro.MISSING_DATA]["recorded"]) == (1, True)
+    assert sum(t["count"] or 0 for t in tiles.values() if t["recorded"]) == 5
+    assert tiles[ro.UP_TO_DATE]["recorded"], "the run always counted these itself"
+    assert not tiles[ro.EXCLUDED]["recorded"], "0 is still unknown for these"
+
+
 def test_what_a_run_left_out_never_changes_how_a_step_stands(tmp_path, monkeypatch):
     """The rows are one run's history. Read as status, an exclusion lifted
     since would hide the failure under it. So: the same runs, with and without

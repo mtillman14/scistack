@@ -273,11 +273,52 @@ def definition_text(definition: "Mapping[str, Any]") -> str:
     return f"{definition.get('source') or 'column names'}: {pairs}"
 
 
+def problem_of(entry: "Mapping[str, Any]") -> "str | None":
+    """Why key *entry* can no longer be read, or None. A variable key stored
+    before 2026-12-17 may name a code version by number (``v2``), which names
+    nothing now and is never guessed at: the user chooses again (the GUI's
+    "Use the current variant", or :func:`set_variable_key`)."""
+    from scidb.model.variant import CODE_PIN_PREFIX, normalize_selection
+    from scidb.store.db_helpers import numbered_versions
+
+    if kind_of(entry) != VARIABLE:
+        return None
+    held = entry["variable"]
+    for key, value in normalize_selection(held.get("variant")).items():
+        if key != CODE_PIN_PREFIX and not key.startswith(f"{CODE_PIN_PREFIX}."):
+            continue
+        numbered = numbered_versions(value)
+        if numbered:
+            fn = key[len(CODE_PIN_PREFIX) + 1 :]
+            return (
+                f"the derived key {entry['name']} reads {held['variable']} at code version "
+                f"{', '.join(numbered)}{f' of {fn}' if fn else ''}, and numbered versions no longer exist"
+            )
+    return None
+
+
+def _checked_readable(definition: "Mapping[str, Any]", name: str, entries: "Mapping[str, dict]", where: str) -> None:
+    """Refuse a filter on key *name* when it, or a key it reads, cannot be
+    read (:func:`problem_of`), saying how to repair it."""
+    problem = problem_of(entries[name])
+    if problem:
+        held = entries[name]["variable"]
+        column = f", {held['column']!r}" if held.get("column") else ""
+        raise _refused(
+            f"{where}{problem}. Open Derived keys > Categorical variables > {name} and press "
+            f'"Use the current variant", or run '
+            f"scidb.set_variable_key({held['variable']!r}{column}, name={name!r})."
+        )
+    for read, inner in (definition.get("reads") or {}).items():
+        _checked_readable(inner, read, entries, where)
+
+
 def current_definitions(keys: "Mapping[str, str]", db=None, *, context: str = "") -> "dict[str, dict]":
     """``{key: full definition}`` of the filter *keys* (``{key: value}``) as
     the project defines them now. Refuses a key it does not have, and a value
-    the key never gives, naming what there is. Never an older definition: a
-    key that is gone is an error."""
+    the key never gives, naming what there is, and one that can no longer be
+    read (:func:`problem_of`), before any data is loaded. Never an older
+    definition: a key that is gone is an error."""
     entries = {entry["name"]: entry for entry in derived_keys(db)}
     where = f"{context}: " if context else ""
     out = {}
@@ -289,6 +330,7 @@ def current_definitions(keys: "Mapping[str, str]", db=None, *, context: str = ""
         if levels is not None and str(value) not in levels:
             raise _refused(f"{where}{key} is never {str(value)!r}. Its values: {', '.join(levels)}.")
         out[key] = full_definition(key, entries)
+        _checked_readable(out[key], key, entries, where)
     return out
 
 

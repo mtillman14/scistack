@@ -142,3 +142,12 @@ def test_a_key_a_formula_uses_is_not_deleted(client, populated_db):
     assert client.post("/api/schema/derived-keys/delete", json={"name": "Left"}).status_code == 200
     r = client.post("/api/schema/derived-keys/delete", json={"name": "MuscleSide"})
     assert r.status_code == 200 and r.json()["keys"] == []
+
+
+def test_a_key_that_can_no_longer_be_read_says_so_until_its_variant_is_replaced(client, populated_db):
+    post = lambda body: client.post("/api/schema/derived-keys", json=body)  # noqa: E731
+    stale = {"kind": "variable", "name": "side", "variable": "SegmentedEMG", "column": "side", "variant": {"Code:load": "v2"}}
+    [key] = post(stale).json()["keys"]
+    assert "code version v2 of load" in key["problem"]
+    [key] = post({**stale, "variant": {}}).json()["keys"]
+    assert "problem" not in key

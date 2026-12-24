@@ -342,6 +342,25 @@ def test_an_edited_key_makes_its_results_and_theirs_out_of_date(db):
     assert check_node_state(_agg_len, [KeepAgg], db=db)["state"] == "green"
 
 
+def test_a_key_pinned_to_a_numbered_version_says_which_key_and_how_to_repair_it(db):
+    """User, 2026-12-24: ``side`` was stored on ``v2`` before numbered versions
+    went (2026-12-17). The run failed deep in a load, naming no key."""
+    from scidb.store.derived_keys import derived_key, problem_of
+
+    set_variable_key("KeepEvents", "side", variant={"Code:split": "v2", "Run:split": "distribute=cycle"}, db=db)
+    assert "KeepEvents at code version v2 of split" in problem_of(derived_key("side", db))
+    assert problem_of(derived_key("joint_side", db)) is None
+    with pytest.raises(DerivedKeyRefused, match=r"input 'structs'.*derived key side.*Use the current variant") as refused:
+        _run(Keep(KeepAngles, joint_laterality="Ipsi"))
+    # The repair it names works.
+    assert "scidb.set_variable_key('KeepEvents', 'side', name='side')" in str(refused.value)
+    set_variable_key("KeepEvents", "side", name="side", db=db)
+    got = []
+    _run(Keep(KeepAngles, joint_laterality="Ipsi"), got)
+    assert len(got) == 2
+    assert problem_of({**derived_key("side", db), "variable": {"variable": "X", "variant": {"Code:f": "3d37c2f"}}}) is None
+
+
 def test_a_deleted_key_is_out_of_date_and_an_error_to_run(db):
     _run(Keep(KeepAngles, joint_laterality="Ipsi"), fn=_agg_len)
     delete_derived_key("joint_laterality", db=db)

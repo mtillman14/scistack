@@ -170,8 +170,10 @@ Data popup column, so the same row rules apply.
 * **Counts are combinations** and add up to `RunSummary.total`, plus Missing
   data found before the loop and Excluded, which never started. A mismatch is
   a WARN (`[run_outcomes]`), and the summary's count wins.
-* **Runs from before** lack `notes["left_out_recorded"]`: those tiles have
-  `recorded: false` and show "?".
+* **Runs from before** lack `notes["left_out_recorded"]`: Missing data and
+  Excluded have `recorded: false` and show "?", but only at 0. What such a run
+  did count (its `no_data`, its `up_to_date`) is always shown, so the tiles add
+  up to its status line (user, 2026-12-24).
 * **Exclusions apply however the combinations were chosen** (`foreach_prepare.
   _existing_combos`): `[]`, values named by the call or a tab's "Within", or
   files on disk. Until 2026-12-23 the last three skipped the exclusion filter,
@@ -229,6 +231,13 @@ replaced the run report window and the Failures window. Two boxes:
   answers both. Which call sites are a node's own is only known to a build.
   A step that is not on the open canvas is judged over every use of the
   function, and the box says so.
+* **Now's tiles count the step's results, not table rows** (2026-12-24). Their
+  counts are the verdict's own `state_counts`, one per combination, so they
+  equal the status line above them; they filter by the output columns only
+  (`dataView.judgedColumns`). Counted per row over every column, one outdated
+  result read from 44 cycles showed "44 outdated" under "0 of 1 up to date".
+  An input's own state is its column, and its own step's view. "Not in this
+  run" is likewise counted at the keys the run ran per (`notInRun`).
 * **Order and producers:** the arrows walk `pipelineTreeCore.pathThrough`: the
   clicked step's ancestors, itself and its descendants, in the order of
   `stepsInOrder` (which the Steps tab uses for the whole canvas): a branch is

@@ -101,8 +101,9 @@ def run_outcomes(db: "DatabaseManager", summary: "RunSummary", graph) -> dict:
 
     ``tiles``: every :data:`KINDS` entry with its ``count`` (``None`` for "not
     in this run", which only a table of locations can count) and ``recorded``
-    (False: the run is from before its locations were stored, so 0 means
-    "unknown").
+    (False: 0 means "unknown", because the run is from before what it left out
+    was stored. A count above 0 is always known: the tiles must add up to the
+    run's own total).
     ``column``: the outcome per location in the shape of a data view column
     (``scidb.provenance.data_view``), at the keys the step ran per.
     """
@@ -207,7 +208,8 @@ def run_outcomes(db: "DatabaseManager", summary: "RunSummary", graph) -> dict:
                 "outcome": k.outcome, "group": k.group, "label": k.label, "glyph": k.glyph,
                 "tone": k.tone, "meaning": k.meaning,
                 "count": None if k.outcome == NOT_IN_RUN else counts[k.outcome],
-                "recorded": recorded or k.outcome not in (MISSING_DATA, EXCLUDED, UP_TO_DATE),
+                # Up to date is always in the run's own counts.
+                "recorded": recorded or counts[k.outcome] > 0 or k.outcome not in (MISSING_DATA, EXCLUDED),
             }
             for k in KINDS
         ],

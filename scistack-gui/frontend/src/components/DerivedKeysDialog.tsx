@@ -487,9 +487,30 @@ function VariableDetail({ entry, save, onRepick, onDelete }: { entry: ProjectKey
     if (!held || !name.trim() || name.trim() === entry.name) return
     void save({ kind: 'variable', name, variable: held.variable, column: held.column, variant: held.variant, rename_from: entry.name })
   }
+  const [failed, setFailed] = useState('')
+  /** The variant the graph picker opens on. Picking the variable again there
+   *  cannot repair a stored key whose variable has one variant: that pick is
+   *  empty, which the picker's `onApply` reads as "not picked again". */
+  const useCurrent = async () => {
+    if (!held) return
+    setFailed('')
+    try {
+      const graph = await callBackend('plot_variant_graph', { variable: held.variable }) as { default_selection?: Record<string, unknown> }
+      const current = graph.default_selection ?? {}
+      console.info(`[derived keys] ${entry.name}: variant ${JSON.stringify(held.variant)} -> ${JSON.stringify(current)}`)
+      await save({ kind: 'variable', name: entry.name, variable: held.variable, column: held.column, variant: current })
+    } catch (err) {
+      setFailed((err as Error).message)
+    }
+  }
   return (
     <>
       <NameRow entry={entry} draft={name} setDraft={setName} onCommit={rename} onDelete={onDelete} />
+      {entry.problem && (
+        <div style={styles.error} role="alert" data-testid="derived-key-problem">
+          This key cannot be used: {entry.problem}. Runs that filter by it stop with an error.
+        </div>
+      )}
       <div style={styles.note}>
         Named after its column unless you rename it (side → cycle_side). The name is what plots and where= formulas call it;
         formulas that use it follow a rename. A plot that already uses it must pick it again from “Not used”.
@@ -507,6 +528,13 @@ function VariableDetail({ entry, save, onRepick, onDelete }: { entry: ProjectKey
         <span style={styles.note} data-testid="derived-key-variant">
           {variant.length === 0 ? 'Every variant of the variable.' : variant.map(([column, value]) => `${column.replace(/^Code:/, '')}: ${Array.isArray(value) ? value.join(', ') : String(value)}`).join(' · ')}
         </span>
+        {variant.length > 0 && (
+          <div>
+            <button type="button" style={styles.button} data-testid="derived-key-use-current" onClick={() => void useCurrent()}
+              title="Read this key from the variant the variable has now">Use the current variant</button>
+            {failed && <div style={styles.error} role="alert">{failed}</div>}
+          </div>
+        )}
       </div>
       <div style={styles.note}>
         A plot can use this key when the variable is recorded at or above the plotted data’s level (a per-subject Gender for per-trial data),

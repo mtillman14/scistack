@@ -177,6 +177,12 @@ def _pin_values(value) -> tuple[set, object]:
 _NUMBERED_VERSION = re.compile(r"^v\d+$", re.IGNORECASE)
 
 
+def numbered_versions(value) -> list[str]:
+    """The names in a code pin's *value* that are numbered versions (``v2``):
+    THE test for a pin that names nothing any more."""
+    return sorted(w for w in _pin_values(value)[0] if _NUMBERED_VERSION.match(str(w)))
+
+
 def _filter_records_by_code_version(df, code_filter: dict, duck):
     """Keep only records whose producing *code* matches ``code_filter``.
 
@@ -208,7 +214,7 @@ def _filter_records_by_code_version(df, code_filter: dict, duck):
 
         # Numbered versions are gone, on every path: also where the pin would
         # otherwise be a no-op, so "v2" never quietly selects something.
-        numbered = sorted(w for w in wanted_set if _NUMBERED_VERSION.match(str(w)))
+        numbered = numbered_versions(value)
         if numbered:
             Log.info(f"code_version={wanted!r} on {fn_name!r}: numbered version refused")
             raise ValueError(

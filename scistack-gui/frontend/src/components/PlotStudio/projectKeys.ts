@@ -43,6 +43,8 @@ export interface ProjectKey {
   where?: { left: string; op: '==' | '!='; right: string; literal: boolean }
   /** variable: the recorded variable, the column of a table-valued one, its variant. */
   variable?: { variable: string; column: string | null; variant: Record<string, unknown> }
+  /** Why it can no longer be read (scidb's `derived_key_problem`); absent when it can. */
+  problem?: string
 }
 
 interface KeyedLayer { name?: string; where?: Filter[] | null }

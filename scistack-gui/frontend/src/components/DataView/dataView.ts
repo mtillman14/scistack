@@ -357,9 +357,21 @@ export function stateCounts(rows: Row[], columns: Column[]): Record<string, numb
   return out
 }
 
-/** How many of the lowest rows the run did not cover. */
+/** How many combinations the run did not cover. Counted at the RUN's keys, as
+ *  every other outcome is: a subject the run left out is one, however many
+ *  trials its rows list. */
 export function notInRun(rows: Row[], run: OutcomeColumn): number {
-  return leaves(rows).filter(r => outcomeFor(run, r.path) === null).length
+  return new Set(
+    leaves(rows).filter(r => outcomeFor(run, r.path) === null).map(r => locationKey(r.path, run.keys)),
+  ).size
+}
+
+/** The columns that say how a STEP stands: what it writes. Its inputs are
+ *  shown beside them and judged at their own step, so they neither count nor
+ *  filter here; a step that writes no variable falls back to every column. */
+export function judgedColumns(columns: Column[]): Column[] {
+  const outputs = columns.filter(c => c.role === 'output')
+  return outputs.length ? outputs : columns
 }
 
 /** Rows (and their parents) where any of *columns* has one of *states*, and,
