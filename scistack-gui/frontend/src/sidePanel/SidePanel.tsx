@@ -26,6 +26,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { callBackend } from '../api'
 import { statesForReason } from '../components/DAG/stepVerdict'
 import { exclusionRows, stepRows, type GraphPayload } from './pipelineTreeCore'
+import { startedMinute } from '../components/RunReport/runReportTypes'
 import type { SideHost, SideState } from './sideHost'
 import {
   DEFAULT_SORT,
@@ -295,7 +296,7 @@ function RunsTab({ sessionId, graph, host }: { sessionId: string; graph: GraphPa
           >
             <div style={styles.cardTitle}>
               <span>{r.function_name}</span>
-              <span style={styles.cardTime}>{shortTime(r.started_at)}</span>
+              <span style={styles.cardTime}>{startedMinute(r.started_at)}</span>
             </div>
             <div style={styles.cardLine}>{r.status_line}</div>
             {r.non_default.length > 0 && (

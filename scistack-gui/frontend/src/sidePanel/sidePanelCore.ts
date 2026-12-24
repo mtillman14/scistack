@@ -133,7 +133,9 @@ export function sortCards<T extends DataTableRow>(rows: T[], mode: SortMode): T[
   })
 }
 
-/** `2026-11-30T14:05:09.123` → `2026-11-30 14:05`. */
+/** `2026-11-30T14:05:09.123` → `2026-11-30 14:05`. For save times, which are
+ *  stored in local time. A run's start is stored in UTC: `startedMinute`
+ *  (RunReport/runReportTypes.ts). */
 export function shortTime(iso: string | null): string {
   return iso ? iso.slice(0, 16).replace('T', ' ') : ''
 }

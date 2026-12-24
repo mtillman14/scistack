@@ -14,6 +14,7 @@ import {
   readReports,
   shouldAutoRead,
   runRows,
+  startedMinute,
   type RunReport,
   type RunReportData,
   type RunSummary,
@@ -156,4 +157,17 @@ test('a dict output groups fields with the same shape', () => {
   })
   assert.deepEqual(lines, ['Fx, Fy: lengths 900–1,200', 'name: all text (3 chars)'])
   assert.deepEqual(shapeLines(undefined), [])
+})
+
+test("a run's start, stored in UTC, shows in the viewer's time", () => {
+  // Regression 2026-12-23: Runs cards showed the UTC clock beside the step view's local one.
+  const tz = process.env.TZ
+  process.env.TZ = 'America/Los_Angeles'
+  try {
+    assert.equal(startedMinute('2026-12-24T01:15:53.120'), '2026-12-23 17:15')
+    assert.equal(startedMinute(null), '')
+  } finally {
+    if (tz === undefined) delete process.env.TZ
+    else process.env.TZ = tz
+  }
 })

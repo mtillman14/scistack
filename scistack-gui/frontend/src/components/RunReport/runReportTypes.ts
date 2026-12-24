@@ -332,6 +332,11 @@ export function startedText(startedAt: string | null): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
 }
 
+/** `startedText` to the minute, for a Runs card. */
+export function startedMinute(startedAt: string | null): string {
+  return startedAt ? startedText(startedAt).slice(0, 16) : ''
+}
+
 /** The `locations=` selection in words. */
 export function locationsText(locations: LocationFilterWire | null | undefined): string {
   if (!locations) return 'every location'
