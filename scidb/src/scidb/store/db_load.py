@@ -232,12 +232,21 @@ class LoadMixin:
                 include_excluded=include_excluded,
             )
             if current.dropped_by_family or current.dropped_globally:
+                pq = provenance_query
+                why = {
+                    pq.SUPERSEDED_FAMILY: "same place re-run with other run options",
+                    pq.SUPERSEDED_RUN_OPTIONS: "the function since ran with other run options",
+                    pq.SUPERSEDED_RENAMED: "saved before the function was renamed",
+                    pq.SUPERSEDED_HAND_SAVE: "a newer hand save",
+                }
                 Log.info(
-                    f"_find_record({type_name}, latest): run-option supersession "
-                    f"superseded {current.dropped_by_family + current.dropped_globally} "
-                    f"record(s) across {current.superseded_families} location(s) — an "
-                    f"older distribute/as_table run, a since-renamed function, or a newer hand save"
+                    f"_find_record({type_name}, latest): left out "
+                    f"{current.dropped_by_family + current.dropped_globally} replaced result(s): "
+                    + "; ".join(f"{len(ids)} {why.get(r, r)}" for r, ids in current.dropped.items())
                 )
+                stale = current.dropped.get(pq.SUPERSEDED_RUN_OPTIONS)
+                for replaced in pq.run_option_replacements(self._duck, stale) if stale else ():
+                    Log.info(f"_find_record({type_name}, latest): {replaced}")
             keep_mask = df["record_id"].isin(current.kept)
             collapsed_count = int((~keep_mask).sum())
             if collapsed_count > 0:

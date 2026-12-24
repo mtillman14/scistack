@@ -54,7 +54,7 @@ as the `is_latest` signature component, as the `Run:<fn>` level, and as the
   holding the most recently saved record; the per-`output_num` rule then applies
   within it. One-label families (the ordinary case, and every genuine
   multi-output invocation) are untouched. Logged at INFO:
-  `run-option supersession dropped N record(s) across M location(s)`.
+  `left out N replaced result(s): <count and reason of each>`.
 - `Variant(X, run_options="distribute=true")` / `fn=` → reserved key
   `__run__` / `__run__.<fn>` (`variant.RUN_PIN_PREFIX`), filtered by
   `_filter_records_by_run_options`. A list value is membership ("any of

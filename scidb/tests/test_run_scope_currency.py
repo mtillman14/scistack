@@ -160,3 +160,63 @@ def test_the_scope_is_recorded_and_follows_a_key_rename(db):
     rename_run_scope_keys(db._duck, {"task": "activity"})
     rows = db._duck.fetchall("""SELECT "values" FROM _run_scope WHERE "key" = 'activity' ORDER BY 1""")
     assert rows == [(["6MWT"],), (["STS"],)]
+
+
+# What the log says about it (2026-12-24: an STS run that lost its Within
+# replaced 14 6MWT results, and no line said which run, why or where).
+
+
+def replaced_lines(caplog):
+    out = [(r.levelname, r.getMessage()) for r in caplog.records if "[replaced]" in r.getMessage()]
+    caplog.clear()
+    return out
+
+
+def test_a_run_with_no_within_that_replaces_a_tabs_results_warns(db, caplog):
+    caplog.set_level("INFO")
+    run(rs_norm, {"raw": RsRaw}, RsNorm, PER_CYCLE, "6MWT")
+    assert "within task = 6MWT" in caplog.text
+    assert replaced_lines(caplog) == []
+    run(rs_norm, {"raw": RsRaw}, RsNorm, PER_TRIAL)
+    assert "recorded with no Within: it replaces older results everywhere" in caplog.text
+    [(level, line)] = replaced_lines(caplog)
+    run_id = db._duck.fetchall("SELECT run_id FROM _run ORDER BY timestamp DESC LIMIT 1")[0][0]
+    assert level.startswith("WARN")
+    for part in ("replaced results saved within task=6MWT", "5 RsNorm result(s) at 5 place(s)", "rs_norm",
+                 "level=cycle/subject/task/trial", "level=subject/task/trial", run_id):
+        assert part in line
+
+
+def test_a_tabs_own_change_of_keys_is_information_and_said_once(db, caplog):
+    caplog.set_level("INFO")
+    run(rs_norm, {"raw": RsRaw}, RsNorm, PER_CYCLE, "6MWT")
+    run(rs_norm, {"raw": RsRaw}, RsNorm, PER_TRIAL, "STS")
+    assert replaced_lines(caplog) == []  # another tab: nothing replaced
+    run(rs_norm, {"raw": RsRaw}, RsNorm, PER_TRIAL, "6MWT")
+    [(level, line)] = replaced_lines(caplog)
+    assert level == "INFO" and "5 RsNorm result(s)" in line and "within task=6MWT" in line
+    with scidb.within_key_scope({"task": "6MWT"}):  # the same way again
+        for_each(rs_norm, {"raw": RsRaw}, [RsNorm], subject=[], task=[], trial=[], skip_computed=False)
+    assert replaced_lines(caplog) == []
+
+
+def test_switching_the_keys_back_is_reported_too(db, caplog):
+    caplog.set_level("INFO")
+    run(rs_norm, {"raw": RsRaw}, RsNorm, PER_CYCLE, "6MWT")
+    run(rs_norm, {"raw": RsRaw}, RsNorm, PER_TRIAL, "6MWT")
+    caplog.clear()
+    with scidb.within_key_scope({"task": "6MWT"}):
+        for_each(rs_norm, {"raw": RsRaw}, [RsNorm], **{k: [] for k in PER_CYCLE}, skip_computed=False)
+    [(_, line)] = replaced_lines(caplog)
+    assert "2 RsNorm result(s) at 2 place(s)" in line
+
+
+def test_a_load_says_which_run_replaced_what_it_leaves_out(db, caplog):
+    run(rs_norm, {"raw": RsRaw}, RsNorm, PER_CYCLE)
+    run(rs_norm, {"raw": RsRaw}, RsNorm, PER_TRIAL)
+    caplog.set_level("INFO")
+    caplog.clear()
+    n(RsNorm)
+    assert "left out 7 replaced result(s): 7 the function since ran with other run options" in caplog.text
+    assert "7 RsNorm result(s) at 7 place(s), saved by rs_norm" in caplog.text  # both tasks: no Within
+    assert "with no Within, so it reaches every place" in caplog.text

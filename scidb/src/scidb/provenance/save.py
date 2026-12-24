@@ -1546,6 +1546,24 @@ def _append_changed_declared_names(duck, declared_edges: dict) -> int:
     return appended
 
 
+def _log_replaced(duck, run_id: str) -> None:
+    """Say which older results this run just put out of date by running with
+    other run options. A WARNING when the run had no Within and replaced
+    results saved within one: that is one tab's run hiding another tab's."""
+    from scidb.provenance import query as pq
+
+    newly = pq.newly_replaced_by(duck, run_id)
+    for replaced in pq.run_option_replacements(duck, newly) if newly else ():
+        others = [s for s in replaced.old_scopes if s]
+        if others and not replaced.scope:
+            logger.warning(
+                "[replaced] run %s had no Within but replaced results saved within %s: %s",
+                run_id, " / ".join(others), replaced,
+            )
+        else:
+            logger.info("[replaced] %s", replaced)
+
+
 def _commit_graph(
     duck,
     run_id,
@@ -1772,6 +1790,11 @@ def _commit_graph(
                 "run %s of %s recorded within %s: it replaces older results only there",
                 run_id, function_name, key_scope.describe(scope),
             )
+        else:
+            logger.info(
+                "run %s of %s recorded with no Within: it replaces older results everywhere",
+                run_id, function_name,
+            )
         if output_types:
             duck.execute(
                 "INSERT INTO _run_outputs (run_id, outputs, output_params) VALUES (?, ?, ?) "
@@ -1800,3 +1823,4 @@ def _commit_graph(
         )
         _t_commit = _time.perf_counter()
     timings["3g_commit"] = _time.perf_counter() - _t_commit
+    _timed("4_replaced", lambda: _log_replaced(duck, run_id))

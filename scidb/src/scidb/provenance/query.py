@@ -18,7 +18,7 @@ import logging
 import time
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from scidb.model.display import DISPLAY_SELECTOR, is_display_selector
 from scidb.run.bindings import signature_conflicts_with, variant_signature
@@ -4124,6 +4124,15 @@ _RUN_OPTIONS_KEY_SQL = (
 )
 
 
+#: ``(run_id, scope)`` per run that had a key scope, the scope as one string:
+#: what ``scidb_current_run_options()`` groups by.
+_SCOPED_RUNS_SQL = """
+    SELECT run_id, string_agg("key" || '=' || array_to_string("values", ','), ';'
+                              ORDER BY "key") AS scope
+    FROM _run_scope GROUP BY run_id
+"""
+
+
 def _lit(value: str) -> str:
     return "'" + str(value).replace("'", "''") + "'"
 
@@ -4150,11 +4159,7 @@ def current_record_macros() -> tuple[tuple[str, str, str], ...]:
     # break on the key, so the answer never flaps. An invocation belongs to
     # the scope of its newest run.
     run_options = f"""
-        WITH scoped AS (
-            SELECT run_id, string_agg("key" || '=' || array_to_string("values", ','), ';'
-                                      ORDER BY "key") AS scope
-            FROM _run_scope GROUP BY run_id
-        ),
+        WITH scoped AS ({_SCOPED_RUNS_SQL}),
         inv_scope AS (
             -- Only invocations some scoped run produced: the rest have none.
             SELECT ri.invocation_id, scoped.scope, ri.run_id
@@ -4238,7 +4243,8 @@ def current_record_macros() -> tuple[tuple[str, str, str], ...]:
               AND NOT list_contains(sk.vals, l.named ->> sk.k)
         )
         SELECT m.record_id, m.function_name, m.type,
-               cur.run_options_key <> m.run_options_key AS stale
+               cur.run_options_key <> m.run_options_key AS stale,
+               cur.scope AS judged_by_scope
         FROM mine m
         JOIN cur ON cur.function_name = m.function_name AND cur.output_type = m.type
         LEFT JOIN unreached u ON u.scope = cur.scope AND u.schema_id = m.schema_id
@@ -4667,6 +4673,131 @@ def path_outputs_batch(duck, invocation_ids) -> dict:
 
 
 @dataclass(frozen=True)
+class Replacement:
+    """Results of one function put out of date by a later run with other run
+    options (``scidb_run_option_stale``), as the log names them."""
+
+    function: str
+    output_type: str
+    old_options: str
+    new_options: str
+    #: The newest run in the scope that replaced them, and that scope ("": none).
+    run_id: str | None
+    scope: str
+    #: The key scopes the replaced results were saved in ("": none recorded).
+    old_scopes: tuple
+    record_ids: tuple
+    places: int
+
+    def __str__(self) -> str:
+        within = f"within {self.scope}" if self.scope else "with no Within, so it reaches every place"
+        return (
+            f"{len(self.record_ids)} {self.output_type} result(s) at {self.places} place(s), saved by "
+            f"{self.function} with [{self.old_options}], replaced by run {self.run_id} "
+            f"with [{self.new_options}] {within}"
+        )
+
+
+def newly_replaced_by(duck, run_id: str) -> set:
+    """The records run *run_id* itself put out of date (``scidb_run_option_stale``).
+
+    Those it judges, in its own key scope, that were saved since that scope
+    last ran with the same options: anything older was replaced back then, so
+    a repeated run reports nothing, and switching the keys back and forth
+    reports each switch."""
+    stale = duck.fetchall(
+        f"SELECT record_id, type, judged_by_scope FROM {RUN_OPTION_STALE_MACRO}("
+        "types := (SELECT list(DISTINCT r.type) FROM _run_invocation ri "
+        "          JOIN _invocation_output io USING (invocation_id) "
+        "          JOIN _record r ON r.record_id = io.output_record_id WHERE ri.run_id = ?)) "
+        "WHERE stale",
+        [run_id],
+    )
+    if not stale:
+        return set()
+    earlier = duck.fetchall(
+        f"WITH scoped AS ({_SCOPED_RUNS_SQL}), made AS ("
+        "  SELECT ri.run_id, inv.function_name, o.type, COALESCE(s.scope, '') AS scope, "
+        f"        {_RUN_OPTIONS_KEY_SQL} AS options, CAST(run.timestamp AS VARCHAR) AS at "
+        "  FROM _run_invocation ri JOIN _run run ON run.run_id = ri.run_id "
+        "  JOIN scidb_invocation() inv ON inv.invocation_id = ri.invocation_id "
+        "  JOIN _invocation_output io ON io.invocation_id = ri.invocation_id "
+        "  JOIN _record o ON o.record_id = io.output_record_id "
+        "  LEFT JOIN scoped s ON s.run_id = ri.run_id "
+        "  WHERE inv.function_name IN (SELECT function_name FROM _run WHERE run_id = ?)) "
+        "SELECT me.type, me.scope, max(prev.at) FROM made me LEFT JOIN made prev "
+        "  ON prev.run_id <> me.run_id AND prev.type = me.type AND prev.scope = me.scope "
+        " AND prev.options = me.options "
+        "WHERE me.run_id = ? GROUP BY ALL",
+        [run_id, run_id],
+    )
+    since = {(out_type, scope): at or "" for out_type, scope, at in earlier}
+    saved = dict(
+        duck.fetchall(
+            "SELECT record_id, CAST(max(timestamp) AS VARCHAR) FROM _record_save "
+            "WHERE record_id IN (SELECT unnest(?::VARCHAR[])) GROUP BY record_id",
+            [[r[0] for r in stale]],
+        )
+    )
+    return {
+        rid for rid, out_type, scope in stale
+        if (out_type, scope) in since and saved.get(rid, "") > since[(out_type, scope)]
+    }
+
+
+def run_option_replacements(duck, record_ids) -> list[Replacement]:
+    """What replaced each of *record_ids* that is run-option stale, grouped by
+    function, variable and option sets. For the log: the save that replaces
+    results and the load that leaves them out both print these."""
+    rows = duck.fetchall(
+        "SELECT st.function_name, st.type, st.judged_by_scope, st.record_id, r.schema_id, "
+        "inv.distribute, inv.as_table, inv.for_columns, inv.across_variants, inv.iteration_level, "
+        f"(SELECT max(s.scope) FROM ({_SCOPED_RUNS_SQL}) s JOIN _run_invocation ri USING (run_id) "
+        " WHERE ri.invocation_id = inv.invocation_id) "
+        f"FROM {RUN_OPTION_STALE_MACRO}(record_ids := ?::VARCHAR[]) st "
+        "JOIN _record r ON r.record_id = st.record_id "
+        "JOIN (SELECT output_record_id, min(invocation_id) AS invocation_id "
+        "      FROM _invocation_output GROUP BY output_record_id) p "
+        "     ON p.output_record_id = st.record_id "
+        "JOIN scidb_invocation() inv ON inv.invocation_id = p.invocation_id "
+        "WHERE st.stale",
+        [sorted(record_ids)],
+    )
+    if not rows:
+        return []
+    groups: dict = {}
+    for fn, out_type, scope, rid, sid, dist, at, fc, av, lvl, old_scope in rows:
+        key = (fn, out_type, scope, run_options_label(dist, at, fc, av, lvl))
+        groups.setdefault(key, []).append((rid, sid, old_scope or ""))
+    fns = sorted({k[0] for k in groups})
+    newest = current_run_options(duck, fns)
+    runs = {
+        (fn, out_type, scope): run_id
+        for fn, out_type, scope, run_id in duck.fetchall(
+            "SELECT i.function_name, o.type, COALESCE(s.scope, ''), arg_max(ri.run_id, run.timestamp) "
+            "FROM _run_invocation ri JOIN _run run USING (run_id) "
+            "JOIN _invocation i USING (invocation_id) "
+            "JOIN _invocation_output io USING (invocation_id) "
+            "JOIN _record o ON o.record_id = io.output_record_id "
+            f"LEFT JOIN ({_SCOPED_RUNS_SQL}) s ON s.run_id = ri.run_id "
+            "WHERE i.function_name IN (SELECT unnest(?::VARCHAR[])) GROUP BY ALL",
+            [fns],
+        )
+    }
+    return [
+        Replacement(
+            function=fn, output_type=out_type, old_options=old,
+            new_options=newest.get((fn, out_type, scope), "?"),
+            run_id=runs.get((fn, out_type, scope)), scope=scope,
+            old_scopes=tuple(sorted({r[2] for r in recs})),
+            record_ids=tuple(sorted(r[0] for r in recs)),
+            places=len({r[1] for r in recs}),
+        )
+        for (fn, out_type, scope, old), recs in sorted(groups.items())
+    ]
+
+
+@dataclass(frozen=True)
 class CurrentRecords:
     """What :func:`current_record_ids` decided, with the counts its callers log."""
 
@@ -4679,6 +4810,8 @@ class CurrentRecords:
     #: run-option / renamed-function / hand-save rules.
     dropped_by_family: int = 0
     dropped_globally: int = 0
+    #: {superseded_by: record ids}, without the plain newer_version case.
+    dropped: dict = field(default_factory=dict)
 
 
 def current_record_ids(
@@ -4749,6 +4882,7 @@ def current_record_ids(
     kept: set = set()
     vkeys: dict = {}
     by_rule: dict = {}
+    dropped: dict = {}
     family_groups: set = set()
     for rid, rtype, sid, vkey, *key_cols, is_current, superseded_by in verdicts:
         if rid not in wanted:
@@ -4758,6 +4892,8 @@ def current_record_ids(
             kept.add(rid)
         elif superseded_by is not None:
             by_rule[superseded_by] = by_rule.get(superseded_by, 0) + 1
+            if superseded_by != SUPERSEDED_NEWER:
+                dropped.setdefault(superseded_by, []).append(rid)
             if superseded_by == SUPERSEDED_FAMILY:
                 family_groups.add((rtype, sid, vkey))
     unanswered = wanted - vkeys.keys()
@@ -4783,6 +4919,7 @@ def current_record_ids(
         superseded_families=len(family_groups),
         dropped_by_family=by_family,
         dropped_globally=globally,
+        dropped=dropped,
     )
 
 
