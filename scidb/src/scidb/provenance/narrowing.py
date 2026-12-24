@@ -76,6 +76,14 @@ class Narrowing:
     #: per excluded row below the level (``scidb.provenance.outcomes``' words).
     #: The recorder writes them to ``_run_outcome``; not part of the notes.
     left_out: list[tuple[str, dict, str]] = field(default_factory=list)
+    #: Every combination the run was expected to cover
+    #: (``scidb.provenance.run_coverage``); None until known.
+    expected: "list[dict] | None" = None
+    #: ``{key: values}`` the call or the tab's scope narrowed the run to.
+    wanted: dict[str, list[str]] = field(default_factory=dict)
+    #: ``{location, count}`` per combination whose every finer location is
+    #: excluded (``run_coverage.note_all_excluded``).
+    all_excluded: list[dict] = field(default_factory=list)
 
     def set_keys(self, iterables: dict, sources: dict[str, str]) -> None:
         self.level = list(iterables)

@@ -30,8 +30,9 @@ learns which report to open.
 
 The recorder also writes the run's lifecycle rows
 (``scidb.provenance.run_lifecycle``, ``_run_event``): :meth:`RunRecorder.start`
-mints the run id and writes the "started" row when the loop is about to run
-(the save then writes ``_run`` under the same id), and ``finish`` writes the
+mints the run id and writes the "started" row before anything else the run
+does, so a run that fails while preparing is recorded with its error and what
+it was going to cover (the save then writes ``_run`` under the same id), and ``finish`` writes the
 "ended" row. So one id joins ``_run``, ``_run_summary`` and ``_run_event``.
 
 **Reader:** :func:`run_summaries` / :func:`run_summary`. The run report
@@ -59,9 +60,23 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Callable
 
+from scidb.model.exceptions import OutputSaveError
 from scidb.model.log import Log
-from scidb.provenance.narrowing import log_zero
-from scidb.provenance.outcomes import NOT_REACHED, UP_TO_DATE, OutcomeCollector, record_left_out, record_outcomes
+from scidb.provenance.narrowing import Narrowing, log_zero
+from scidb.provenance.outcomes import (
+    EXCLUDED_ROW,
+    FAILED,
+    NO_DATA,
+    NOT_KEPT,
+    NOT_REACHED,
+    NOT_SAVED,
+    UP_TO_DATE,
+    OutcomeCollector,
+    error_label,
+    record_left_out,
+    record_outcomes,
+)
+from scidb.provenance.run_coverage import place_of
 from scidb.store.tables import RUN_SUMMARY
 
 if TYPE_CHECKING:
@@ -168,6 +183,14 @@ class RunSummary:
         return sum(int(g.get("count") or 0) for g in self.notes.get("save_skips") or [])
 
     @property
+    def failed_early(self) -> dict | None:
+        """``{type, message, blame}`` of the error a run ended on
+        before its first combination; None for every other run."""
+        if self.cancelled or self.notes.get("reached_loop", True):
+            return None
+        return self.notes.get("error")
+
+    @property
     def verdict(self) -> str:
         """``cancelled`` / ``stopped`` / ``failed`` (nothing computed, something
         failed) / ``partial`` (some failed, or a computed result was not
@@ -177,6 +200,8 @@ class RunSummary:
         if self.stopped:
             return "stopped"
         done = self.computed + self.up_to_date
+        if self.notes.get("error") and not self.saved_records:
+            return "failed"
         if self.failed and not done:
             return "failed"
         if self.failed or self.not_saved:
@@ -185,8 +210,23 @@ class RunSummary:
             return "nothing_ran"
         return "ok"
 
+    def ending(self) -> str:
+        """Why the run ended before it was done, or "": the words beside its
+        verdict, above tiles that hold the counts."""
+        error = self.notes.get("error")
+        if self.cancelled:
+            return "The run was cancelled."
+        if self.stopped:
+            return "It stopped at the first error (on_error=stop)."
+        if not error:
+            return ""
+        said = f"{error_label(error.get('blame'))}: {error.get('message')}"
+        return f"Failed before it started. {said}" if self.failed_early else said
+
     def status_line(self) -> str:
         """The one sentence of counts. THE wording; every surface shows it."""
+        if self.failed_early:
+            return self.ending()
         n = self.total
         parts = []
         if self.computed:
@@ -235,6 +275,7 @@ class RunSummary:
             "verdict_glyph": VERDICT_GLYPHS[self.verdict],
             "verdict_label": VERDICT_LABELS[self.verdict],
             "status_line": self.status_line(),
+            "ending": self.ending(),
             "non_default": list(self.settings.get("non_default") or []),
         }
 
@@ -419,6 +460,17 @@ class RunRecorder:
         #: The preparation's trail (scidb.provenance.narrowing.Narrowing): why
         #: the run had the combinations it had. Set once prepare returned.
         self.narrowing: Any = None
+        #: ``covers(narrowing)`` works out what the run was going to cover, for
+        #: one that failed before its preparation did (scidb.provenance.run_coverage).
+        self.covers: "Callable[[Narrowing], None] | None" = None
+        #: The output variables, for a run that fails before it has a state.
+        self.output_types: list[str] = []
+        #: The exception the run ended on.
+        self.error: "BaseException | None" = None
+        #: Whether the preparation returned, and whether the loop reached its summary.
+        self.is_prepared = False
+        self.loop_done = False
+        self.finished = False
         #: The combinations handed to the loop, in the loop's order.
         self.planned: list[dict] = []
         #: The combinations ``skip_computed`` found up to date.
@@ -435,6 +487,12 @@ class RunRecorder:
 
     # ---- collecting ------------------------------------------------------
 
+    def trail(self) -> Narrowing:
+        """The trail the run's preparation fills, kept here from the start so
+        that a preparation that fails leaves what it had worked out."""
+        self.narrowing = Narrowing()
+        return self.narrowing
+
     def prepared(self, state: Any) -> None:
         """What the run's preparation decided: its trail, and WHICH call site
         ran (``call_id``, and the variable type per argument). A failure row
@@ -443,6 +501,8 @@ class RunRecorder:
         from scidb.model.input_spec import type_name
 
         self.narrowing = state.narrowing
+        self.is_prepared = True
+        self.output_types = list(state.output_types or [])
         self.planned = list(state.full_combos or [])
         self.already_done = list(state.skipped_combos or [])
         self.settings["call_id"] = state.call_id
@@ -457,6 +517,7 @@ class RunRecorder:
             if info.get(k) is not None:
                 self.counts[k] = int(info[k])
         if info.get("event") == "summary":
+            self.loop_done = True
             self.counts["no_data"] = int(info.get("no_data") or 0)
             self.cancelled = bool(info.get("cancelled"))
             self.stopped = bool(info.get("stopped"))
@@ -521,8 +582,9 @@ class RunRecorder:
     def start(self, db: "DatabaseManager | None") -> str | None:
         """Mint the run's id and write its "started" row
         (scidb.provenance.run_lifecycle), so the run is visible while it
-        runs and a killed run reads as crashed. Call once the run is about
-        to execute; :meth:`finish` then writes the ended row. Returns the
+        runs and a killed run reads as crashed. Call before anything that can
+        fail (its inputs' keys, their loading); :meth:`finish` then writes the
+        ended row. Returns the
         run id, or None when nothing was written. Never raises."""
         fn = self.function_name
         why = self._not_recorded(db)
@@ -554,8 +616,16 @@ class RunRecorder:
         """Write the row and the run's outcome rows; returns the run id, or
         None when nothing was stored. Then, when :meth:`start` wrote a
         started row, the ended row: *error* is the exception the run is
-        ending with, if any (``run_lifecycle.end_status``). Never raises."""
+        ending with, if any (``run_lifecycle.end_status``). Never raises, and
+        does nothing the second time."""
+        if self.finished:
+            return None
+        self.finished = True
+        self.error = error
+        if isinstance(error, KeyboardInterrupt):
+            self.cancelled = True
         try:
+            self._cover_after_failure()
             self._explain_zero(int(up_to_date or 0), error)
             return self._finish(db, list(output_types or []), int(up_to_date or 0), progress_fn)
         except Exception as e:  # never fail a run over its record
@@ -596,21 +666,90 @@ class RunRecorder:
         if total == 0:
             log_zero(self.function_name, self.narrowing.to_dict())
 
+    def _cover_after_failure(self) -> None:
+        """What a run that failed in its preparation was going to cover."""
+        if self.error is None or self.is_prepared or self.covers is None:
+            return
+        trail = self.narrowing if self.narrowing is not None else self.trail()
+        if trail.expected is None:
+            try:
+                self.covers(trail)
+            except Exception as e:  # the run's error is still worth storing
+                Log.warn(f"[coverage] {self.function_name}: not known: {type(e).__name__}: {e}")
+
     def _not_reached(self) -> list[dict]:
-        """The planned combinations a cancelled or stopped loop never got to:
-        the loop goes through them in order."""
-        if not (self.cancelled or self.stopped):
+        """The combinations a run that ended early never got to: those its
+        preparation had not ruled out, or, once it was looping, those after
+        where it stopped (the loop goes through them in order)."""
+        if not self.is_prepared:
+            trail = self.narrowing
+            if self.error is None or trail is None:
+                return []
+            out = {place_of(c, trail.level) for _o, c, _r in trail.left_out}
+            return [c for c in trail.expected or [] if place_of(c, trail.level) not in out]
+        if not (self.cancelled or self.stopped or (self.error is not None and not self.loop_done)):
             return []
+        return self._looped()[self.counts["completed"] + self.counts["skipped"]:]
+
+    def _looped(self) -> list[dict]:
+        """The combinations the loop goes through, in its order."""
         from scifor.locations import filter_combos
 
-        planned = filter_combos(self.planned, self.settings["locations"], context=f"{self.function_name} (not reached)")
-        return planned[self.counts["completed"] + self.counts["skipped"]:]
+        return filter_combos(self.planned, self.settings["locations"], context=f"{self.function_name} (run record)")
+
+    def _computed(self) -> list[dict]:
+        """The combinations the loop got a value for: those it reached, less
+        those it reported as failed or without data."""
+        from collections import Counter
+
+        level = self.narrowing.level
+        gone = Counter(place_of(e["metadata"], level) for e in self.outcomes.events)
+        out = []
+        for combo in self._looped()[: self.counts["completed"] + self.counts["skipped"]]:
+            place = place_of(combo, level)
+            if gone[place]:
+                gone[place] -= 1
+            else:
+                out.append(combo)
+        return out
+
+    def _explain_unsaved(self, output_types: list[str]) -> None:
+        """A row for each computed combination that has no result: never going
+        to be saved, or lost when the save itself failed (a save is all or
+        nothing)."""
+        if not (self.is_prepared and self.narrowing is not None and self.counts["completed"]):
+            return
+        if not self.settings["save"] or not output_types:
+            why = "This step saves no output." if self.settings["save"] else "A draft run saves nothing."
+            for combo in self._computed():
+                self.narrowing.leave_out(NOT_KEPT, combo, why)
+        elif (
+            self.error is not None and self.loop_done and not self.saved_records
+            and not (self.stopped or self.cancelled)
+        ):
+            message = _error_note(self.error, self.function_name)["message"]
+            lost = self._computed()
+            for variable in output_types:
+                for combo in lost:
+                    self.save_skipped(variable, combo, message)
+            Log.warn(f"[run_summary] {self.function_name}: the save failed, so {len(lost)} computed combination(s) were lost")
 
     def _notes(self, up_to_date: int) -> dict:
         notes: dict = {
             "failures": self.failures, "output_skips": self.output_skips, "save_skips": self.save_skips,
         }
+        if self.error is not None:
+            notes["error"] = _error_note(self.error, self.function_name)
+            notes["reached_loop"] = self.loop_done or bool(self.counts["completed"] + self.counts["skipped"])
         trail = self.narrowing
+        if trail is not None and trail.expected is not None:
+            covered = [*trail.expected, *self.planned, *self.already_done]
+            notes["expected"] = len({place_of(c, trail.level) for c in covered})
+            notes["wanted"] = trail.wanted
+            if not trail.level:
+                notes["whole_dataset"] = self._whole_dataset_rows()
+        if trail is not None and trail.all_excluded:
+            notes["all_excluded"] = trail.all_excluded
         if trail is not None:
             # Which rows of `_run_outcome` this run could write: a run from
             # before 2026-12-23 lacks it, and its report says "not recorded"
@@ -621,12 +760,31 @@ class RunRecorder:
             notes["narrowing"] = trail.to_dict()
         return notes
 
+    def _whole_dataset_rows(self) -> list[list]:
+        """``[outcome, blame, reason, variables]`` per combination with no result, for a
+        step that runs once over everything: ``_run_outcome`` keeps rows by
+        location, and it has none."""
+        rows = []
+        for e in self.outcomes.events:
+            failure = e["failure"]
+            no_data = bool(failure.get("no_data"))
+            rows.append([NO_DATA if no_data else FAILED, None if no_data else failure.get("blame"), failure.get("reason"), []])
+        rows += [[o, None, reason, []] for o, _c, reason in self.narrowing.left_out if o != EXCLUDED_ROW]
+        rows += [[UP_TO_DATE, None, "", []] for _ in self.already_done]
+        rows += [[NOT_REACHED, None, "", []] for _ in self._not_reached()]
+        rows += [
+            [NOT_SAVED, None, reason, [variable]] for variable, loc, reason in self.not_saved_locations
+            if all(str(k).startswith("__") for k in loc)
+        ]
+        return rows
+
     def _finish(self, db, output_types, up_to_date, progress_fn) -> str | None:
         fn = self.function_name
         why = self._not_recorded(db)
         if why is not None:
             Log.debug(f"[run_summary] {fn}: {why}; run not recorded")
             return None
+        self._explain_unsaved(output_types)
         from scidb.provenance.graph import generate_run_id
 
         t0 = time.perf_counter()
@@ -641,6 +799,9 @@ class RunRecorder:
         journal = Log.current_run()
         group_id = getattr(journal, "run_id", None)
         c = self.counts
+        if self.error is not None and not c["total"]:
+            # A loop that ended without a word (MATLAB's, when it raises).
+            c["total"] = len(self.planned)
         failed = max(c["skipped"] - c["no_data"], 0)
         duration_ms = int((time.perf_counter() - self._t0) * 1000)
         row = [
@@ -741,6 +902,17 @@ class RunRecorder:
         return run_id
 
 
+def _error_note(exc: BaseException, fn_name: str) -> dict:
+    """The error a run ended on, as its notes keep it."""
+    from scifor.failures import failure_from_exception
+
+    failure = failure_from_exception(exc, fn_name=fn_name, metadata={}, stage="run").to_dict()
+    return {
+        "type": type(exc).__name__, "message": failure["message"],
+        "blame": "user_value" if isinstance(exc, OutputSaveError) else failure["blame"],
+    }
+
+
 def run_local_start(summary: RunSummary):
     """The run's start on the local clock that ``_record_save.timestamp`` uses
     (naive local datetime), or ``None``. The one conversion of a run's
@@ -798,6 +970,7 @@ def run_summaries(
     since: Any = None,
     language: str | None = None,
     run_ids: "list[str] | None" = None,
+    reached_loop: bool = False,
     limit: int = 50,
 ) -> list[RunSummary]:
     """Stored runs, newest first. *outputs* keeps the runs that wrote to any
@@ -806,6 +979,7 @@ def run_summaries(
     *language* those of one language: how a caller that only watched a run
     from outside (the GUI and a MATLAB run) finds what it stored.
     *run_ids* keeps exactly those runs (a multi-step run's summary).
+    *reached_loop* leaves out runs that failed before their first combination.
     ``[]`` before the table exists."""
     if not duck.table_exists(TABLE):
         return []
@@ -825,6 +999,8 @@ def run_summaries(
     if run_ids is not None:
         where.append("list_contains(?::VARCHAR[], run_id)")
         params.append([str(r) for r in run_ids])
+    if reached_loop:
+        where.append("coalesce(json_extract_string(notes, '$.reached_loop'), 'true') = 'true'")
     sql = f"SELECT {', '.join(_COLUMNS)} FROM {TABLE}"
     if where:
         sql += " WHERE " + " AND ".join(where)

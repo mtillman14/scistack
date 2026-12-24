@@ -14,7 +14,8 @@ classdef TestBlameCases < matlab.unittest.TestCase
             end
             ids = struct('plain', 'MATLAB:test', 'setup', 'scidb:Test', ...
                 'user_value', 'scistack:userValue', ...
-                'user_value_probable', 'scistack:userValue:probable');
+                'user_value_probable', 'scistack:userValue:probable', ...
+                'wrong_arguments', 'MATLAB:TooManyInputs');
             for i = 1:numel(cases)
                 c = cases{i};
                 no_data = isfield(c, 'no_data') && logical(c.no_data);

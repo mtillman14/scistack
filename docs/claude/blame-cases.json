@@ -12,6 +12,9 @@
     "  setup                ActionableError             / 'scidb:Test'",
     "  user_value           UserValueError              / 'scistack:userValue'",
     "  user_value_probable  UserValueError(probable)    / 'scistack:userValue:probable'",
+    "  wrong_arguments      a call the signature refuses / 'MATLAB:TooManyInputs'",
+    "(`load`, an input that could not be read, is Python's alone: inputs are",
+    "loaded in Python in both languages, scifor.failures.blame_on.)",
     "frames: origins OUTERMOST first (user | framework | library).",
     "no_data: a NoDataError / scifor:NoData combination.",
     "today: MATLAB before stage 4, where it differed (it checked the frames",
@@ -28,6 +31,7 @@
     {"id": 8, "name": "user_value", "error": "user_value", "frames": ["framework"], "blame": "user_value", "probable": false},
     {"id": 9, "name": "user_value_probable", "error": "user_value_probable", "frames": ["framework"], "blame": "user_value", "probable": true},
     {"id": 10, "name": "no_frames", "error": "plain", "frames": [], "blame": "internal", "probable": false},
-    {"id": 11, "name": "library_only", "error": "plain", "frames": ["library"], "blame": "internal", "probable": false}
+    {"id": 11, "name": "library_only", "error": "plain", "frames": ["library"], "blame": "internal", "probable": false},
+    {"id": 12, "name": "wrong_arguments", "error": "wrong_arguments", "frames": ["framework"], "blame": "setup", "probable": false}
   ]
 }

@@ -60,8 +60,8 @@ from scifor import LoopHooks
 from scifor import output_column_name as _output_column_name
 from scifor import schema_types as _scifor_schema_types
 from scifor.distribute import distribute_option, distribute_target_name, row_order_warning
+from scifor.failures import blame_on
 from scifor.foreach import bind_path_inputs
-from scifor.locations import LocationFilter
 from scifor.foreach import resolve_distribute_target as _scifor_resolve_distribute_target
 from scifor.foreach import resolve_pathinput_discovery as _scifor_resolve_pathinput_discovery
 from scifor.project.root import project_root as current_project_root
@@ -115,7 +115,8 @@ from scidb.provenance.save import constant_bindings
 from scidb.provenance.save import pathinput_edge_rid
 from scidb.provenance.graph import compute_pathinput_record_id
 from scidb.store.database import get_database
-from scidb.provenance.outcomes import EXCLUDED, EXCLUDED_ROW, MISSING_INPUT
+from scidb.provenance.run_coverage import cover, note_all_excluded, place_of
+from scidb.provenance.outcomes import EXCLUDED_ROW, MISSING_INPUT
 from scidb.store.exclusions import filter_excluded_combos
 _PLACEHOLDER_RE = re.compile(r"\{([^{}]+)\}")
 _VARIANT_TOKEN = "variant"
@@ -1049,16 +1050,6 @@ def _existing_filter_skip_reason(
     return None
 
 
-def _place(combo: dict, level) -> tuple:
-    return tuple(location_text(combo.get(k)) for k in level)
-
-
-def _existing_places(db, level) -> set:
-    """The places the database knows. Values named by the call make a product
-    that also holds places that do not exist; a report counts only these."""
-    return {tuple(location_text(v) for v in p) for p in db.distinct_schema_combinations(level)} if level else set()
-
-
 def _existing_combos(
     metadata_iterables: dict,
     inputs: dict,
@@ -1070,7 +1061,6 @@ def _existing_combos(
     discovered_combos: "list | None" = None,
     disk_filled_keys: "frozenset | set" = frozenset(),
     narrowing: "_narrowing.Narrowing",
-    locations: "LocationFilter | None" = None,
 ) -> "list[dict] | None":
     """Prepare stage: the combos to run, restricted to schema combinations that
     exist in the database and not excluded. When the iterables were explicit,
@@ -1187,14 +1177,6 @@ def _existing_combos(
     )
     if all_combos is None and not excluded:
         return None
-    noted = excluded
-    if skip_reason and discovered_combos is None and any(is_loadable(v) for v in inputs.values()):
-        level = [k for k in metadata_iterables if k in _exclusion_db.dataset_schema_keys]
-        exists = _existing_places(_exclusion_db, level)
-        noted = [(c, why) for c, why in excluded if _place(c, level) in exists]
-    for combo, why in noted:
-        if locations is None or locations.matches(combo):
-            narrowing.leave_out(EXCLUDED, combo, why.reason)
     narrowing.step(_narrowing.EXCLUSIONS, len(named), len(kept), combos=named[: _narrowing.SHOWN_MAX])
     if excluded:
         Log.info(
@@ -1470,9 +1452,9 @@ def _load_all_inputs(
     # Step 10: Load all inputs into DataFrames (with __record_id and __branch_params)
     Log.debug(f"loading {len(inputs)} input(s) into DataFrames")
     excluded_rows: list = []
-    unnarrowed = _drop_excluded_rows(
-        fn_name, inputs, _convert_inputs(inputs, db, where), db, level, excluded_rows
-    )
+    with blame_on("load"):
+        converted = _convert_inputs(inputs, db, where)
+    unnarrowed = _drop_excluded_rows(fn_name, inputs, converted, db, level, excluded_rows)
     if narrowing is not None:
         # Two inputs saved at one excluded trial leave it out once.
         rows = {tuple(sorted(at.items())): e.reason for at, e in excluded_rows}
@@ -2786,26 +2768,40 @@ def _expand_combos(
     )
 
 
-def _leave_out_missing_inputs(
-    narrowing, inputs: dict, loaded: dict, level, full_combos: list, base_combos: "list[dict]",
-    from_product: bool, db, locations: "LocationFilter", where,
-) -> None:
-    """Note each combination that was asked for and has no call because an
-    input has no data there, naming the input (the run report's "Missing
-    data"). *from_product*: *base_combos* also holds places that do not exist
-    (:func:`_existing_places`), which do not count."""
-    level = list(level)
-    if not level or db is None:
-        return
+def _named_files(discovered, inputs: dict, read: list, level: list, iterables: dict, given: set):
+    """The combinations a run reads files for: those found on disk or, when
+    the call names every value (nothing is then looked for), all it names."""
+    if discovered is None and level and not read and _has_pathinput(inputs) and set(level) <= given:
+        return [dict(zip(level, c)) for c in product(*(iterables[k] for k in level))]
+    return discovered
 
-    ran = {_place(c, level) for c in full_combos}
-    missing = {
-        _place(c, level): c for c in base_combos
-        if _place(c, level) not in ran and locations.matches(c)
-    }
-    if missing and from_product:
-        exists = _existing_places(db, level)
-        missing = {place: c for place, c in missing.items() if place in exists}
+
+def covers_as_called(fn_name: str, inputs: dict, outputs: list, iterables: dict, locations, db):
+    """``covers(narrowing)`` for a run that fails before its keys are settled
+    (``RunRecorder.covers``): what it was going to cover, read off the call."""
+
+    def values(v) -> list:
+        return [v] if isinstance(v, str) or not hasattr(v, "__iter__") else list(v)
+
+    given = {k: values(v) for k, v in iterables.items()}
+    return lambda narrowing: cover(
+        narrowing, db if db is not None else database_or_none(), list(given),
+        fn_name=fn_name, explicit={k: v for k, v in given.items() if v}, locations=locations,
+        outputs=_output_variables(outputs), inputs=_input_variables(_with_merged_tables(inputs)),
+    )
+
+
+def _leave_out_missing_inputs(
+    narrowing, inputs: dict, loaded: dict, full_combos: list, where,
+) -> None:
+    """Note each expected combination (``scidb.provenance.run_coverage``) that is
+    not excluded and has no call because an input has no data there, naming the
+    input (the run report's "Missing data")."""
+    if narrowing.expected is None:
+        return
+    level = narrowing.level
+    done = {place_of(c, level) for c in full_combos} | {place_of(c, level) for _o, c, _r in narrowing.left_out}
+    missing = [c for c in narrowing.expected if place_of(c, level) not in done]
     if not missing:
         return
     have: list = []  # (variable, its keys among the level, the places it has)
@@ -2818,15 +2814,16 @@ def _leave_out_missing_inputs(
             } if len(frame) else set()
             have.append((name, keys, places))
     rule = " that passes the data filter" if where is not None else ""
-    for combo in missing.values():
-        lacking = [
-            name for name, keys, places in have
-            if tuple(location_text(combo.get(k)) for k in keys) not in places
-        ]
-        narrowing.leave_out(
-            MISSING_INPUT, {k: combo.get(k) for k in level},
-            f"No {' or '.join(dict.fromkeys(lacking)) or 'input data'} here{rule}",
-        )
+    reads_files = _has_pathinput(inputs)
+    for combo in missing:
+        lacking = list(dict.fromkeys(
+            name for name, keys, places in have if place_of(combo, keys) not in places
+        ))
+        if lacking:
+            reason = f"No {' or '.join(lacking)} here{rule}"
+        else:
+            reason = "No file found here" if reads_files else f"No input data here{rule}"
+        narrowing.leave_out(MISSING_INPUT, combo, reason)
 
 
 def _loaded_tables(spec, value) -> "list[tuple[str, Any]]":
@@ -2862,6 +2859,7 @@ def _for_each_prepare(
     endpoint_kind: "str | None" = None,
     project_root: "str | _Path | None" = None,
     glued_constants: "dict[str, Any] | None" = None,
+    narrowing: "_narrowing.Narrowing | None" = None,
 ) -> "_ForEachState | None":
     """Run scidb.for_each's pre-loop work, as a sequence of named stages:
     :func:`_normalize_glue`, :func:`_resolve_iterables`,
@@ -2882,6 +2880,8 @@ def _for_each_prepare(
 
     The call arrives bundled (``scidb.run.foreach_call``); ``selection`` has
     ``schema_filter`` / ``schema_keys`` already resolved by ``for_each``.
+    ``narrowing`` is the run recorder's trail, filled in place, so a run that
+    fails in here still says what it was going to cover.
     """
     as_table, distribute = options.as_table, options.distribute
     where, metadata_iterables = selection.where, dict(selection.metadata_iterables)
@@ -2971,7 +2971,7 @@ def _for_each_prepare(
 
     # The metadata iterables: [] filled from the database / disk, schema
     # propagated, schema-key values stringified.
-    narrowing = _narrowing.Narrowing()
+    narrowing = narrowing if narrowing is not None else _narrowing.Narrowing()
     resolved = _resolve_iterables(metadata_iterables, to_load, db, distribute, narrowing)
     metadata_iterables, _discovered_combos, needs_resolve, resolved_db, _disk_filled = resolved
 
@@ -3047,6 +3047,21 @@ def _for_each_prepare(
         {p: c for p, c in path_glue.items() if isinstance(inputs.get(p), _PathInputCls)},
     )
 
+    # What the run is expected to cover, and what of it is excluded: before
+    # anything loads, so a failed load leaves them known.
+    run_db = resolved_db or db or database_or_none()
+    read, written = _input_variables(_with_merged_tables(to_load)), _output_variables(outputs)
+    if context.preview is None:
+        given = {k["key"] for k in narrowing.keys if k["source"] in (_narrowing.CALLER, _narrowing.SCOPE)}
+        cover(
+            narrowing, run_db, level,
+            fn_name=fn_name,
+            explicit={k: v for k, v in metadata_iterables.items() if k in given},
+            locations=selection.locations,
+            outputs=written, inputs=read,
+            found=_named_files(_discovered_combos, inputs, read, level, metadata_iterables, given),
+        )
+
     # Only the schema combinations that exist (and are not excluded).
     all_combos = _existing_combos(
         metadata_iterables,
@@ -3058,7 +3073,6 @@ def _for_each_prepare(
         discovered_combos=_discovered_combos,
         disk_filled_keys=_disk_filled,
         narrowing=narrowing,
-        locations=LocationFilter.of(selection.locations),
     )
 
     # Bulk-load every input (+ glue fusion on the loaded tables).
@@ -3074,6 +3088,10 @@ def _for_each_prepare(
         narrowing=narrowing,
     )
     per_combo_glue = glue_fusion.per_combo
+    note_all_excluded(
+        narrowing, run_db, [c for o, c, _r in narrowing.left_out if o == EXCLUDED_ROW],
+        fn_name=fn_name, outputs=written, inputs=read,
+    )
 
     # Variant tracking: rid -> branch_params, and each input's kind.
     loaded_inputs, rid_to_bp, tracked_params, fixed_rid_values, colsel_params = (
@@ -3110,14 +3128,7 @@ def _for_each_prepare(
             dict(zip(metadata_iterables, c, strict=False))
             for c in product(*metadata_iterables.values())
         ]
-    _leave_out_missing_inputs(
-        narrowing, to_load, loaded_inputs, level, full_combos, base_combos,
-        _discovered_combos is None and _existing_filter_skip_reason(
-            to_load, needs_resolve, _discovered_combos, _disk_filled, resolved_db
-        ) is not None,
-        resolved_db or db or database_or_none(),
-        LocationFilter.of(selection.locations), where,
-    )
+    _leave_out_missing_inputs(narrowing, to_load, loaded_inputs, full_combos, where)
     if not full_combos:
         if base_combos:
             # The existing-data filter does not run when no key was `[]`

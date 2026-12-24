@@ -1,12 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildRows, deletePlanText, cellFor, inheritedFrom, isRollUp, plotAtCell, plotAtLabel, columnHeader, dataKindText, dataKindTitle, filterRows, judgedColumns, notInRun, outcomeFor, runOnlyLocations, stateCounts, footerTitle, legendEntries, locationKey, parseKey, sortTableRows, searchTableRows, filterTableRows, tableCellText, type Column, type OutcomeCell, type OutcomeColumn, type TableRow } from './dataView.js'
+import { buildRows, deletePlanText, cellFor, inheritedFrom, isRollUp, plotAtCell, plotAtLabel, columnHeader, dataKindText, dataKindTitle, filterRows, judgedColumns, outcomeFor, runOnlyLocations, stateCounts, footerTitle, legendEntries, locationKey, parseKey, sortTableRows, searchTableRows, filterTableRows, tableCellText, type Column, type OutcomeCell, type OutcomeColumn, type TableRow } from './dataView.js'
 
 const KEYS = ['subject', 'trial']
 
 function column(variable: string, keys: string[], cells: Record<string, string>): Column {
   return {
-    variable, keys, resolved: true, counts: {}, footer: '', present: 0, counted: 0, unchecked: 0, notes: [],
+    variable, keys, resolved: true, counts: {}, footer: '', present: 0, counted: 0, notes: [],
     cells: Object.fromEntries(Object.entries(cells).map(([k, s]) => [k, { state: s as never, glyph: '', detail: '', record_ids: [] }])),
   }
 }
@@ -46,12 +46,12 @@ test('filtering keeps the bad leaves and their parents', () => {
   assert.deepEqual(filterRows(rows, [c], []), [])
 })
 
-const RANK: Record<string, number> = { new_result: 4, up_to_date: 2, user_code: 20 }
+const RANK: Record<string, number> = { new: 4, up_to_date: 2, 'error/user_code': 20 }
 function ran(keys: string[], cells: Record<string, string[]>): OutcomeColumn {
   return {
     keys,
     cells: Object.fromEntries(Object.entries(cells).map(([k, outcomes]) => [k, {
-      state: outcomes[0], glyph: '', label: '', tone: '', detail: '', note: '', rank: RANK[outcomes[0]] ?? 1, outcomes,
+      state: outcomes[0], glyph: '', label: '', tone: '', text: '', detail: '', note: '', rank: RANK[outcomes[0]] ?? 1, outcomes,
     } as OutcomeCell])),
   }
 }
@@ -61,31 +61,30 @@ test('a row shows when an outcome of the run AND a state of today are both on', 
   const c = column('Filt', KEYS, {
     'subject=1|trial=1': 'present', 'subject=1|trial=2': 'failed', 'subject=2|trial=1': 'present',
   })
-  const run = ran(KEYS, { 'subject=1|trial=1': ['new_result'], 'subject=1|trial=2': ['user_code', 'new_result'] })
+  const run = ran(KEYS, { 'subject=1|trial=1': ['new'], 'subject=1|trial=2': ['error/user_code', 'new'] })
   const kept = (on: string[], states: string[]) =>
     filterRows(rows, [c], states, { column: run, on: new Set(on) }).flatMap(r => r.children.map(l => l.id)).length
-  assert.equal(kept(['new_result', 'user_code', 'not_in_run'], ['present', 'failed']), 3)
-  assert.equal(kept(['user_code'], ['present', 'failed']), 1)
-  assert.equal(kept(['user_code'], ['present']), 0)
-  assert.equal(kept(['new_result'], ['failed']), 1, 'a location with two outcomes answers to both')
+  assert.equal(kept(['new', 'error/user_code', 'not_in_run'], ['present', 'failed']), 3)
+  assert.equal(kept(['error/user_code'], ['present', 'failed']), 1)
+  assert.equal(kept(['error/user_code'], ['present']), 0)
+  assert.equal(kept(['new'], ['failed']), 1, 'a location with two outcomes answers to both')
   assert.equal(kept(['not_in_run'], ['present', 'failed']), 1)
   assert.equal(kept([], ['present', 'failed']), 0)
-  assert.equal(notInRun(rows, run), 1)
 })
 
 test('the run column follows the row: its own, a coarser one, or the worst below', () => {
-  const run = ran(KEYS, { 'subject=1|trial=1': ['new_result'], 'subject=1|trial=2': ['user_code'] })
-  assert.equal(outcomeFor(run, [['subject', '1'], ['trial', '1']])?.state, 'new_result')
-  assert.equal(outcomeFor(run, [['subject', '1']])?.state, 'user_code')
+  const run = ran(KEYS, { 'subject=1|trial=1': ['new'], 'subject=1|trial=2': ['error/user_code'] })
+  assert.equal(outcomeFor(run, [['subject', '1'], ['trial', '1']])?.state, 'new')
+  assert.equal(outcomeFor(run, [['subject', '1']])?.state, 'error/user_code')
   assert.equal(outcomeFor(run, [['subject', '2']]), null)
-  assert.equal(outcomeFor(ran(['subject'], { 'subject=1': ['up_to_date'] }), [['subject', '1'], ['trial', '7']])?.state, 'up_to_date')
+  assert.equal(outcomeFor(ran(['subject'], { 'subject=1': ['matches/skipped'] }), [['subject', '1'], ['trial', '7']])?.state, 'matches/skipped')
 })
 
 test('places only the run knows are added, inside the tab scope', () => {
-  const run = ran(KEYS, { 'subject=1|trial=1': ['new_result'], 'subject=1|trial=9': ['new_result'], 'subject=3|trial=1': ['new_result'] })
+  const run = ran(KEYS, { 'subject=1|trial=1': ['new'], 'subject=1|trial=9': ['new'], 'subject=3|trial=1': ['new'] })
   assert.deepEqual(runOnlyLocations(run, ['subject=1|trial=1'], { subject: ['1'] }), ['subject=1|trial=9'])
   // A step per subject over rows per trial: the subject is already there.
-  assert.deepEqual(runOnlyLocations(ran(['subject'], { 'subject=1': ['new_result'] }), ['subject=1|trial=1']), [])
+  assert.deepEqual(runOnlyLocations(ran(['subject'], { 'subject=1': ['new'] }), ['subject=1|trial=1']), [])
 })
 
 test('a step is judged by what it writes, not by its finer inputs', () => {
@@ -99,11 +98,6 @@ test('a step is judged by what it writes, not by its finer inputs', () => {
   assert.deepEqual(filterRows(rows, judged, ['outdated']), [], 'a stale input is not a stale result')
   assert.deepEqual(filterRows(rows, judged, ['present']).map(r => r.children.length), [3])
   assert.deepEqual(judgedColumns([input]).map(c => c.variable), ['In'], 'a step that writes no variable')
-})
-
-test('what a run did not cover is counted at the keys it ran per', () => {
-  const rows = buildRows(['subject=1|trial=1', 'subject=2|trial=1', 'subject=2|trial=2', 'subject=2|trial=3'], KEYS)
-  assert.equal(notInRun(rows, ran(['subject'], { 'subject=1': ['new_result'] })), 1)
 })
 
 test('a state counts the locations that have it in any column', () => {

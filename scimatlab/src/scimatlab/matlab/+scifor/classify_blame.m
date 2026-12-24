@@ -17,6 +17,8 @@ function [blame, probable, rule] = classify_blame(identifier, frames, no_data)
 %   3. setup      -- an error() with a scifor:/scidb:/scistack: identifier:
 %      SciStack refused on purpose and says what to change. Python:
 %      ActionableError, checked before the frames there too.
+%      Also a function called with arguments it does not take, when SciStack
+%      made the call. Python: scifor.failures.call_user_function.
 %   4. user_code  -- the innermost non-library frame is the user's.
 %   5. internal   -- anything else SciStack's code raised.
 %
@@ -45,7 +47,12 @@ function [blame, probable, rule] = classify_blame(identifier, frames, no_data)
     else
         innermost = find(~strcmp({frames.origin}, 'library'), 1, 'last');
     end
-    if isempty(innermost)
+    wrong_call = {'MATLAB:TooManyInputs', 'MATLAB:maxrhs', 'MATLAB:TooManyOutputs', 'MATLAB:maxlhs'};
+    if any(strcmp(id, wrong_call)) && ...
+            (isempty(innermost) || ~strcmp(frames(innermost).origin, 'user'))
+        blame = 'setup';
+        rule = sprintf('%s: the function does not take the arguments it was given', id);
+    elseif isempty(innermost)
         blame = 'internal';
         rule = 'no non-library frame';
     elseif strcmp(frames(innermost).origin, 'user')

@@ -412,3 +412,68 @@ def test_failure_group_wire_carries_the_label():
     wire = FailureGroup(example=frame_failure, combos=["s=1"]).to_dict()
     assert {"blame", "probable", "blame_label"} <= set(wire)
     assert classify_blame(ActionableError("x"), [])[0] == "setup"
+
+
+# The three parts blame used to miss (2026-12-24: 145 of 157 "SciStack errors"
+# in one project were the user's to fix).
+
+
+def _blame_of(fn, **kwargs):
+    from scifor.failures import call_user_function, failure_from_exception
+
+    with pytest.raises(Exception) as info:
+        call_user_function(fn, **kwargs)
+    return failure_from_exception(info.value, fn_name="f", metadata={}, stage="call").blame
+
+
+def test_arguments_the_function_does_not_take_are_setup():
+    def needs_two(a, b):
+        return a
+
+    assert _blame_of(needs_two, a=1) == "setup"
+    assert _blame_of(needs_two, a=1, b=2, c=3) == "setup"
+
+
+def test_a_type_error_inside_the_function_is_still_the_functions():
+    def calls_wrongly(a):
+        return (lambda x: x)()
+
+    assert _blame_of(calls_wrongly, a=1) == "user_code"
+
+
+def test_a_wrapper_with_a_narrower_signature_does_not_make_it_setup():
+    """A plot step's wrapper reads like the user's function but takes its path
+    too: the user's own TypeError is still theirs."""
+    import functools
+
+    def plot_mine(signal):
+        raise TypeError("mine")
+
+    @functools.wraps(plot_mine)
+    def wrapped(**kwargs):
+        kwargs.pop("path")
+        return plot_mine(**kwargs)
+
+    assert _blame_of(wrapped, signal=1, path="x") == "user_code"
+
+
+def test_reading_an_input_is_load_and_a_refusal_keeps_its_own_blame():
+    from scifor.failures import blame_on, failure_from_exception
+
+    for raised, expected in ((KeyError("x"), "load"), (ActionableError("change it"), "setup")):
+        with pytest.raises(type(raised)) as info, blame_on("load"):
+            raise raised
+        assert info.value is raised
+        assert failure_from_exception(raised, fn_name="f", metadata={}, stage="run").blame == expected
+
+
+def test_python_called_by_a_matlab_function_is_the_functions_error():
+    import json
+
+    from scifor.matlab_loop import failure_json
+
+    try:
+        json.loads("{")
+    except ValueError as exc:
+        in_call = json.loads(failure_json(exc, "f", "", "call"))
+    assert in_call["blame"] == "user_code"

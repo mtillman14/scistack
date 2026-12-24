@@ -5,6 +5,7 @@ import {
   columnShapeText,
   legendText,
   shapeLines,
+  switchesOf,
   verdictTone,
   bytesText,
   durationText,
@@ -87,10 +88,24 @@ test('opening after every run is on until it is unticked', () => {
   assert.equal(parseAutoOpen('off'), false)
 })
 
-test('attention lists problems before notes across both parts', () => {
-  const data = { attention: [{ severity: 'problem', kind: 'cells', text: 'p', variable: null }] } as unknown as RunReportData
-  const items = attentionOf(report([{ severity: 'note', kind: 'no_data', text: 'n', variable: null }]), data)
+test('attention lists problems before notes', () => {
+  const items = attentionOf(report([
+    { severity: 'note', kind: 'no_data', text: 'n', variable: null },
+    { severity: 'problem', kind: 'mixed_saves', text: 'p', variable: null },
+  ]))
   assert.deepEqual(items.map(a => a.text), ['p', 'n'])
+})
+
+test('a tile with parts is switched by its parts', () => {
+  const tile = (name: string, parts: string[]) => ({
+    tile: name, label: name, glyph: '', tone: 'ok', meaning: '', count: 0, recorded: true,
+    parts: parts.map(part => ({ part, label: part, count: 0 })),
+  })
+  const outcomes = {
+    tiles: [tile('new', []), tile('changed_inputs', ['differ', 'same'])],
+    total: { count: 0, unaccounted: 0, text: '', others: '' }, column: { keys: [], cells: {} },
+  }
+  assert.deepEqual(switchesOf(outcomes), ['new', 'changed_inputs/differ', 'changed_inputs/same'])
 })
 
 test('records are read without asking only for a modest run', () => {

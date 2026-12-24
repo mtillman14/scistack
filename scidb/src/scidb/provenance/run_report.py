@@ -214,6 +214,8 @@ class _RunGraph:
     save_counts: dict[str, int]
     #: {invocation_id: (function_hash, run_options_label)}
     invocations: dict[str, tuple[str | None, str]]
+    #: Every call of the run, the skipped ones too.
+    all_invocation_ids: list[str] = field(default_factory=list)
 
 
 def _run_graph(db: "DatabaseManager", summary: RunSummary) -> _RunGraph:
@@ -249,7 +251,7 @@ def _run_graph(db: "DatabaseManager", summary: RunSummary) -> _RunGraph:
         inv: (fn_hash, provenance_query.run_options_label(dist, at, fc, av, lvl))
         for inv, fn_hash, dist, at, fc, av, lvl in inv_rows
     }
-    inv_ids = list(invocations)
+    inv_ids = all_ids = list(invocations)
 
     # An invocation's output slots append across runs, so "what this run
     # wrote" is, per slot location and type, the record with the newest save
@@ -324,6 +326,7 @@ def _run_graph(db: "DatabaseManager", summary: RunSummary) -> _RunGraph:
     return _RunGraph(
         run_row=run_row, invocation_ids=inv_ids, edges=edges, outputs=outputs,
         locations=locations, save_counts=save_counts, invocations=invocations,
+        all_invocation_ids=all_ids,
     )
 
 
@@ -1027,23 +1030,21 @@ def _computed_rows(graph: _RunGraph, cells: dict, schema_keys: list[str]) -> lis
 def _outcome_rows(db: "DatabaseManager", summary: RunSummary, schema_keys: list[str]) -> list[dict]:
     """The run's failed and no-data locations (``_run_outcome``)."""
     from scidb.provenance.outcomes import NO_DATA as OUTCOME_NO_DATA
-    from scidb.provenance.outcomes import TABLE
+    from scidb.provenance.outcomes import TABLE, error_label
 
     duck = db._duck
     if not duck.table_exists(TABLE):
         return []
     key_cols = "".join(f'"{k}", ' for k in schema_keys)
     rows = duck.fetchall(
-        f"SELECT {key_cols}outcome, blame, probable, reason FROM {TABLE} "
+        f"SELECT {key_cols}outcome, blame, reason FROM {TABLE} "
         f"WHERE run_id = ? AND outcome IN ('failed', 'no_data')",
         [summary.run_id],
     )
-    from scistacklog.journal import blame_headline
-
     n = len(schema_keys)
     out = []
     for row in rows:
-        outcome, blame, probable, reason = row[n:]
+        outcome, blame, reason = row[n:]
         no_data = outcome == OUTCOME_NO_DATA
         status = NO_DATA if no_data else FAILED
         out.append({
@@ -1051,8 +1052,7 @@ def _outcome_rows(db: "DatabaseManager", summary: RunSummary, schema_keys: list[
             "status": status,
             "status_label": STATUS_LABELS[status],
             "reason": (
-                "No input data here" if no_data
-                else f"{blame_headline(blame, bool(probable), summary.function_name)}: {reason}"
+                (reason or "No input data here") if no_data else f"{error_label(blame)}: {reason}"
             ),
             "inputs": {},
             "outputs": {},

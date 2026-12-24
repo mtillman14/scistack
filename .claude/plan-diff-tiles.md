@@ -43,6 +43,7 @@ A new result is compared with what was there before the run started. The first t
 **4. Show it (GUI)**
 - New tiles, with parts as on/off switches that filter the table below, plus one "values differ" button across all tiles.
 - Remove the "Up to date", "Returned value", "Not saved" and "Not in this run" tiles.
+- Lower section (user, 2026-12-24): remove the whole verdict line ("Not complete - 0 of 1 up to date - inputs changed (1) - 1 excluded") and its reason buttons. The tiles under it say the same. The tiles and each row's reason stay: only they show that something changed after the run.
 - Rebuild both committed bundles.
 
 **5. Hide odd results (scidb status, then GUI)**

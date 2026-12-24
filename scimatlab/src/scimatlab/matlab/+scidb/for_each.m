@@ -764,7 +764,7 @@ function result_tbl = for_each(fn, inputs, outputs, varargin)
         % cache so we don't leak state on partial failures.
         try
             py.scimatlab.bridge.for_each_save(handle, py.list(), pyargs('save', false, ...
-                'loop_error', err.message));
+                'loop_error', err.message, 'loop_error_id', err.identifier));
         catch
             % best-effort cleanup
         end

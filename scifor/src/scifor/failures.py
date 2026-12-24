@@ -40,7 +40,7 @@ import os
 import sys
 import sysconfig
 import traceback
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -54,8 +54,8 @@ if TYPE_CHECKING:
 
 FrameOrigin = Literal["user", "framework", "library"]
 #: Who can fix a failure — see :func:`classify_blame`.
-Blame = Literal["no_data", "user_value", "setup", "user_code", "internal"]
-BLAME_VALUES = ("no_data", "user_value", "setup", "user_code", "internal")
+Blame = Literal["no_data", "user_value", "setup", "load", "user_code", "internal"]
+BLAME_VALUES = ("no_data", "user_value", "setup", "load", "user_code", "internal")
 # "run": an exception outside the per-combo loop (a save failure, a setup
 # error), recorded by a caller that catches what escaped for_each.
 FailureStage = Literal["prepare_inputs", "call", "run"]
@@ -185,6 +185,11 @@ class UserValueError(ActionableError):
         self.output = output
         self.stage = stage
         self.probable = probable
+
+
+class UserTypeError(UserValueError, TypeError):
+    """The user's function returned the wrong kind of value (no figure from a
+    ``plot_`` step, no dict from a ``stat_`` one). Still a ``TypeError``."""
 
 
 def validate_on_error(on_error: str) -> str:
@@ -493,8 +498,61 @@ def call_user_function(fn: Callable, /, *args: Any, **kwargs: Any) -> Any:
     """Call the user's function. Every for_each call of ``fn`` goes through
     here, because :func:`classify_blame` looks for this frame: everything
     deeper in a traceback is the user's function at work, even when that
-    function is a library's (``pandas.read_csv`` wired up in the GUI)."""
-    return fn(*args, **kwargs)
+    function is a library's (``pandas.read_csv`` wired up in the GUI).
+
+    Called with arguments it does not take, the function never started: the
+    step's wiring is wrong, so the error is ``setup``."""
+    try:
+        return fn(*args, **kwargs)
+    except TypeError as exc:
+        # No frame below this one: the call was refused, not something in it.
+        refused = exc.__traceback__ is not None and exc.__traceback__.tb_next is None
+        if refused and not _accepts(fn, args, kwargs):
+            _set_blame(exc, "setup")
+        raise
+
+
+def _accepts(fn: Callable, args: tuple, kwargs: dict) -> bool:
+    """Whether *fn* can be called with these arguments; True when unknown."""
+    try:
+        signature = inspect.signature(fn)
+    except (TypeError, ValueError):
+        return True
+    try:
+        signature.bind(*args, **kwargs)
+    except TypeError:
+        return False
+    return True
+
+
+def _set_blame(exc: BaseException, blame: str) -> None:
+    if not isinstance(exc, ActionableError) and _stated_blame(exc) is None:
+        exc._scistack_blame = blame  # type: ignore[attr-defined]
+
+
+def _stated_blame(exc: BaseException) -> "str | None":
+    """The blame a :func:`blame_on` block or :func:`call_user_function` gave
+    this exception, or the one it was raised ``from``."""
+    link: "BaseException | None" = exc
+    while link is not None:
+        blame = getattr(link, "_scistack_blame", None)
+        if blame is not None:
+            return blame
+        link = link.__cause__
+    return None
+
+
+@contextmanager
+def blame_on(blame: Blame) -> Iterator[None]:
+    """An exception that escapes this block is *blame*'s, whichever frame
+    raised it: reading an input is ``load`` even inside the user's
+    ``from_db()``. The exception itself is re-raised unchanged. An
+    :class:`ActionableError` keeps its own blame."""
+    try:
+        yield
+    except Exception as exc:
+        _set_blame(exc, blame)
+        raise
 
 
 def _is_user_call_frame(frame: FailureFrame) -> bool:
@@ -511,11 +569,13 @@ def classify_blame(
     1. ``no_data`` — a combo with no data (NoDataError). Not an error.
     2. The exception is an :class:`ActionableError` — its own ``blame``
        (``setup``; ``user_value`` for :class:`UserValueError`).
-    3. Find the innermost frame that is not library code. If it is the
+    3. The step it escaped from said so (:func:`blame_on`: ``load``;
+       :func:`call_user_function`: ``setup`` for arguments it does not take).
+    4. Find the innermost frame that is not library code. If it is the
        user's, or it is the :func:`call_user_function` frame itself (a
        library function the user chose failed on what it was given) —
        ``user_code``.
-    4. Otherwise (SciStack's own code raised, unmarked) — ``internal``.
+    5. Otherwise (SciStack's own code raised, unmarked) — ``internal``.
 
     Only the exception itself is checked for the marker, not its
     ``__context__``: a bug raised while handling an ActionableError is
@@ -530,6 +590,9 @@ def classify_blame(
         if blame not in BLAME_VALUES:
             blame = "setup"
         return blame, bool(getattr(exc, "probable", False)), f"{type(exc).__name__} is an ActionableError"
+    stated = _stated_blame(exc)
+    if stated is not None:
+        return stated, False, f"raised in a step blamed on {stated}"
     innermost = next((f for f in reversed(frames) if f.origin != "library"), None)
     if innermost is None:
         return "internal", False, "no non-library frame"

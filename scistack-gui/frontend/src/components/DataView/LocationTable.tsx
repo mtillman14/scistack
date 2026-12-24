@@ -113,12 +113,13 @@ function OutcomeCellView({ run, row }: { run: OutcomeColumn; row: Row }) {
   const cell = outcomeFor(run, row.path)
   const own = run.keys.length === row.path.length
   return (
-    <td style={styles.outcomeCell} title={cell?.detail ?? 'This run was not asked to cover this location.'}
+    <td style={styles.outcomeCell} title={cell?.detail ?? 'This location was not part of this run.'}
       data-outcome={cell?.state ?? 'not_in_run'}>
       {cell
         ? (
           <span style={own ? undefined : styles.rollUp}>
             <span style={{ color: OUTCOME_COLOR[cell.tone], fontWeight: 700 }}>{cell.glyph}</span> {cell.label}
+            {cell.text && <span style={styles.why}> · {cell.text}</span>}
             {cell.note && <span style={styles.keyName}> · {cell.note}</span>}
           </span>
         )

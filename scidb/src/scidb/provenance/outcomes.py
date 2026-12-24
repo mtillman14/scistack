@@ -72,11 +72,29 @@ EXCLUDED_ROW = "excluded_row"
 #: Already up to date, so not run. The graph cannot say which locations: a
 #: step that reads files is one call covering all of them.
 UP_TO_DATE = "up_to_date"
-LEFT_OUT = (EXCLUDED, MISSING_INPUT, NOT_REACHED, EXCLUDED_ROW, UP_TO_DATE)
+#: Ran, and was never going to be saved: a draft run, or a step with no output.
+NOT_KEPT = "not_kept"
+LEFT_OUT = (EXCLUDED, MISSING_INPUT, NOT_REACHED, EXCLUDED_ROW, UP_TO_DATE, NOT_KEPT)
 #: An anomaly finding on a saved record (``scidb.provenance.findings``, the
 #: owner of those rows). Not an outcome of a missing location: every reader
 #: here leaves them out.
 FINDING = "finding"
+
+#: What went wrong, by the blame ``scifor.failures.classify_blame`` stored, in
+#: the order things happen: THE words of the Error tile's parts and of a run
+#: that failed early. A result that could not be used and one that could not
+#: be stored are both the save's.
+ERROR_LABELS = {
+    "setup": "Setup Error",
+    "load": "Load Error",
+    "user_code": "User Code Error",
+    "user_value": "Save Error",
+    "internal": "SciStack Error",
+}
+
+
+def error_label(blame: "str | None") -> str:
+    return ERROR_LABELS.get(blame or "", ERROR_LABELS["internal"])
 
 #: Rows per INSERT statement.
 _CHUNK = 500
@@ -185,7 +203,7 @@ def record_outcomes(
             NO_DATA if no_data else FAILED,
             None if no_data else failure.get("blame"),
             None if no_data else bool(failure.get("probable")),
-            None if no_data else str(failure.get("reason") or "")[:2000],
+            str(failure.get("reason") or "")[:2000],
             at,
             run_id,
         ])

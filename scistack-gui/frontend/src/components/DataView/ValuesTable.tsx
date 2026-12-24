@@ -27,7 +27,6 @@ import WhereFilterRow, { WHERE_VARIABLES_LIST, type WhereFilter } from '../Where
 /** Each state's colour: the row's left edge and its glyph. */
 export const STATE_COLOR: Record<CellState, string> = {
   present: '#16a34a',
-  warning: '#d97706',
   outdated: '#d97706',
   failed: '#dc2626',
   missing: '#dc2626',

@@ -21,7 +21,7 @@ The canvas colour follows this verdict too: `function-node-colour.md`.
 | Why not, and where? | a reason → the data view filtered to those states | same |
 | What data do I have? | the data view (▦ Data), one column per variable; footer `present/expected` (expected = planned locations minus excluded); the rows are the locations the shown columns have cells at, in every view (`data_view._row_locations`, one rule): the full view lists every variable's planned locations at any depth, so "Expand all" shows every key's status as a focused view does, and focused on one variable it lists only that variable's locations (until 2026-12-08 the full view listed only `_schema` rows non-NULL at every key, so session-level data had no row: `.claude/plan-data-view-full-rows.md`). Variables in different planning groups: a variable whose keys have no values in a group plans nothing there (`·`); one planned in a group it is not part of reads ○ / ↓ there, rolled up on the group's row, where **Exclude <var> only…** marks the whole group ⊘ and uncounted (no new rule: the footer and step verdict read the same planned locations); a coarser variable on a finer row (subject-level on a trial row) shows its own cell DIMMED (`dataView.inheritedFrom`, the one owner; the tooltip and pane say where it is saved), since the data view has no iteration and the value is not saved per trial (2026-12-08); a column is listed at the keys its records are SAVED at (`status.saved_keys`: the step's level, or deeper for `distribute`, e.g. run per session, a row per trial); status plans those saved locations by THE rule (`status._at_saved_keys`, under each run location the step saved at), so a trial other data has but the output lacks is ∅ missing; its footer counts those cells (10 saved trials, trial 11 in RawEMG -> 10/11; excluded -> 10/10) and heads its column "status", with a "Data type:" line (`sciduckdb.describe_data_kind`, e.g. "dict of vectors") and a variant picker (`data_view._variant_choice`: the asked variant, else the one current variant, else all pooled; "Run report ▸" opens that variant's newest run) — see [data-view-variant-picker.md](data-view-variant-picker.md) | `scidb.provenance.data_view.data_view` |
 | What is the value here / what made it? | data view cell → right pane | `inspect.preview` + `data_view.cell_detail` |
-| Does anything look wrong? | ⚠ warning state, the step view, "What looks odd?" | `scidb.provenance.findings` |
+| Does a result look odd? | nothing shows it (user, 2026-12-24); computed and stored | `scidb.provenance.findings` |
 | What is left out, why, since when? | ⊘ cells, tree "Exclusions (N)" | `scidb.store.exclusions` |
 | Is any of my data from old code? | variable chip "N outdated variants", Clean up outdated… | `inspect.variant_cards.variant_outdated` / `outdated_cleanup` |
 | Will my in-progress function work? | 🧪 Try on… (saves nothing) | `scidb.run.try_step` |
@@ -47,7 +47,6 @@ step_status(<fn>)` line names each phase).
 | ⊘ | excluded | an exclusion governs it: global, scoped to the output, or inherited from an input |
 | ✕ | failed | the newest `_run_outcome` failure here is newer than the record here (or there is no record) |
 | ↻ | outdated | a record of this step is here, but its `function_hash` is not the current source (code changed) or an input was re-saved since (`superseded_batch`), or a function anywhere upstream was edited since it made the data this was computed from (`status._upstream_code_changed`, 2026-12-12: reads ↑ inputs changed, the detail names the function) |
-| ⚠ | warning | a record is here with a finding (`findings_for_records`) |
 | ✓ | present | a record of this step is here |
 | ↓ | missing input | no record, and an input has no record matching here |
 | ∅ | missing | a step that saves below its level (`distribute`) saved at the run location but not at this saved location, which the planned-locations rule expects (other data has it). Never asks for a run; exclude it if expected |
@@ -84,8 +83,7 @@ cannot be seen and only re-saved inputs read ↻. MATLAB proxies hash through
 
 **Step verdict** (`status.verdict_of`): over the planned locations, worst
 state per location across outputs. ✅ succeeded (every counted location ✓),
-⚠ succeeded with warnings (every one present, some ⚠), else ✕ not complete
-with reasons in the fixed order ⏸ cancelled > ⏸ stopped > ✕ failed > ∅
+else ✕ not complete with reasons in the fixed order ⏸ cancelled > ⏸ stopped > ✕ failed > ∅
 missing > ↓ missing input > ○ not run > ✎ code changed > ↑ inputs changed. Counted =
 planned − excluded − new. **＋ new is never part of the word**: it is the
 second chip (`＋4 new · run to include`: it says what to do, because a ✅ on a red node otherwise looks contradictory). A step with no level reads "○ not run" with no count,
@@ -261,7 +259,7 @@ call (`cleanup_outdated` handler): one tombstone, one Ctrl Z.
 
 `StepVerdict.state_counts` is the number of planned locations in each state
 (`coverage_text()` in words). The node's coverage bar draws it
-(`stepVerdict.coverageParts`): green up to date (warnings included), yellow
+(`stepVerdict.coverageParts`): green up to date, yellow
 outdated, red failed, grey not there yet; excluded locations take no room.
 
 A step's "N of M up to date" leaves outdated data out; a data view column's
@@ -337,7 +335,7 @@ The data view is limited to the asking tab's key scope (`tab-scope.md`).
 | scidb | `[status] <fn> call_id=…: ✅ Succeeded · … (needs_running=…)` and `[timing] step_status(<fn>)` |
 | scidb | `[scidb] schema exclusions: removed N excluded combo(s) …; by scope {…}` |
 | scidb | `[findings] N saved record(s): M finding(s) {…}`, `[findings] <fn>: stored N finding(s) for run …` |
-| scidb | `[run_outcomes] run=… fn=…: new_result=12 … total=16 in … ms`; `[outcomes] <fn>: stored N left-out location(s) {…}, missing input: {…}` |
+| scidb | `[run_outcomes] run=… fn=…: new=12 …; Total: 16 combos in … ms`; `[outcomes] <fn>: stored N left-out location(s) {…}, missing input: {…}` |
 | browser | `[StepView] path through …`, `[StepView diff] tiles on: …`, `[StepView] filter: …; N of M row(s) shown` |
 | scidb | `[outdated] <var>: N of M variant(s) outdated` |
 | GUI | `[step_status] N verdict(s), F failed, in … ms (slowest …)` |

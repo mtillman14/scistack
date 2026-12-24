@@ -590,6 +590,217 @@ def branch_params_batch(duck, record_ids, max_depth: int = 20, closure=None) -> 
     return out
 
 
+#: Earlier results compared per call and location (:func:`earlier_results`).
+_EARLIER_MAX = 8
+
+
+def earlier_results(
+    duck, function_name: str, written: "list[tuple[str, str]]", before: str, level: "list[str]",
+) -> "dict[tuple[str, tuple], list[dict]]":
+    """What *function_name* had saved, before *before*, where a run then saved
+    something: ``{(invocation_id, place): [{type, invocation_id, record_id,
+    new_record_id, same_values, same_inputs, same_code, same_options}]}``,
+    one entry per output variable that had a result there.
+
+    *written*: the run's ``(invocation, output record)`` pairs. *before*: its
+    start, on ``_record_save.timestamp``'s clock. *place*: the values of the
+    *level* keys, ``""`` where there is none (``run_coverage.place_of``).
+    A step that writes several finer locations per call is compared as a whole.
+
+    Which earlier result, when there are several: the one from the very same
+    call, else from the same inputs, else the newest one with the same
+    settings (:func:`branch_params_batch`: this step's and every earlier
+    step's), else the newest. Cleared data has no save, so it is not here."""
+    if not written:
+        return {}
+    names = [function_name]
+    renames = duck.fetchall("SELECT old_name, new_name FROM _function_rename")
+    for name in names:
+        names += [old for old, new in renames if new == name and old not in names]
+    place = "concat_ws(chr(31), " + ", ".join(
+        [f"COALESCE(CAST(s.\"{k}\" AS VARCHAR), '')" for k in level] or ["''"]
+    ) + ")"
+    rows = duck.fetchall(
+        f"""
+        WITH written AS (SELECT unnest(?::VARCHAR[]) AS inv, unnest(?::VARCHAR[]) AS rid),
+        cur AS (
+            SELECT w.inv, w.rid, r.type, r.schema_id, r.content_hash, {place} AS place
+            FROM written w JOIN _record r ON r.record_id = w.rid
+            LEFT JOIN _schema s ON s.schema_id = r.schema_id
+        ),
+        old AS (
+            SELECT io.invocation_id AS inv, r.type, r.schema_id, {place} AS place,
+                   max(rs.timestamp) AS saved_at,
+                   arg_max(r.record_id, rs.timestamp) AS rid,
+                   arg_max(r.content_hash, rs.timestamp) AS content_hash
+            FROM _invocation i
+            JOIN _invocation_output io ON io.invocation_id = i.invocation_id
+            JOIN _record r ON r.record_id = io.output_record_id
+            JOIN _record_save rs ON rs.record_id = r.record_id
+            LEFT JOIN _schema s ON s.schema_id = r.schema_id
+            WHERE i.function_name IN (SELECT unnest(?::VARCHAR[]))
+              AND r.type IN (SELECT type FROM cur) AND rs.timestamp < ?
+            GROUP BY ALL
+        ),
+        cur_values AS (
+            SELECT inv, type, place, min(rid) AS rid,
+                   list_sort(list(COALESCE(schema_id, -1) || ':' || COALESCE(content_hash, rid))) AS vals
+            FROM cur GROUP BY ALL
+        ),
+        old_values AS (
+            SELECT inv, type, place, min(rid) AS rid, max(saved_at) AS saved_at,
+                   list_sort(list(COALESCE(schema_id, -1) || ':' || COALESCE(content_hash, rid))) AS vals
+            FROM old GROUP BY ALL
+        ),
+        pairs AS (
+            SELECT DISTINCT c.inv, c.type, c.place, o.inv AS old_inv
+            FROM cur c JOIN old o ON o.type = c.type AND o.schema_id IS NOT DISTINCT FROM c.schema_id
+                                 AND o.place = c.place
+        ),
+        wiring AS (
+            SELECT ii.invocation_id AS inv,
+                   list_sort(list(ii.param_name || '=' || ii.input_record_id || COALESCE(ii.selector, ''))) AS inputs,
+                   list_sort(list(ii.param_name || '=' || ii.input_record_id)
+                             FILTER (WHERE r.type = {_lit(CONSTANT_TYPE)})) AS constants,
+                   list_sort(list(DISTINCT ii.param_name || '=' || r.type)) AS types
+            FROM _invocation_input ii LEFT JOIN _record r ON r.record_id = ii.input_record_id
+            WHERE ii.invocation_id IN (SELECT inv FROM pairs UNION SELECT old_inv FROM pairs)
+            GROUP BY ii.invocation_id
+        ),
+        opts AS (
+            SELECT invocation_id AS inv, function_hash,
+                   list_value(CAST(as_table AS VARCHAR), distribute, CAST(for_columns AS VARCHAR),
+                              CAST(across_variants AS VARCHAR),
+                              CAST(list_sort(iteration_level) AS VARCHAR)) AS options
+            FROM scidb_invocation()
+        )
+        SELECT p.inv, p.type, p.place, p.old_inv, ov.rid, cv.rid,
+               cv.vals = ov.vals AS same_values,
+               p.inv = p.old_inv OR wc.inputs IS NOT DISTINCT FROM wo.inputs AS same_inputs,
+               oc.function_hash IS NOT DISTINCT FROM oo.function_hash AS same_code,
+               oc.options IS NOT DISTINCT FROM oo.options AS same_options
+        FROM pairs p
+        JOIN cur_values cv ON cv.inv = p.inv AND cv.type = p.type AND cv.place = p.place
+        JOIN old_values ov ON ov.inv = p.old_inv AND ov.type = p.type AND ov.place = p.place
+        JOIN opts oc ON oc.inv = p.inv JOIN opts oo ON oo.inv = p.old_inv
+        LEFT JOIN wiring wc ON wc.inv = p.inv LEFT JOIN wiring wo ON wo.inv = p.old_inv
+        QUALIFY row_number() OVER (
+            PARTITION BY p.inv, p.type, p.place
+            ORDER BY p.inv = p.old_inv DESC, same_inputs DESC,
+                     wc.constants IS NOT DISTINCT FROM wo.constants DESC,
+                     wc.types IS NOT DISTINCT FROM wo.types DESC, ov.saved_at DESC
+        ) <= {_EARLIER_MAX}
+        ORDER BY p.inv, p.type, p.place,
+                 p.inv = p.old_inv DESC, same_inputs DESC,
+                 wc.constants IS NOT DISTINCT FROM wo.constants DESC,
+                 wc.types IS NOT DISTINCT FROM wo.types DESC, ov.saved_at DESC
+        """,  # noqa: S608
+        [[i for i, _r in written], [r for _i, r in written], names, before],
+    )
+    found: dict[tuple, list[dict]] = {}
+    for inv, out_type, at, old_inv, old_rid, rid, values, inputs, code, options in rows:
+        key = (inv, tuple(at.split(chr(31))) if level else (), out_type)
+        found.setdefault(key, []).append({
+            "type": out_type, "invocation_id": old_inv, "record_id": old_rid, "new_record_id": rid,
+            "same_values": values, "same_inputs": inputs, "same_code": code, "same_options": options,
+        })
+    unsure = [f for f in found.values() if len(f) > 1 and not f[0]["same_inputs"]]
+    settings = branch_params_batch(
+        duck, {r for f in unsure for e in f for r in (e["record_id"], e["new_record_id"])}
+    )
+    for entries in unsure:  # newest first among equals, so the first match wins
+        want = settings.get(entries[0]["new_record_id"])
+        entries.sort(key=lambda e: settings.get(e["record_id"]) != want)
+    out: dict[tuple, list[dict]] = {}
+    for (inv, at, _type), entries in found.items():
+        out.setdefault((inv, at), []).append(entries[0])
+    return out
+
+
+def any_output_deleted(duck, invocation_ids) -> bool:
+    """Whether the data of some result of these calls was cleared or deleted
+    since: what a run did there can no longer be told."""
+    return bool(_chunked_in(
+        duck,
+        "SELECT 1 FROM _invocation_output io WHERE io.invocation_id IN ({ph}) "
+        "AND NOT EXISTS (SELECT 1 FROM _record_save rs WHERE rs.record_id = io.output_record_id) LIMIT 1",
+        invocation_ids,
+    ))
+
+
+def input_versions(duck, invocation_ids) -> "dict[str, list[str]]":
+    """The settings that tell apart several versions of one input at one
+    location, among these calls: ``{"fn.param": [values]}``."""
+    here: dict[tuple, set[str]] = {}
+    for param, schema_id, rid in _chunked_in(
+        duck,
+        "SELECT ii.param_name, r.schema_id, r.record_id FROM _invocation_input ii "
+        "JOIN _record r ON r.record_id = ii.input_record_id "
+        "WHERE ii.invocation_id IN ({ph}) AND r.schema_id IS NOT NULL",
+        invocation_ids,
+    ):
+        here.setdefault((param, schema_id), set()).add(rid)
+    several = [rids for rids in here.values() if len(rids) > 1]
+    settings = branch_params_batch(duck, {r for rids in several for r in rids})
+    out: dict[str, set[str]] = {}
+    for rids in several:
+        for name in {n for r in rids for n in settings.get(r, {})}:
+            values = {str(settings.get(r, {}).get(name)) for r in rids}
+            if len(values) > 1:
+                out.setdefault(name, set()).update(values)
+    return {name: sorted(values) for name, values in sorted(out.items())}
+
+
+def input_changes(duck, pairs: "list[tuple[str, str]]") -> "dict[tuple[str, str], list[str]]":
+    """What differs between the inputs of two calls, in words, per
+    ``(call, earlier call)``: ``cutoff: 20 → 30``, ``signal: newer data``."""
+    ids = list(dict.fromkeys(i for pair in pairs for i in pair))
+    edges = invocation_edges_batch(duck, ids)
+    options = invocation_run_options_batch(duck, ids)
+    out = {}
+    for new, old in dict.fromkeys(pairs):
+        now, was = edges.get(new, {}), edges.get(old, {})
+        said: dict[str, str] = {}
+        a, b = now.get("constants") or {}, was.get("constants") or {}
+        for p in sorted({*a, *b}):
+            if (p in a) != (p in b) or (p in a and repr(a[p]) != repr(b[p])):
+                said[p] = f"{p}: {_shown(b, p)} → {_shown(a, p)}"
+        records = [_records_by_param(e) for e in (now, was)]
+        for p in sorted({*records[0], *records[1]} - set(said)):
+            (types, rids), (old_types, old_rids) = (r.get(p, (set(), set())) for r in records)
+            if types != old_types:
+                said[p] = f"{p}: {' + '.join(sorted(old_types)) or 'nothing'} → {' + '.join(sorted(types)) or 'nothing'}"
+            elif len(rids) != len(old_rids):
+                said[p] = f"{p}: combines {len(rids)} results, was {len(old_rids)}"
+            elif rids != old_rids:
+                said[p] = f"{p}: newer data"
+        for part, words in (("path_inputs", "another file path"), ("selectors", "a different part of the data is used")):
+            a, b = now.get(part) or {}, was.get(part) or {}
+            for p in sorted({*a, *b} - set(said)):
+                if a.get(p) != b.get(p):
+                    said[p] = f"{p}: {words}"
+        labels = [options.get(i, "") for i in (new, old)]
+        if labels[0] != labels[1]:
+            now_only, old_only = distinguishing_run_options(labels)
+            said["run options"] = f"run settings: {old_only or 'default'} → {now_only or 'default'}"
+        out[(new, old)] = list(said.values()) or ["a run setting changed"]
+    return out
+
+
+def _shown(values: dict, param: str) -> str:
+    text = str(values[param]) if param in values else "not set"
+    return text if len(text) <= 60 else text[:59] + "…"
+
+
+def _records_by_param(edges: dict) -> dict:
+    out: dict[str, tuple[set, set]] = {}
+    for v in edges.get("var_inputs") or []:
+        types, rids = out.setdefault(v["param_name"], (set(), set()))
+        types.add(str(v["variable_type"]))
+        rids.add(v["record_id"])
+    return out
+
+
 def replaced_inputs(duck) -> dict[str, dict[str, str]]:
     """``{invocation_id: {"fn.argument": why}}``: every step that ran with a
     Parameter value no longer in use. THE rule

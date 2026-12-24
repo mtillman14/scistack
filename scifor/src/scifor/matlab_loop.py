@@ -52,7 +52,7 @@ import itertools
 import json
 import math
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -1509,6 +1509,10 @@ def failure_json(exc: Any, fn_name: str, combo: str, stage: str, no_data: bool =
     record = failure_from_exception(
         exc, fn_name=str(fn_name), metadata={}, stage=stage_value, no_data=bool(no_data)
     )
+    if stage_value == "call" and record.blame == "internal":
+        # The user's MATLAB function made this Python call. Python's traceback
+        # starts below it, so its frames cannot say so.
+        record = replace(record, blame="user_code")
     Log.debug(
         f"[matlab-failure] Python {type(exc).__name__} in {fn_name} ({combo}) classified by "
         f"Python: blame={record.blame}, user frame="

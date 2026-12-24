@@ -142,46 +142,58 @@ per (invocation, type, location) the report takes the record with the newest
 therefore keeps describing its own records. Both timestamps are local-clock
 ISO strings from the same process.
 
-## The Diff: one outcome per combination (`scidb.provenance.run_outcomes`)
+## The Diff: one tile per combination (`scidb.provenance.run_outcomes`)
 
-*2026-12-23, `.claude/plan-the-diff.md`. Tests: `scidb/tests/test_run_outcomes.py`.*
+*Rewritten 2026-12-24, `.claude/plan-diff-tiles.md`. Tests: `scidb/tests/test_run_outcomes.py`.*
 
-`run_outcomes.KINDS` owns the 13 outcomes: order, group (Worked / Didn't run /
-Went wrong), label, glyph, tone (the GUI's colour family) and meaning. The
-report's `outcomes` is `{tiles, column}`; `column` is keyed by location like a
-Data popup column, so the same row rules apply.
+Every combination a run covers is in exactly one tile, and the tiles add up to
+the total. `run_outcomes.TILES` owns the tiles (order, words, glyph, tone,
+meaning, parts); the GUI only shows them. The first that fits wins:
 
-| Outcome | Read from |
-|---|---|
-| New result, Same result, Worked but look | the run's records in the graph; a stored finding makes it "look" |
-| Your code, Returned value, Setup, SciStack error | `failed` rows; `blame` of the run's failure notes |
-| Not saved | `not_saved` rows (and every result of a draft) |
-| Up to date, Missing data, Excluded, Not reached | `up_to_date`, `no_data` + `missing_input`, `excluded`, `not_reached` rows |
-| Not in this run | nothing stored: the GUI counts the table's rows without an outcome |
+| Tile (parts) | When | Read from |
+|---|---|---|
+| Excluded | an exclusion governs it (everywhere, this output, or an earlier variable), or everything it would combine is excluded | `excluded` rows; `no_data` rows named in `notes["all_excluded"]` |
+| Missing data | not excluded, but an input has nothing there; the row names it | `missing_input`, `no_data` rows |
+| Run ended early | cancelled, stopped, or crashed before reaching it | `not_reached` rows |
+| Error (Setup, Load, User Code, Save, SciStack Error) | tried, nothing saved | `failed` rows by `blame`; every `not_saved` row is a Save Error (`outcomes.ERROR_LABELS`) |
+| New schema key combos | an output had no result there | the run's records against `query.earlier_results` |
+| Matches existing (skipped; reran, values same; ⚠ reran, values differ) | a result from the same inputs and code was there | `up_to_date` rows; the same comparison |
+| Changed inputs, Changed code, Changed inputs and code (values differ / same) | a result was there, from other inputs / code; the row says what changed (`query.input_changes`) | the same comparison |
+| Ran without saving (only when used) | a draft, or a step with no output | `not_kept` rows |
 
-* **What never reached the loop is stored** (`outcomes.LEFT_OUT`):
-  `foreach_prepare` hands the combinations it dropped, with the exclusion's
-  reason or the input's name, to `Narrowing.leave_out`; `RunRecorder.finish`
-  writes them in one insert. An exclusion finer than the step is an
-  `excluded_row`: a mark on the combination that did run ("1 excluded").
+* **What a run covers** (`scidb.provenance.run_coverage`): `status.run_locations`,
+  the planning / crossed / ragged rule the Now table judges by, narrowed to the
+  values and `locations=` of the call, plus the files a loader found. So a
+  crossed trial nobody saved is Missing data; make the key ragged if trial
+  counts vary. Settled before anything loads, so a run that fails while
+  preparing still has it: its combinations are "Run ended early", and
+  `RunSummary.failed_early` / `ending()` give the reason.
+* **Compared with** what was saved there before the run started: the result of
+  the very same call, else of the same inputs, else the newest with the same
+  settings (this step's and earlier steps' Parameters, `branch_params_batch`),
+  else the newest. Code is this function's own. One SQL query.
+* **Each value of this step's own Parameter is a run of its own** (EachOf), so a
+  second value's first run reads "Changed inputs · cutoff: 20 → 30".
+* **The total** (`outcomes.total`): places from `notes["expected"]`, started
+  combinations from `RunSummary.total`; a gap is shown ("2 combos unaccounted
+  for") and logged as an ERROR. If the run's results were cleared or deleted
+  since, it says that instead. "+ 4 repeats": one place ran once per version of
+  an input. "N others weren't part of this run" compares with what is expected
+  now, outside the total.
+* **A save is all or nothing**: when it breaks, `RunRecorder._explain_unsaved`
+  makes every computed combination a Save Error.
+* **A step that runs once over everything** has no location for a
+  `_run_outcome` row; its rows are in `notes["whole_dataset"]`.
 * **These rows are history.** `outcomes.latest_outcomes` reads only `failed`,
   `no_data` and `not_saved`; were `excluded` read as status, an exclusion
   lifted since would hide the failure under it.
-* **Counts are combinations** and add up to `RunSummary.total`, plus Missing
-  data found before the loop and Excluded, which never started. A mismatch is
-  a WARN (`[run_outcomes]`), and the summary's count wins.
-* **Runs from before** lack `notes["left_out_recorded"]`: Missing data and
-  Excluded have `recorded: false` and show "?", but only at 0. What such a run
-  did count (its `no_data`, its `up_to_date`) is always shown, so the tiles add
-  up to its status line (user, 2026-12-24).
+* **Runs from before 2026-12-24** have no `notes["expected"]`: the total reads
+  "not recorded", counts no row places are added from the summary, and stored
+  blames keep their old sorting. Before 2026-12-23, Missing data and Excluded
+  show "?" at 0.
 * **Exclusions apply however the combinations were chosen** (`foreach_prepare.
   _existing_combos`): `[]`, values named by the call or a tab's "Within", or
-  files on disk. Until 2026-12-23 the last three skipped the exclusion filter,
-  so a run from before can show a result at an excluded location. To run one,
-  include it again.
-
-It replaced "Changed since the previous run" (`combo_changes`, deleted) and
-"Inclusions and exclusions".
+  files on disk.
 
 ## Limits
 
@@ -189,8 +201,9 @@ It replaced "Changed since the previous run" (`combo_changes`, deleted) and
   combinations: the run did not touch them. `outcomes` has all but the last.
 * A run that saved nothing has no inputs or outputs to describe.
 * A combination whose inputs have no record is left out before the loop
-  (prepare), so it is not in `total` and is not a "no data" row. The Diff's
-  "Missing data" counts both.
+  (prepare), so it is not in `RunSummary.total`. The Diff's total has it.
+* A run whose process was killed has no summary, so no tiles: only its
+  "crashed" line.
 * Exclusion times are stored as local wall time (an aware datetime bound to a
   TIMESTAMP column); `_override_time_utc` converts them to compare with the
   run's UTC start.
@@ -219,8 +232,8 @@ replaced the run report window and the Failures window. Two boxes:
 
 | Box | Shows | Source |
 |---|---|---|
-| **The Diff: Latest Run** (`LastRun.tsx`; an older run: "Run of <time>") | what one stored run did: its verdict and counts, one tile per possible outcome, failures and missing input data by reason (`not_produced`), what looks odd, its inputs, outputs and settings; a picker for older runs | `run_report` parts `list`, `summary`, `data` |
-| **Now** (`StepNow.tsx`) | the database at this moment: the step's verdict, then its inputs and outputs side by side at every location the tab covers; the first column, "This run", is The Diff's | `data_view` part `step` (`scidb.provenance.data_view.step_view`) |
+| **The Diff: Latest Run** (`LastRun.tsx`; an older run: "Run of <time>") | what one stored run did: its verdict and why it ended early, the tiles and their total, failures and missing input data by reason (`not_produced`), problems with the run, its inputs, outputs and settings; a picker for older runs | `run_report` parts `list`, `summary`, `data` |
+| **Now** (`StepNow.tsx`) | the database at this moment: its inputs and outputs side by side at every location the tab covers; the first column, "This run", is The Diff's | `data_view` part `step` (`scidb.provenance.data_view.step_view`) |
 
 * **The report never says how the step stands today.** Until 2026-12-23 it
   carried `status.run_verdict`, so editing a function made an old run's report
@@ -231,13 +244,11 @@ replaced the run report window and the Failures window. Two boxes:
   answers both. Which call sites are a node's own is only known to a build.
   A step that is not on the open canvas is judged over every use of the
   function, and the box says so.
-* **Now's tiles count the step's results, not table rows** (2026-12-24). Their
-  counts are the verdict's own `state_counts`, one per combination, so they
-  equal the status line above them; they filter by the output columns only
+* **Now has no verdict line** (user, 2026-12-24): the tiles and each row say it.
+  The tiles count the step's results, not table rows: the verdict's own
+  `state_counts`, one per combination, filtered by the output columns only
   (`dataView.judgedColumns`). Counted per row over every column, one outdated
-  result read from 44 cycles showed "44 outdated" under "0 of 1 up to date".
-  An input's own state is its column, and its own step's view. "Not in this
-  run" is likewise counted at the keys the run ran per (`notInRun`).
+  result read from 44 cycles showed "44 outdated".
 * **Order and producers:** the arrows walk `pipelineTreeCore.pathThrough`: the
   clicked step's ancestors, itself and its descendants, in the order of
   `stepsInOrder` (which the Steps tab uses for the whole canvas): a branch is
@@ -248,7 +259,8 @@ replaced the run report window and the Failures window. Two boxes:
   submodule nodes.
 * **Tiles** (`components/Tiles.tsx`: The Diff, Now, and the Data popup). Dull
   at 0, filled = on, dashed = off, everything on at first, one button for
-  Hide all / Show all. A row shows when one of its outcomes in the run AND one
+  Hide all / Show all. A tile with parts is switched by its parts; its title
+  switches them all, and The Diff's "Values differ" shows only those parts. A row shows when one of its outcomes in the run AND one
   of its states today are on (`dataView.filterRows`); nothing on shows no row.
   A row has a state per column, so switching one state off hides only the rows
   that have no other. To see one kind: Hide all, then its tile.
@@ -304,6 +316,7 @@ left nothing and nothing was up to date.
 | scidb | `[run_summary] run=<id> group=<id> fn=… total=… computed=… not_saved=N wrote in N ms`, then `[run_summary] run=<id> X: N computed result(s) not saved: <reason>` per group |
 | scidb | `[narrowing] fn: Nothing ran: 0 combinations.` + one line per reason (WARN when unexplained); DEBUG `[narrowing] fn: keys: …; steps: …` on every run |
 | scidb | `[run_report] run=<id> fn=…: N invocation(s) … graph N ms, cards N ms` and `[run_report] data run=<id> … load N ms` |
+| scidb | `[coverage] <fn>: N combination(s) expected at …, N excluded`; `[run_outcomes] run=… new=… error/setup=…; Total: …` (ERROR when some are unaccounted for) |
 | scidb | `[cells] record_cells(X): N of M record(s) from K loaded row(s)` |
 | scifor (MATLAB) | `[matlab-events] token N: kept K skip event(s) + summary` / `events taken (mark M)` |
 | bridge | `[bridge] for_each_save: handle=N: no finished loop, run not recorded` |

@@ -109,25 +109,42 @@ def test_the_diff_tiles_filter_the_table(page, server):
     _open(page, "sv_check")
     assert _cells(page, "SvOut") == ["present", "present", "failed"]
     assert page.get_by_test_id("diff-title").inner_text() == "The Diff: Latest Run"
-    # Every outcome has its tile, 0 or not, and all start on.
+    # Every combination is in one tile, 0 or not, and all start on.
     tiles = page.get_by_test_id("diff-tiles").locator("[data-tile]")
     counts = {tiles.nth(i).get_attribute("data-tile"): tiles.nth(i).get_attribute("data-count") for i in range(tiles.count())}
-    assert len(counts) == 13 and counts["new_result"] == "2" and counts["user_code"] == "1", counts
-    assert {v for k, v in counts.items() if k not in ("new_result", "user_code")} == {"0"}, counts
+    assert len(counts) == 9 and counts["new"] == "2" and counts["error"] == "1", counts
+    assert {v for k, v in counts.items() if k not in ("new", "error")} == {"0"}, counts
     assert all(tiles.nth(i).get_attribute("aria-pressed") == "true" for i in range(tiles.count()))
-    assert _outcomes(page) == ["new_result", "new_result", "user_code"]
-    # Only the failure: hide all, then its tile.
+    assert page.get_by_test_id("diff-total").inner_text() == "Total: 3 combos"
+    assert _outcomes(page) == ["new", "new", "error"]
+    # The row gives the message; the old verdict line and its buttons are gone.
+    assert "too big" in page.locator('[data-testid="step-now"] td[data-outcome="error"]').inner_text()
+    assert page.get_by_test_id("step-now-verdict").count() == 0
+    screenshot(page, server, "step_view_tiles")
+    # Only the failure: hide all, then one part of its tile.
     page.get_by_test_id("diff-tiles-all").click()
     page.get_by_text("No location matches the filter.").wait_for(timeout=STEP_TIMEOUT_MS)
     assert _outcomes(page) == []
-    _tile(page, "diff-tiles", "user_code").click()
-    assert _outcomes(page) == ["user_code"]
+    part = page.get_by_test_id("diff-tiles").locator('[data-part="error/user_code"]')
+    assert part.inner_text() == "1 User Code Error"
+    part.click()
+    assert _outcomes(page) == ["error"]
+    # The title switches all its parts: off, then on.
+    _tile(page, "diff-tiles", "error").click()
+    assert _outcomes(page) == []
+    _tile(page, "diff-tiles", "error").click()
+    assert _outcomes(page) == ["error"]
+    # Nothing here replaced a result.
+    page.get_by_test_id("diff-tiles-only").click()
+    assert _outcomes(page) == []
+    page.get_by_test_id("diff-tiles-all").click()
+    _tile(page, "diff-tiles", "error").click()
     screenshot(page, server, "step_view_only_failures")
     # Today's states filter the same rows: a row needs one of its own on.
     page.get_by_test_id("state-tiles-all").click()
     assert _outcomes(page) == []
     _tile(page, "state-tiles", "failed").click()
-    assert _outcomes(page) == ["user_code"]
+    assert _outcomes(page) == ["error"]
     page.get_by_test_id("state-tiles-all").click()
     page.get_by_test_id("state-tiles-all").click()
     page.get_by_test_id("diff-tiles-all").click()  # some are on: hides all

@@ -1,9 +1,9 @@
 /**
- * NOW: how the step stands in the database at this moment. Its verdict, then
- * its inputs and outputs side by side at every location the tab covers.
+ * NOW: how the step stands in the database at this moment: its inputs and
+ * outputs side by side at every location the tab covers. The tiles and each
+ * row say what the verdict's line would (user, 2026-12-24: no line).
  *
- * The verdict line paints at once from the node (scidb's, attached by the
- * canvas build); the table is the `step` part of `data_view`, asked with the
+ * The table is the `step` part of `data_view`, asked with the
  * node's own question (`data.judged_as`), so the two cannot disagree. Every
  * state, count and sentence is scidb's (`scidb.provenance.data_view.step_view`).
  */
@@ -14,10 +14,10 @@ import { callBackend } from '../../api'
 import { useBackendMessage } from '../../hooks/useBackendMessage'
 import { inputSource, type GraphPayload } from '../../sidePanel/pipelineTreeCore'
 import { LatestOnly } from '../DAG/latestOnly'
-import { statesForReason, type StepVerdict } from '../DAG/stepVerdict'
+import type { StepVerdict } from '../DAG/stepVerdict'
 import CellPane, { type Selected } from '../DataView/CellPane'
 import LocationTable, { StateFilter, useLocationRows, type RunBeside } from '../DataView/LocationTable'
-import { judgedColumns, notInRun, type Column, type DataViewReply } from '../DataView/dataView'
+import { judgedColumns, type Column, type DataViewReply } from '../DataView/dataView'
 import { styles } from '../DataView/dataViewStyles'
 import { openDataView } from '../DataView/openDataView'
 
@@ -31,13 +31,11 @@ interface Props {
   onGoTo: (nodeId: string) => void
   /** The run The Diff shows: a column here, whose outcomes filter the rows. */
   run: RunBeside | null
-  /** How many of the table's locations that run did not cover. */
-  onNotInRun: (n: number | null) => void
 }
 
 /** Mounted once per step (its parent keys it). */
-export default function StepNow({ functionName, node, graph, onGoTo, run, onNotInRun }: Props) {
-  const data = node?.data as { verdict?: StepVerdict; judged_as?: Record<string, unknown> } | undefined
+export default function StepNow({ functionName, node, graph, onGoTo, run }: Props) {
+  const data = node?.data as { judged_as?: Record<string, unknown> } | undefined
   const [reply, setReply] = useState<StepReply | null>(null)
   const [error, setError] = useState('')
   const [selected, setSelected] = useState<Selected | null>(null)
@@ -48,8 +46,6 @@ export default function StepNow({ functionName, node, graph, onGoTo, run, onNotI
   const judged = useMemo(() => judgedColumns(columns), [columns])
   const table = useLocationRows('StepView', reply, judged, undefined, run)
   const runColumn = run?.column
-  const missed = useMemo(() => (reply && runColumn ? notInRun(table.rows, runColumn) : null), [reply, table.rows, runColumn])
-  useEffect(() => { onNotInRun(missed) }, [missed, onNotInRun])
 
   // A canvas refresh re-sends the node; only a changed question asks again.
   const question = JSON.stringify([functionName, node?.id ?? null, data?.judged_as ?? null])
@@ -91,7 +87,6 @@ export default function StepNow({ functionName, node, graph, onGoTo, run, onNotI
     if (kind === 'dag_updated' || kind === 'run_done') load(kind)
   }, [load]))
 
-  const verdict = reply?.verdict ?? data?.verdict
   const openHeader = (col: Column) => {
     if (!node) return
     const from = inputSource(graph, node.id, col.variable)
@@ -104,22 +99,6 @@ export default function StepNow({ functionName, node, graph, onGoTo, run, onNotI
       {!node && (
         <div style={styles.muted} data-testid="step-not-on-canvas">
           This step is not on the open canvas (or is on it more than once), so every use of {functionName} is judged together.
-        </div>
-      )}
-      {verdict && (
-        <div data-testid="step-now-verdict">
-          <b>{verdict.status_line}</b>
-          {verdict.reasons.map((r, i) => (
-            <div key={i}>
-              <button type="button" style={styles.linkBtn} data-testid="step-now-reason"
-                title="Show only these locations below"
-                onClick={() => {
-                  const states = statesForReason(r.kind)
-                  table.setStates(states.length ? states : null)
-                }}
-              >{r.text}</button>
-            </div>
-          ))}
         </div>
       )}
       <div style={{ ...styles.filters, margin: '6px 0', alignItems: 'center' }}>

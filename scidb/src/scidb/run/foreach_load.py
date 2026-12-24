@@ -30,7 +30,7 @@ from scifor import ColName
 from scifor import ColumnSelection
 from scifor import Fixed
 from scifor import Merge
-from scifor.failures import SetupError, SetupTypeError
+from scifor.failures import SetupError, SetupTypeError, UserTypeError, call_user_function
 from scifor.pathinput import PathInput
 from typing import Any
 
@@ -1071,7 +1071,7 @@ def _make_plot_wrapper(
         return [path] if output is None or path is None else output.files(path)
 
     def _draw_and_save(kwargs, path, purpose):
-        result = fn(**kwargs)
+        result = call_user_function(fn, **kwargs)
         # Already a path-like return: the function saved it itself.
         if isinstance(result, (str, _Path)):
             if preview is not None:
@@ -1107,7 +1107,7 @@ def _make_plot_wrapper(
                 return str(path)
             save_figure(result, *files(path))
             return str(path)
-        raise TypeError(
+        raise UserTypeError(
             f"Plotting function '{getattr(fn, '__name__', 'plot_fn')}' must return "
             f"a matplotlib or plotly figure, or a path; got {type(result).__name__}."
         )
@@ -1284,7 +1284,7 @@ def _make_stat_wrapper(fn: Any, path_param: "str | None", save: bool) -> Any:
     def wrapped(**kwargs):
         if path_param is not None and not save:
             kwargs[path_param] = None
-        result = fn(**kwargs)
+        result = call_user_function(fn, **kwargs)
 
         report_path = (
             str(kwargs[path_param])
@@ -1325,14 +1325,14 @@ def normalize_stat_payload(
         try:
             parsed = json.loads(result)
         except (TypeError, ValueError) as exc:
-            raise TypeError(
+            raise UserTypeError(
                 f"Statistics function '{fn_name}' "
                 f"returned a string that is not valid JSON: {exc}"
             ) from exc
     elif isinstance(result, dict):
         parsed = result
     else:
-        raise TypeError(
+        raise UserTypeError(
             f"Statistics function '{fn_name}' must "
             f"return a dict (e.g. a csv-stats result) or a JSON string; got "
             f"{type(result).__name__}."

@@ -1,4 +1,4 @@
-/** The colour of each outcome family (`tone`, scidb run_outcomes.KINDS): calm
+/** The colour of each outcome family (`tone`, scidb run_outcomes.TILES): calm
  *  for what went as it should, loud for what wants a look. */
 export const OUTCOME_COLOR: Record<string, string> = {
   ok: '#2f7d4f',
@@ -6,5 +6,4 @@ export const OUTCOME_COLOR: Record<string, string> = {
   neutral: '#6b7280',
   warn: '#d97706',
   bad: '#dc2626',
-  internal: '#9333ea',
 }

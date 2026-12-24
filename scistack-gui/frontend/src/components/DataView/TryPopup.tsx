@@ -6,7 +6,7 @@
  * start an ordinary run with `run_options.try = true`. The backend runs it
  * with save off and run recording suppressed (`scidb.run.try_step`), so not
  * even `_run_summary` is written, and `run_done.try_results` carries what it
- * computed: each output's value preview, the findings it would have stored,
+ * computed: each output's value preview,
  * failures, printed output and timing. Downstream steps cannot consume it.
  *
  * "🧪 Test glue" (a glue node's right-click) reuses it with `glueName` set:
@@ -41,7 +41,6 @@ interface TryResult {
   rows: { location: Record<string, string>; outputs: Record<string, { shape_text: string; text: string; dtype: string }> }[]
   total_rows: number
   truncated?: boolean
-  findings: { variable: string; location: Record<string, string>; label: string; text: string }[]
   failures: { reason?: string; count?: number; blame_label?: string }[]
   printed: string
   duration_ms: number
@@ -144,7 +143,6 @@ export default function TryPopup({ target, onClose }: { target: TryTarget; onClo
           <div key={i} style={styles.section}>
             <div style={styles.muted}>{r.total_rows} location(s) in {r.duration_ms} ms{r.truncated ? ' (first shown)' : ''}</div>
             {r.failures.map((f, j) => <div key={j} style={styles.error}>✕ {f.blame_label ?? 'Failed'} at {f.count} location(s): {f.reason}</div>)}
-            {r.findings.map((f, j) => <div key={j} style={styles.warn}>⚠ {f.text}</div>)}
             {r.notes.map((n, j) => <div key={j} style={styles.muted}>{n}</div>)}
             <table style={styles.table}>
               <tbody>

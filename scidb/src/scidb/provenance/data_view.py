@@ -282,7 +282,7 @@ def _column(vs: "st.VariableStatus", schema_keys: list[str]) -> dict:
     for cell in cells.values():
         counts[cell["state"]] += 1
     expected = len(cells) - counts[st.EXCLUDED]
-    present = counts[st.PRESENT] + counts[st.WARNING] + counts[st.OUTDATED]
+    present = counts[st.PRESENT] + counts[st.OUTDATED]
     return {
         "variable": vs.variable,
         "function_name": vs.function_name,

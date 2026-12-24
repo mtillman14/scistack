@@ -1,6 +1,6 @@
 /**
- * THE DIFF: what one stored run of a step did, as it was when it ended. One
- * tile per possible outcome of a combination, always in the same place; the
+ * THE DIFF: what one stored run of a step did, as it was when it ended. Every
+ * combination it covered is in one tile, and the tiles add up to its total; the
  * tiles switch rows of the table below on and off (StepNow's "This run"
  * column). Every count, label and sentence is scidb's
  * (scidb.provenance.run_report and run_outcomes through `run_report`); how the
@@ -14,7 +14,6 @@ import { callBackend } from '../../api'
 import { useNodeFailures } from '../../context/NodeFailuresContext'
 import { useStepView } from '../../context/StepViewContext'
 import { openDataPreview } from '../DataPreview/dataPreview'
-import { NOT_IN_RUN } from '../DataView/dataView'
 import { openDataView } from '../DataView/openDataView'
 import { OUTCOME_COLOR } from '../DataView/outcomeColors'
 import FailureGroups from '../FailureGroups'
@@ -26,10 +25,12 @@ import {
   durationText,
   keysText,
   legendText,
+  partId,
   settingLines,
   shapeLines,
   shouldAutoRead,
   startedText,
+  switchesOf,
   verdictTone,
   type InputCard,
   type NotProduced,
@@ -60,12 +61,10 @@ interface Props {
   onChange: (on: Set<string>) => void
   /** The run shown, for the table below; null while there is none. */
   onShown: (outcomes: RunOutcomes | null) => void
-  /** How many of the table's locations the run did not cover. */
-  notInRun: number | null
 }
 
 /** Mounted once per step (its parent keys it), so nothing here outlives one. */
-export default function LastRun({ functionName, nodeId, outputs, runId: openOn, why, on, onChange, onShown, notInRun }: Props) {
+export default function LastRun({ functionName, nodeId, outputs, runId: openOn, why, on, onChange, onShown }: Props) {
   const { runsEnded, endedRunsOf } = useStepView()
   const { failures } = useNodeFailures()
   const [runs, setRuns] = useState<RunSummary[] | null>(null)
@@ -156,7 +155,7 @@ export default function LastRun({ functionName, nodeId, outputs, runId: openOn, 
           onPickRun={setPicked}
           onReadRecords={() => readRecords(shown.summary.run_id)}
           tiles={outcomes && (
-            <OutcomeTiles outcomes={outcomes} on={on} onChange={onChange} notInRun={notInRun} />
+            <OutcomeTiles outcomes={outcomes} on={on} onChange={onChange} />
           )}
         />
       )}
@@ -164,10 +163,12 @@ export default function LastRun({ functionName, nodeId, outputs, runId: openOn, 
   )
 }
 
-/** One tile per outcome a combination can have, 0 or not. */
-function OutcomeTiles({ outcomes, on, onChange, notInRun }: {
-  outcomes: RunOutcomes; on: ReadonlySet<string> | null; onChange: (on: Set<string>) => void; notInRun: number | null
+/** Where each combination of the run ended up, and what that adds up to. */
+function OutcomeTiles({ outcomes, on, onChange }: {
+  outcomes: RunOutcomes; on: ReadonlySet<string> | null; onChange: (on: Set<string>) => void
 }) {
+  const all = switchesOf(outcomes)
+  const { total } = outcomes
   return (
     <div style={{ margin: '8px 0' }}>
       <Tiles
@@ -175,13 +176,23 @@ function OutcomeTiles({ outcomes, on, onChange, notInRun }: {
         testid="diff-tiles"
         dark
         tiles={outcomes.tiles.map(t => ({
-          id: t.outcome, group: t.group, label: t.label, glyph: t.glyph, meaning: t.meaning,
+          id: t.tile, label: t.label, glyph: t.glyph, meaning: t.meaning,
           color: OUTCOME_COLOR[t.tone] ?? OUTCOME_COLOR.neutral,
-          count: t.outcome === NOT_IN_RUN ? notInRun ?? 0 : t.recorded ? t.count : null,
+          count: t.recorded ? t.count : null,
+          parts: t.parts.map(p => ({ id: partId(t.tile, p.part), label: p.label, count: p.count })),
         }))}
-        on={on ?? new Set(outcomes.tiles.map(t => t.outcome))}
+        on={on ?? new Set(all)}
         onChange={onChange}
+        only={{
+          label: 'Values differ',
+          title: 'Show only the results whose values differ from what was there before',
+          ids: all.filter(id => id.endsWith('/differ')),
+        }}
       />
+      <div style={{ marginTop: 4 }} data-testid="diff-total" data-count={total.count ?? ''}>
+        <b style={total.unaccounted ? { color: '#ff9a9a' } : undefined}>{total.text}</b>
+        {total.others && <span style={styles.dim}> · {total.others}</span>}
+      </div>
     </div>
   )
 }
@@ -209,8 +220,7 @@ function RunView({ nodeId, report, runs, dataState, onPickRun, onReadRecords, ti
   const { endedRunsOf } = useStepView()
   const data = isData(dataState) ? dataState : undefined
   // Failures and missing input data are listed by reason above.
-  const attention = attentionOf(report, data).filter(a => a.kind !== 'failed' && a.kind !== 'no_data')
-  const dataPending = dataState === undefined || dataState === 'loading'
+  const attention = attentionOf(report).filter(a => a.kind !== 'failed' && a.kind !== 'no_data')
   const dataError = typeof dataState === 'object' && dataState !== null && 'error' in dataState ? dataState.error : ''
   const picker = runs.some(r => r.run_id === s.run_id) ? runs : [s, ...runs]
   const glyphOf = (r: RunSummary) => r.verdict_glyph ?? report.verdict_legend?.find(e => e.verdict === r.verdict)?.glyph ?? ''
@@ -219,7 +229,6 @@ function RunView({ nodeId, report, runs, dataState, onPickRun, onReadRecords, ti
   // for that run they carry tracebacks and replace the stored reasons.
   const live = nodeId && endedRunsOf(nodeId).includes(s.run_id) ? failures[nodeId]?.groups ?? [] : []
   const notProduced = (report.not_produced ?? []).filter(g => g.status !== 'failed' || live.length === 0)
-  const oddities = attention.length + (report.findings ?? []).length
 
   return (
     <div data-testid="step-last-run-body" data-run={s.run_id} data-verdict={s.verdict}>
@@ -255,7 +264,7 @@ function RunView({ nodeId, report, runs, dataState, onPickRun, onReadRecords, ti
         <div style={styles.bannerHead} title={legendText(report.verdict_legend)}>
           <span style={styles.bannerGlyph}>{glyphOf(s)}</span>
           <span style={styles.bannerLabel}>{s.verdict_label ?? s.verdict}</span>
-          <span style={{ color: '#ddd' }}>{s.status_line}</span>
+          {s.ending && <span style={{ color: '#ddd' }}>{s.ending}</span>}
           <span style={styles.bannerInfo} aria-label="What the status icons mean">ⓘ</span>
         </div>
       </div>
@@ -265,31 +274,26 @@ function RunView({ nodeId, report, runs, dataState, onPickRun, onReadRecords, ti
       <FailureGroups groups={live} nodeId={nodeId ?? ''} />
       {notProduced.map((g, i) => <NotProducedLine key={i} group={g} />)}
 
-      {(oddities > 0 || dataError || (dataPending && s.computed > 0)) && (
-        <Section title="What looks odd?">
-          {(report.findings ?? []).map((f, i) => (
-            <div key={`f${i}`} style={styles.attnProblem} data-testid="run-report-finding">
-              <span>⚠</span> {f.text} <span style={styles.dim}>({keysText(f.location)})</span>
-            </div>
-          ))}
+      {attention.length > 0 && (
+        <Section title="Problems with this run">
           {attention.map((a, i) => (
             <div key={i} style={a.severity === 'problem' ? styles.attnProblem : styles.attnNote} data-testid="run-report-attention" data-severity={a.severity}>
               <span>{a.severity === 'problem' ? '⚠' : '•'}</span> {a.text}
             </div>
           ))}
-          {dataState === 'loading' && <div style={styles.hint}>Reading the run's records for NaNs and shapes…</div>}
-          {dataState === undefined && s.computed > 0 && (
-            <div style={styles.hint}>
-              NaNs and shapes are found by reading the run's {s.saved_records.toLocaleString()} record(s).{' '}
-              <button type="button" style={styles.btn} onClick={onReadRecords}>Read the records</button>
-            </div>
-          )}
-          {dataError && <div style={styles.error}>The records could not be read: {dataError}</div>}
         </Section>
       )}
 
       <Fold title="Inputs, outputs and settings of this run">
         <Details report={report} data={data} />
+        {dataState === 'loading' && <div style={styles.hint}>Reading the run's records for their shapes…</div>}
+        {dataState === undefined && s.computed > 0 && (
+          <div style={styles.hint}>
+            Shapes are found by reading the run's {s.saved_records.toLocaleString()} record(s).{' '}
+            <button type="button" style={styles.btn} onClick={onReadRecords}>Read the records</button>
+          </div>
+        )}
+        {dataError && <div style={styles.error}>The records could not be read: {dataError}</div>}
       </Fold>
     </div>
   )

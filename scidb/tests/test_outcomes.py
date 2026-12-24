@@ -121,7 +121,7 @@ class TestRecordOutcomes:
         record_outcomes(db, "g", ["OutFilt"], [event(subject="S05", trial="1")])
         record_outcomes(db, "g", ["OutFilt"], [event(no_data=True, subject="S05", trial="1")])
         (o,) = [o for o in latest_outcomes(db._duck, SCHEMA, "OutFilt") if o.function_name == "g"]
-        assert o.outcome == NO_DATA and o.reason is None
+        assert o.outcome == NO_DATA and o.reason == "ValueError: x"
         assert "found no input data here" in o.describe()
 
     def test_only_runs_listing_the_variable(self, db):

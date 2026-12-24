@@ -116,7 +116,8 @@ class TestRecorded:
         rows = db._duck.fetchall(
             "SELECT outcome, run_id FROM _run_outcome ORDER BY outcome"
         )
-        assert rows == [("failed", s.run_id)]
+        # S02 has no trial 2, which S01 does (the keys are crossed).
+        assert rows == [("failed", s.run_id), ("missing_input", s.run_id)]
 
     def test_on_error_stop_is_recorded_before_the_reraise(self, db):
         with pytest.raises(ValueError, match="too big"):

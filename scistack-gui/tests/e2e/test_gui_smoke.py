@@ -128,6 +128,6 @@ def test_double_click_run_card_opens_the_step_view(page, server):
     run_card.wait_for(timeout=STEP_TIMEOUT_MS)
     run_card.dblclick()
     page.get_by_test_id("step-last-run-body").wait_for(timeout=STEP_TIMEOUT_MS)
-    page.get_by_test_id("step-now-verdict").wait_for(timeout=STEP_TIMEOUT_MS)
+    page.get_by_test_id("state-tiles").wait_for(timeout=STEP_TIMEOUT_MS)
     assert page.get_by_test_id("step-name").inner_text() == "smoke_double"
     assert page.smoke_errors == [], page.smoke_errors

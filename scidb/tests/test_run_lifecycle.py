@@ -231,3 +231,109 @@ def test_end_alone_ends_a_started_run_once_without_a_summary(db):
     rec.end(None)  # once only: the first ending stands
     assert run_state(db._duck, run_id).state == CANCELLED
     assert run_summaries(db._duck, "lc_ext") == []
+
+
+# A run is recorded from its first line (2026-12-24: a MATLAB run that failed on
+# a broken derived key left nothing, and the pane still showed the last success).
+
+
+class LcTrials(BaseVariable):
+    pass
+
+
+@pytest.fixture
+def trials(tmp_path):
+    from scidb.store.exclusions import exclude_schema
+
+    database = configure_database(tmp_path / "lct.duckdb", ["subject", "trial"])
+    for s, t in (("1", "1"), ("1", "2"), ("2", "1")):
+        LcTrials.save(1.0, subject=s, trial=t)
+    exclude_schema("bad sensor", subject="1", trial="2")
+    yield database
+    database.close()
+
+
+@pytest.mark.parametrize("where", ["keys", "load"])
+def test_a_run_that_fails_while_preparing_says_why_and_what_it_covered(trials, monkeypatch, where):
+    """Failing before its keys are settled, or on loading its inputs."""
+    from scidb.run import foreach, foreach_prepare
+
+    def broken(*_a, **_k):
+        raise ValueError("cannot be read")
+
+    if where == "keys":
+        monkeypatch.setattr(foreach, "settle_keeps", broken)
+    else:
+        monkeypatch.setattr(foreach_prepare, "_convert_inputs", broken)
+    with pytest.raises(ValueError, match="cannot be read"):
+        for_each(lc_double, {"signal": LcTrials}, [LcOut], subject=[], trial=[])
+    (summary,) = run_summaries(trials._duck, "lc_double")
+    assert run_state(trials._duck, summary.run_id).state == FAILED
+    assert summary.verdict == "failed" and summary.output_types == ("LcOut",)
+    assert summary.failed_early["message"] == "cannot be read"
+    assert "Failed before it started" in summary.status_line() and "cannot be read" in summary.status_line()
+    # subject x trial is 4 places (the keys are crossed): 1 excluded, 3 not reached.
+    assert summary.notes["expected"] == 4
+    rows = trials._duck.fetchall("SELECT outcome, count(*) FROM _run_outcome GROUP BY 1 ORDER BY 1")
+    assert rows == [("excluded", 1), ("not_reached", 3)]
+
+
+def test_a_run_that_failed_early_is_not_the_steps_last_run(trials, monkeypatch):
+    from scidb.run import foreach
+
+    monkeypatch.setattr(foreach, "settle_keeps", lambda *a, **k: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        for_each(lc_double, {"signal": LcTrials}, [LcOut], subject=[], trial=[])
+    assert len(run_summaries(trials._duck, "lc_double")) == 1
+    assert run_summaries(trials._duck, "lc_double", reached_loop=True) == []
+
+
+def test_a_dry_run_is_not_recorded(trials):
+    for_each(lc_double, {"signal": LcTrials}, [LcOut], subject=[], trial=[], dry_run=True)
+    assert run_states(trials._duck) == [] and run_summaries(trials._duck) == []
+
+
+def _blames(db, fn):
+    return [r[0] for r in db._duck.fetchall(
+        "SELECT DISTINCT blame FROM _run_outcome WHERE function_name = ? AND outcome = 'failed'", [fn])]
+
+
+def test_the_five_kinds_of_error_are_told_apart(trials, tmp_path):
+    from scifor import PathOutput
+
+    class LcBadRead(BaseVariable):
+        def to_db(self):
+            import pandas as pd
+
+            return pd.DataFrame({"v": [self.data]})
+
+        @classmethod
+        def from_db(cls, df):
+            raise KeyError("no such field")
+
+    def lc_wrong_arguments(nope):
+        return nope
+
+    def lc_raises(signal):
+        raise ValueError("mine")
+
+    def plot_nothing(signal, path):
+        return None
+
+    every = {"subject": [], "trial": []}
+    for fn in (lc_wrong_arguments, lc_raises):
+        for_each(fn, {"signal": LcTrials}, [LcOut], **every)
+    assert _blames(trials, "lc_wrong_arguments") == ["setup"]
+    assert _blames(trials, "lc_raises") == ["user_code"]
+    for_each(plot_nothing, {"signal": LcTrials, "path": PathOutput(str(tmp_path / "{subject}_{trial}.png"), name="nothing")},
+             [], **every)
+    assert _blames(trials, "plot_nothing") == ["user_value"]
+
+    LcBadRead.save(1.0, subject="1", trial="1")
+    try:
+        for_each(lc_double, {"signal": LcBadRead}, [LcOut], **every)
+    except Exception:
+        pass
+    (run,) = run_summaries(trials._duck, "lc_double")
+    blames = _blames(trials, "lc_double") or [run.failed_early["blame"]]
+    assert blames == ["load"]

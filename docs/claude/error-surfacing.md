@@ -177,9 +177,13 @@ rules in order:
 |---|---|---|
 | `no_data` | NoDataError | No data |
 | marker's own (`setup`, or `user_value` for `UserValueError`) | the exception itself (not its `__context__`) is an `ActionableError` | Problem with your setup or data / Fixable in your function F |
+| `setup` | `call_user_function` was given arguments the function does not take (2026-12-24) | Problem with your setup or data |
+| `load` | raised inside `blame_on("load")`: reading an input, also in the user's `from_db()` (2026-12-24) | An input could not be read |
 | `user_code` | innermost non-library frame is the user's, **or** is `call_user_function` (a library function wired up as the function, e.g. `pandas.read_csv`) | Error in your function F |
 | `internal` | otherwise | SciStack internal error, not caused by your code |
 
+- **`blame_on(blame)`** tags an exception that escapes it and re-raises it unchanged; an `ActionableError` keeps its own blame. Python code that a MATLAB function called fails as `user_code` (`matlab_loop.failure_json`, stage `call`).
+- **The Diff's parts** (`scidb.provenance.outcomes.ERROR_LABELS`): setup → Setup Error, load → Load Error, user_code → User Code Error, user_value and every failed save → Save Error, internal → SciStack Error.
 - **`ActionableError`** (`scifor.failures`): a deliberate, actionable refusal. `scidb.SciStackError`, scifor's `SchemaKeyTypeError`, and the GUI's `layout_service.EdgeCycleError` subclass it. `scidb.OutputSaveError` computes `blame`/`probable` from its `causes`.
 - **`SetupError` / `SetupKeyError` / `SetupTypeError`** (`scifor.failures`, added 2026-12-20, plan `.claude/plan-setup-blame-and-received.md`): `ActionableError` plus the builtin base, for a check of the user's settings (an argument, a column, a schema key, `ColName`, a template, `Fixed`). **A plain `ValueError`/`KeyError` raised in SciStack's code reads as "SciStack internal error"**, so a new check whose message names something the user wrote or set must raise one of these. `SetupKeyError` prints its message unquoted. `DistributeError` is an `ActionableError` (setup); `MissingSchemaKeyError` (blank keys in the *returned* table) is a `UserValueError`. Tests: `scifor/tests/test_blame.py` (setup section).
 - **What the function received** (`ComboFailure.received`): the journal (`scistacklog.journal.received_lines`, the one wording "It received: …"), the GUI run console (`run_failures._console_block`, same helper) and `FailuresPanel.tsx` show it. Blame says where an error was raised; `received` lets the user see whether the setup fed the function the wrong thing.

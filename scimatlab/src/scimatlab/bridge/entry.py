@@ -7,6 +7,9 @@ State that lives between two MATLAB calls (``_for_each_state_cache``, the
 batch cache) is module state here, keyed by an integer handle.
 """
 
+import functools
+import inspect
+
 from scifor.distribute import distribute_option
 
 from .convert import is_datetime_value, split_flat_to_lists
@@ -50,7 +53,42 @@ _for_each_state_cache: dict = {}
 _for_each_state_id_counter = 0
 
 
+def _recorded(prepare):
+    """Record the run from its first line: its "started" row before anything
+    that can fail, and, when *prepare* raises, its error and what it was going
+    to cover (``scidb.for_each`` does the same in ``_run_concrete``)."""
+    signature = inspect.signature(prepare)
+
+    @functools.wraps(prepare)
+    def wrapper(*args, **kwargs):
+        call = signature.bind(*args, **kwargs)
+        call.apply_defaults()
+        a = call.arguments
+        if a["dry_run"]:
+            return prepare(*call.args, **call.kwargs)
+        from scidb import with_key_scope
+        from scidb.run import external_loop
+
+        where = a["where"] if a["where"] not in ("", None) else None
+        recorder = _new_run_recorder(
+            a["fn_name"], with_key_scope(_locations_from_matlab(a["locations"])), where,
+            external_loop.resolve_skip_computed(a["skip_computed"]), a["save"],
+        )
+        recorder.output_types = [str(n) for n in list(a["output_class_names"])]
+        run_db = _run_db(a["db"])
+        recorder.start(run_db)
+        a["recorder"] = recorder
+        try:
+            return prepare(*call.args, **call.kwargs)
+        except BaseException as exc:
+            recorder.finish(run_db, output_types=recorder.output_types, error=exc)
+            raise
+
+    return wrapper
+
+
 @matlab_entry
+@_recorded
 def for_each_prepare(
     fn_name: str,
     fn_hash: str,
@@ -74,8 +112,10 @@ def for_each_prepare(
     schema_key_types=None,
     project_root=None,
     glued_constants=None,
+    recorder=None,
 ):
     """Bridge entry: run scidb.for_each's prepare phase in Python.
+    *recorder* is not MATLAB's to pass: :func:`_recorded` fills it.
 
     Parameters
     ----------
@@ -230,6 +270,19 @@ def for_each_prepare(
             {str(k): str(v) for k, v in dict(schema_key_types).items()},
             dry_run=bool(dry_run),
             source="for_each (MATLAB)",
+        )
+
+    if recorder is not None:
+        import scifor as _scifor
+
+        iterated = dict(metadata_iterables)
+        if not isinstance(schema_keys, type(None)):
+            iterated = _scifor.expand_schema_keys(list(schema_keys), iterated)
+        if not isinstance(schema_filter, type(None)):
+            iterated.update({k: list(v) for k, v in dict(schema_filter).items() if k in iterated})
+        recorder.covers = external_loop.covers_as_called(
+            str(fn_name), inputs, [get_surrogate_class(str(n)) for n in list(output_class_names)],
+            {k: [] if v is None else v for k, v in iterated.items()}, locations, resolved_db,
         )
 
     # scidb.Keep: its keys' current definitions, before anything reads the
@@ -501,6 +554,7 @@ def for_each_prepare(
         # The save happens in a SECOND RPC, which reads this off the cached
         # state rather than being told again — one fact, one place.
         endpoint_kind=endpoint_kind or None,
+        narrowing=recorder.trail() if recorder is not None else None,
     )
 
     if state is None:
@@ -692,7 +746,6 @@ def for_each_prepare(
     global _for_each_state_id_counter
     handle = _for_each_state_id_counter
     _for_each_state_id_counter += 1
-    recorder = _new_run_recorder(state.fn_name, locations, where_arg, skip_computed, save)
     recorder.prepared(state)
     _for_each_state_cache[handle] = {
         "state": state,
@@ -708,11 +761,10 @@ def for_each_prepare(
         "run_recorder": recorder,
         "loop_mark": _loop_mark(),
     }
-    # The run's "started" row (scidb.provenance.run_lifecycle), under the id
-    # the save then writes `_run` with. Every way out of +scidb/for_each.m
-    # ends it: for_each_save, or for_each_end from the .m's onCleanup.
-    run_id = recorder.start(_run_db(db))
-    Log.info(f"[bridge] for_each_prepare({fn_name}): handle={handle} run={run_id} started")
+    # Its started row was written first thing (_recorded). Every way out of
+    # +scidb/for_each.m ends it: for_each_save, or for_each_end from the .m's
+    # onCleanup.
+    Log.info(f"[bridge] for_each_prepare({fn_name}): handle={handle} run={recorder.run_id} prepared")
 
     from scidb.model.log import Log as _BridgeLog
 
@@ -1008,6 +1060,7 @@ def for_each_save(
     save: bool = True,
     introspect: bool = False,
     loop_error=None,
+    loop_error_id=None,
 ):
     """Bridge entry: run scidb.for_each's save phase, then end the run
     (its summary and its ended row, scidb.provenance.run_lifecycle).
@@ -1034,6 +1087,9 @@ def for_each_save(
     loop_error : str or None
         The message of the error MATLAB's loop raised, when this is the
         cleanup call after it: the run's ended row then says *failed*.
+    loop_error_id : str or None
+        That error's identifier. ``scifor:``, ``scidb:`` and ``scistack:``
+        ones are refusals that say what to change (``classify_blame.m``).
 
     Returns
     -------
@@ -1054,7 +1110,12 @@ def for_each_save(
     # after the save, like the Python path.
     recorder = cached.get("run_recorder")
     loop_ran = recorder is not None and _observe_matlab_loop(recorder, cached.get("loop_mark", 0))
-    error: "BaseException | None" = RuntimeError(str(loop_error)) if loop_error else None
+    error: "BaseException | None" = None
+    if loop_error:
+        from scifor.failures import SetupError
+
+        refused = str(loop_error_id or "").startswith(("scifor:", "scidb:", "scistack:"))
+        error = (SetupError if refused else RuntimeError)(str(loop_error))
     try:
         return _save_matlab_results(
             handle, cached, recorder if loop_ran else None, result_dataframes, save, introspect
@@ -1067,29 +1128,29 @@ def for_each_save(
 
 
 def _end_matlab_run(handle, cached: dict, recorder, loop_ran: bool, error) -> None:
-    """Write a MATLAB run's summary (when its loop ran) and its ended row
+    """Write a MATLAB run's summary and its ended row
     (scidb.provenance.run_lifecycle). Never raises."""
     from scidb.model.log import Log
 
     if recorder is None:
         return
     state = cached["state"]
-    # With 0 combinations for_each.m never enters its loop. Unless they were all
-    # up to date, that run still has a record: why it was zero.
-    nothing_to_run = error is None and not state.full_combos and not state.skip_computed_count
-    if loop_ran or nothing_to_run:
-        recorder.finish(
-            _run_db(cached.get("db")),
-            output_types=state.output_types,
-            up_to_date=state.skip_computed_count,
-            error=error,
-        )
+    if not loop_ran and error is None and state.full_combos:
+        Log.debug(f"[bridge] handle={handle}: no loop ran and nothing went wrong; no run summary")
+        recorder.end(error)
         return
+    # A loop that never reached its summary had 0 combinations to run, or was
+    # cut short (it raised, Ctrl-C): each is a run that says what it did.
     Log.debug(
-        f"[bridge] handle={handle}: no finished loop, no run summary; "
-        f"ending run={recorder.run_id} (error={type(error).__name__ if error else None})"
+        f"[bridge] handle={handle}: ending run={recorder.run_id} loop_ran={loop_ran} "
+        f"(error={type(error).__name__ if error else None})"
     )
-    recorder.end(error)
+    recorder.finish(
+        _run_db(cached.get("db")),
+        output_types=state.output_types,
+        up_to_date=state.skip_computed_count,
+        error=error,
+    )
 
 
 def for_each_end(handle) -> bool:

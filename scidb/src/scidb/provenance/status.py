@@ -17,11 +17,13 @@ uses), the levels live from ``_schema`` on every call. Exclusions that govern
 a location (global, scoped to the output, or inherited from an input:
 ``scidb.store.exclusions.governing_exclusions``) make it ⊘.
 
+Odd results (``scidb.provenance.findings``: all NaN, an outlier, ...) are
+computed and stored, and are not part of any state (user, 2026-12-24).
+
 **Location states** (glyphs are shapes, so they read without colour):
 
 ====  ==============  ====================================================
-✓     present         a record exists, current, no findings
-⚠     warning         present, with an anomaly finding (``findings``)
+✓     present         a record exists, current
 ↻     outdated        present, but the code changed or an input was re-saved
                       (its own function's code, or any function upstream)
 ✕     failed          the last run raised here (error text kept)
@@ -36,8 +38,7 @@ a location (global, scoped to the output, or inherited from an input:
 
 **Step verdict** over the planned locations (scoped to a run's
 ``locations=`` for a run verdict): ✅ succeeded (every counted location ✓),
-⚠ succeeded with warnings (every one present, some ⚠), otherwise not
-complete with reasons in a fixed priority (✕ > ∅ > ↓ > ○ > ↻; ∅ missing never asks for a run), plus ⏸ cancelled
+otherwise not complete with reasons in a fixed priority (✕ > ∅ > ↓ > ○ > ↻; ∅ missing never asks for a run), plus ⏸ cancelled
 / stopped for a run. ＋ new is never part of the word: it is an attention
 note beside it. Every input is a stored fact (records, ``_run_outcome``,
 exclusions, ``_schema``), so no surface computes a private version; GUI-only
@@ -66,7 +67,6 @@ if TYPE_CHECKING:
     from scidb.store.database import DatabaseManager
 
 PRESENT = "present"
-WARNING = "warning"
 OUTDATED = "outdated"
 FAILED = "failed"
 #: A step that saves below its level (``distribute``) saved at the run
@@ -76,12 +76,11 @@ MISSING_INPUT = "missing_input"
 NEW = "new"
 NOT_RUN = "not_run"
 EXCLUDED = "excluded"
-STATES = (PRESENT, WARNING, OUTDATED, FAILED, MISSING, MISSING_INPUT, NEW, NOT_RUN, EXCLUDED)
+STATES = (PRESENT, OUTDATED, FAILED, MISSING, MISSING_INPUT, NEW, NOT_RUN, EXCLUDED)
 
 #: THE glyph of each state.
 GLYPHS = {
     PRESENT: "✓",
-    WARNING: "⚠",
     OUTDATED: "↻",
     FAILED: "✕",
     MISSING: "∅",
@@ -94,7 +93,6 @@ GLYPHS = {
 #: THE words of each state.
 LABELS = {
     PRESENT: "present",
-    WARNING: "warning",
     OUTDATED: "outdated",
     FAILED: "failed",
     MISSING: "missing",
@@ -108,7 +106,6 @@ LABELS = {
 #: buttons' tooltips). Plain words, what the user can do where it helps.
 MEANINGS = {
     PRESENT: "Saved by this step's current code.",
-    WARNING: "Saved, but something looks odd (empty, all NaN, NaN added, an unusual shape or an outlier).",
     OUTDATED: "Saved by older code, or from inputs saved again since. Run again to update.",
     FAILED: "The step raised an error here on its last run, or computed a value that could not be saved.",
     MISSING: "Other data has this location, but this step saved nothing here. Exclude it if that is expected.",
@@ -125,18 +122,16 @@ INPUTS_CHANGED = "inputs_changed"
 #: Merging several outputs at one location: the worst wins. Excluded is
 #: lowest so that one output excluded and another failed reads failed.
 _SEVERITY = {
-    EXCLUDED: 0, PRESENT: 1, WARNING: 2, NEW: 3, OUTDATED: 4,
+    EXCLUDED: 0, PRESENT: 1, NEW: 3, OUTDATED: 4,
     NOT_RUN: 5, MISSING: 6, MISSING_INPUT: 7, FAILED: 8,
 }
 
 # The verdict words.
 SUCCEEDED = "succeeded"
-SUCCEEDED_WITH_WARNINGS = "succeeded_with_warnings"
 NOT_COMPLETE = "not_complete"
-VERDICT_GLYPHS = {SUCCEEDED: "✅", SUCCEEDED_WITH_WARNINGS: "⚠", NOT_COMPLETE: "✕"}
+VERDICT_GLYPHS = {SUCCEEDED: "✅", NOT_COMPLETE: "✕"}
 VERDICT_LABELS = {
     SUCCEEDED: "Succeeded",
-    SUCCEEDED_WITH_WARNINGS: "Succeeded with warnings",
     NOT_COMPLETE: "Not complete",
 }
 
@@ -148,7 +143,7 @@ NOT_SELECTED = "not_selected"
 REASON_ORDER = (CANCELLED, STOPPED, FAILED, MISSING, MISSING_INPUT, NOT_RUN, CODE_CHANGED, INPUTS_CHANGED)
 REASON_GLYPHS = {
     CANCELLED: "⏸", STOPPED: "⏸", FAILED: "✕", MISSING: "∅", MISSING_INPUT: "↓", NOT_RUN: "○",
-    CODE_CHANGED: "✎", INPUTS_CHANGED: "↑", WARNING: "⚠", EXCLUDED: "⊘", NEW: "＋", NOT_SELECTED: "◌",
+    CODE_CHANGED: "✎", INPUTS_CHANGED: "↑", EXCLUDED: "⊘", NEW: "＋", NOT_SELECTED: "◌",
 }
 
 #: Above this many planned locations per output the product is not built.
@@ -173,8 +168,6 @@ class LocationStatus:
     outdated_by: str | None = None
     #: The input with no data here (missing input).
     missing_input: str | None = None
-    #: Finding texts (warning).
-    findings: list[dict] = field(default_factory=list)
     #: The error text (failed).
     error: str | None = None
     #: The exclusion (excluded): reason, scope, inherited_from.
@@ -194,7 +187,6 @@ class LocationStatus:
             "record_ids": list(self.record_ids),
             "outdated_by": self.outdated_by,
             "missing_input": self.missing_input,
-            "findings": list(self.findings),
             "error": self.error,
             "exclusion": self.exclusion,
         }
@@ -263,28 +255,12 @@ def _plural(key: str) -> str:
     return key + "s"
 
 
-def spread_across(some: list[dict], keys: list[str]) -> "tuple[str, int] | None":
-    """Where *some* locations sit: ``(key, n)`` for the HIGHEST key of *keys*
-    (schema order) they have, with the number of that key's values they
-    occur in. "112 warnings across 12 subjects" (user's rule, 2026-12-17;
-    always the highest key, even when every one of its values has some).
-    None when there is nothing to place."""
-    for key in keys:
-        mine = {loc.get(key) for loc in some if loc.get(key) is not None}
-        if mine:
-            return key, len(mine)
-    return None
-
-
 @dataclass
 class Reason:
     kind: str
     count: int | None
     #: Up to a few locations, for "where?" (the data view filters on them).
     locations: list[dict] = field(default_factory=list)
-    #: ``(schema key, how many of its values)`` the locations are spread
-    #: over (:func:`spread_across`), or None: "6 warnings across 1 group".
-    across: "tuple[str, int] | None" = None
 
     @property
     def glyph(self) -> str:
@@ -296,18 +272,13 @@ class Reason:
             CANCELLED: "cancelled", STOPPED: "stopped at the first error",
             FAILED: "failed", MISSING: "missing", MISSING_INPUT: "missing input", NOT_RUN: "not run",
             CODE_CHANGED: "code changed", INPUTS_CHANGED: "inputs changed",
-            WARNING: "warning" if self.count == 1 else "warnings",
             EXCLUDED: "excluded", NEW: "new", NOT_SELECTED: "not selected",
         }[self.kind]
         if self.kind in (CANCELLED, STOPPED, CODE_CHANGED, INPUTS_CHANGED) or self.count is None:
             if self.kind in (CODE_CHANGED, INPUTS_CHANGED) and self.count:
                 return f"{self.glyph} {words} ({self.count})"
             return f"{self.glyph} {words}"
-        where = ""
-        if self.across is not None:
-            key, n = self.across
-            where = f" across {n} {key if n == 1 else _plural(key)}"
-        return f"{self.glyph} {self.count} {words}{where}"
+        return f"{self.glyph} {self.count} {words}"
 
     def to_dict(self) -> dict:
         return {
@@ -315,7 +286,6 @@ class Reason:
             "count": self.count,
             "glyph": self.glyph,
             "text": self.text(),
-            "across": None if self.across is None else {"key": self.across[0], "count": self.across[1]},
             "locations": [dict(loc) for loc in self.locations],
         }
 
@@ -329,9 +299,6 @@ class StepVerdict:
     reasons: list[Reason] = field(default_factory=list)
     #: Locations with new input data waiting (never part of the word).
     new: int = 0
-    warnings: int = 0
-    #: Where the warnings are (:func:`spread_across`), for the chip.
-    warnings_across: "tuple[str, int] | None" = None
     excluded: int = 0
     #: Expected locations the step's selection leaves out: told, never counted
     #: (user decision D1, 2026-12-21).
@@ -365,24 +332,17 @@ class StepVerdict:
         return VERDICT_LABELS[self.word]
 
     def chip(self) -> str:
-        """The node's ONE reason chip: the top reason, else warnings, else
-        exclusions, else what the selection leaves out (both informational),
+        """The node's ONE reason chip: the top reason, else exclusions,
+        else what the selection leaves out (both informational),
         else ``""``. A step with no chip has no tooltip either. ＋ new is a second chip
         (:meth:`new_chip`), never folded in here."""
         if self.reasons:
             return self.reasons[0].text()
-        if self.warnings:
-            return self._warnings_text()
         if self.excluded:
             return Reason(EXCLUDED, self.excluded).text()
         if self.not_selected:
             return Reason(NOT_SELECTED, self.not_selected).text()
         return ""
-
-    def _warnings_text(self) -> str:
-        """``⚠ 6 warnings across 1 group``: the one wording, for the chip
-        and the status line."""
-        return Reason(WARNING, self.warnings, across=self.warnings_across).text()
 
     def new_chip(self) -> str:
         """The second chip. It says what to do, because a finished step with
@@ -397,7 +357,7 @@ class StepVerdict:
         keys = {(list(m.location) or ["place"])[-1] for m in self.mixed}
         key = keys.pop() if len(keys) == 1 else "place"
         n = len({tuple(m.location.items()) for m in self.mixed})
-        return f"{REASON_GLYPHS[WARNING]} {n} {key if n == 1 else _plural(key)} mixed"
+        return f"⚠ {n} {key if n == 1 else _plural(key)} mixed"
 
     def status_line(self) -> str:
         """``✅ Succeeded · 40 of 40 up to date · ＋4 new to process``: THE line."""
@@ -405,8 +365,6 @@ class StepVerdict:
         if self.counted:
             parts.append(f"{self.present} of {self.counted} up to date")
         parts += [r.text() for r in self.reasons]
-        if self.word != NOT_COMPLETE and self.warnings:
-            parts.append(self._warnings_text())
         if self.excluded:
             parts.append(Reason(EXCLUDED, self.excluded).text())
         if self.not_selected:
@@ -437,11 +395,6 @@ class StepVerdict:
             "mixed_variables": sorted({m.variable for m in self.mixed}),
             "reasons": [r.to_dict() for r in self.reasons],
             "new": self.new,
-            "warnings": self.warnings,
-            "warnings_across": (
-                None if self.warnings_across is None
-                else {"key": self.warnings_across[0], "count": self.warnings_across[1]}
-            ),
             "excluded": self.excluded,
             "not_selected": self.not_selected,
             "counted": self.counted,
@@ -584,6 +537,31 @@ def planned_locations(
         f"-> {len(out)} location(s)"
     )
     return out
+
+
+def run_locations(
+    db: "DatabaseManager", keys: list[str], *, outputs: list[str], inputs: list[str],
+    files: "list[dict] | None" = None,
+) -> list[dict[str, Any]]:
+    """The locations a run iterating *keys* is expected to cover, by
+    :func:`planned_locations`: the same ones the step's status judges, so a
+    run's report and the status below it count the same combinations.
+    *files*: the locations a run that reads files found on disk."""
+    from scidb.store.key_roles import RAGGED, key_roles, ragged_shared
+
+    roles = key_roles(db)
+    own = None
+    if any(roles.get(k) == RAGGED for k in keys) and not ragged_shared(db):
+        presences = {x: _InputPresence(_records_by_location(db, x), keys, {}) for x in inputs}
+        rules = [
+            _own_values(db, v, keys, reads=[inputs] if inputs else [], presences=presences, files=files)
+            for v in outputs
+        ]
+        if rules:
+            def own(loc: dict, ragged: list[str]) -> bool:
+                return any(rule(loc, ragged) for rule in rules)
+
+    return planned_locations(db, keys, variables=[*outputs, *inputs], own=own)
 
 
 def _own_values(
@@ -764,6 +742,8 @@ def _resolve_step(db, fn, outputs, call_id, fn_registry, inputs, level) -> _Step
     summaries = run_summaries(
         duck, fn_name, outputs=out_names or None, limit=1,
         since=marker.cleared_at if marker is not None else None,
+        # A run that failed before its first combination ran nothing.
+        reached_loop=True,
     )
     last_run = summaries[0].started_at if summaries else None
     ever_ran = bool(summaries) or bool(recorded is not None)
@@ -1146,7 +1126,6 @@ def variable_status(
     """Every planned location of *variable* as *step* writes it.
     *location_filter*: only these. *within*: the part of it that is the tab's
     scope, given when the rest is the step's own selection."""
-    from scidb.provenance import findings as fnd
     from scidb.provenance import query as pq
     from scidb.provenance.outcomes import outcome_for
     from scidb.store.exclusions import governing_exclusions
@@ -1233,7 +1212,6 @@ def variable_status(
     _tick("upstream_code", t0)
     t0 = time.perf_counter()
     saved = pq.saved_at_batch(duck, rid_list) if rid_list else {}
-    finding_rows = fnd.findings_for_records(db, rid_list) if rid_list else {}
     failures = _failures(duck, schema_keys, variable, step)
     _tick("facts", t0)
 
@@ -1338,7 +1316,6 @@ def variable_status(
             excluded_since = next((by_exclusion[r] for r in stale if r in by_exclusion), None)
             redefined_as = next((redefined[r] for r in stale if r in redefined), None)
             upstream_fns = sorted({f for r in stale for f in upstream_code.get(r, ())})
-            found = [f for r in rids for f in finding_rows.get(r, [])]
             if failed_since:
                 vs.locations.append(LocationStatus(
                     location=loc, state=FAILED, record_ids=rids, error=failure.reason,
@@ -1375,11 +1352,6 @@ def variable_status(
                     )
                 vs.locations.append(LocationStatus(
                     location=loc, state=OUTDATED, record_ids=rids, outdated_by=by, detail=detail,
-                ))
-            elif found:
-                vs.locations.append(LocationStatus(
-                    location=loc, state=WARNING, record_ids=rids, findings=found,
-                    detail="; ".join(f["text"] for f in found),
                 ))
             else:
                 vs.locations.append(LocationStatus(location=loc, state=PRESENT, record_ids=rids))
@@ -1785,13 +1757,8 @@ def verdict_of(
             where.setdefault(loc.state, []).append(loc.location)
     v.state_counts = {s: n for s, n in counts.items() if n}
     v.new = counts[NEW]
-    v.warnings = counts[WARNING]
-    if v.warnings:
-        keys = list(dict.fromkeys(k for o in outputs for k in o.keys))
-        v.warnings_across = spread_across(where.get(WARNING, []), keys)
-        Log.debug(f"[status] {fn_name}: {v.warnings} warning(s) across {v.warnings_across} (keys {keys})")
     v.excluded = counts[EXCLUDED]
-    v.present = counts[PRESENT] + counts[WARNING]
+    v.present = counts[PRESENT]
     v.counted = len(merged) - counts[EXCLUDED] - counts[NEW]
     raw = {
         CANCELLED: 1 if cancelled else 0,
@@ -1810,7 +1777,7 @@ def verdict_of(
         # Nothing to count: never "0 of 0 succeeded".
         v.reasons = [Reason(NOT_RUN, v.new or None, where.get(NEW, [])[:20])]
     if not v.reasons:
-        v.word = SUCCEEDED_WITH_WARNINGS if v.warnings else SUCCEEDED
+        v.word = SUCCEEDED
     v.needs_running = bool(
         counts[FAILED] or counts[NOT_RUN] or counts[NEW] or counts[OUTDATED]
         or not ever_ran

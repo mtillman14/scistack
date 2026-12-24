@@ -18,12 +18,13 @@ import { useSelectedNode } from '../../context/SelectedNodeContext'
 import { useSidebarSelection } from '../../context/SidebarSelectionContext'
 import { useStepView, type OpenedFrom } from '../../context/StepViewContext'
 import { pathThrough, type GraphPayload, type WireNode } from '../../sidePanel/pipelineTreeCore'
+import { NOT_IN_RUN } from '../DataView/dataView'
 import { followSelection } from '../DAG/followSelection'
 import { OTHER_KEY } from '../DAG/runFailures'
 import FailureGroups from '../FailureGroups'
 import ResizeHandle, { useResizablePanel } from '../ResizeHandle'
 import { styles as report } from '../RunReport/runReportStyles'
-import { startedText, verdictTone, type RunOutcomes, type RunRow } from '../RunReport/runReportTypes'
+import { startedText, switchesOf, verdictTone, type RunOutcomes, type RunRow } from '../RunReport/runReportTypes'
 import LastRun from './LastRun'
 import StepNow from './StepNow'
 
@@ -224,21 +225,22 @@ interface BoxesProps {
 function StepBoxes({ functionName, nodeId, node, graph, outputs, runId, why, onGoTo }: BoxesProps) {
   const [outcomes, setOutcomes] = useState<RunOutcomes | null>(null)
   const [on, setOn] = useState<Set<string> | null>(null)
-  const [notInRun, setNotInRun] = useState<number | null>(null)
   const run = useMemo(() => {
     if (!outcomes) return null
-    const all = outcomes.tiles.map(t => t.outcome)
-    return { column: outcomes.column, on: on ?? new Set(all), filtered: on !== null && all.some(o => !on.has(o)) }
+    const all = switchesOf(outcomes)
+    const filtered = on !== null && all.some(o => !on.has(o))
+    // Rows the run did not cover belong to no tile: any switch off hides them.
+    return { column: outcomes.column, on: filtered ? on : new Set([...all, NOT_IN_RUN]), filtered }
   }, [outcomes, on])
   return (
     <>
       <div style={styles.box} data-testid="step-last-run">
         <LastRun functionName={functionName} nodeId={nodeId} outputs={outputs} runId={runId} why={why}
-          on={on} onChange={setOn} onShown={setOutcomes} notInRun={notInRun} />
+          on={on} onChange={setOn} onShown={setOutcomes} />
       </div>
       <div style={{ ...styles.box, ...styles.now }} data-testid="step-now">
         <div style={{ ...styles.boxTitle, color: '#0e7490' }}>Now</div>
-        <StepNow functionName={functionName} node={node} graph={graph} onGoTo={onGoTo} run={run} onNotInRun={setNotInRun} />
+        <StepNow functionName={functionName} node={node} graph={graph} onGoTo={onGoTo} run={run} />
       </div>
     </>
   )

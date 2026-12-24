@@ -924,36 +924,18 @@ def ps_mean(signal):
 
 
 class TestFindings:
-    def test_nan_introduced_is_stored_and_read_as_a_warning(self, db):
+    def test_an_odd_result_is_stored_and_is_no_warning(self, db):
+        """Odd results are not shown for now (user, 2026-12-24)."""
         PsRaw.save(np.array([1.0, 2.0]), subject="S01", trial="t1")
         PsRaw.save(np.array([9.0, 2.0]), subject="S01", trial="t2")
         for_each(ps_nan, {"signal": PsRaw}, [PsFilt], subject=[], trial=[])
+        rid = PsFilt.load(subject="S01", trial="t2").record_id
+        assert fnd.findings_for_records(db, [rid])[rid][0]["kind"] == fnd.NAN_INTRODUCED
         v = st.step_status(db, ps_nan, [PsFilt])
-        out = {tuple(l.location.values()): l for l in v.outputs[0].locations}
-        assert out[("S01", "t1")].state == st.PRESENT
-        assert out[("S01", "t2")].state == st.WARNING
-        assert out[("S01", "t2")].findings[0]["kind"] == fnd.NAN_INTRODUCED
-        assert v.word == st.SUCCEEDED_WITH_WARNINGS
-        assert v.chip() == "⚠ 1 warning across 1 subject"
-        assert v.to_dict()["warnings_across"] == {"key": "subject", "count": 1}
+        assert [loc.state for loc in v.outputs[0].locations] == [st.PRESENT, st.PRESENT]
+        assert (v.word, v.chip()) == (st.SUCCEEDED, "")
 
-    def test_the_chip_names_the_highest_key_and_how_many_of_its_values(self):
-        """The warnings' highest schema key and the number of its values
-        they occur in (user's rule, 2026-12-17)."""
-        keys = ["subject", "group", "movement"]
-        every = [
-            {"subject": s, "group": g, "movement": m}
-            for s in ("PLT003", "PLT005") for g in ("Hip", "Knee", "Thomas Test") for m in ("a", "b", "c")
-        ]
-        thomas = [loc for loc in every if loc["group"] == "Thomas Test"]
-        assert st.spread_across(thomas, keys) == ("subject", 2)
-        assert st.spread_across([loc for loc in every if loc["subject"] == "PLT003"], keys) == ("subject", 1)
-        # A variable saved above subject has no subject: its own highest key.
-        assert st.spread_across(thomas, ["group", "movement"]) == ("group", 1)
-        assert st.spread_across([], keys) is None
-        assert st.Reason(st.WARNING, 6, across=("group", 1)).text() == "⚠ 6 warnings across 1 group"
-        assert st.Reason(st.WARNING, 112, across=("subject", 12)).text() == "⚠ 112 warnings across 12 subjects"
-        assert st.Reason(st.WARNING, 18).text() == "⚠ 18 warnings"
+    def test_a_key_in_the_plural(self):
         assert [st._plural(k) for k in ("subject", "class", "study", "day")] == ["subjects", "classes", "studies", "days"]
 
     def test_all_nan(self, db):

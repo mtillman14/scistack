@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from scifor.failures import ActionableError, FailureFrame, UserValueError, classify_blame
+from scifor.failures import ActionableError, FailureFrame, UserValueError, call_user_function, classify_blame
 
 CASES_FILE = Path(__file__).resolve().parents[2] / "docs" / "claude" / "blame-cases.json"
 
@@ -27,6 +27,10 @@ def _error(kind: str) -> BaseException:
         return UserValueError("bad value")
     if kind == "user_value_probable":
         return UserValueError("bad value?", probable=True)
+    if kind == "wrong_arguments":
+        with pytest.raises(TypeError) as info:
+            call_user_function(lambda: None, x=1)
+        return info.value
     raise AssertionError(f"unknown error kind {kind!r}")
 
 

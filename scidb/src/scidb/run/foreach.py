@@ -44,7 +44,7 @@ from scifor import ColName, ColumnSelection, EachOf, Fixed, LoopHooks, Merge, re
 from scifor.options import reject_private_options, reject_removed_options
 from scifor import for_each as _scifor_for_each
 from scifor import UNSET, NoDataError, stopped_run_of, validate_on_error
-from scifor.failures import SetupError, journaled
+from scifor.failures import SetupError, blame_on, call_user_function, journaled
 from scifor.foreach import bind_path_inputs, spread_output_frame
 from scifor.project.root import project_root as current_project_root
 from scifor import output_column_name as _output_column_name
@@ -199,6 +199,7 @@ from scidb.run.foreach_prepare import (  # noqa: F401 — re-exported
     _resolve_iterables,
     _sanitize_path_value,
     _track_variants,
+    covers_as_called,
 )
 
 
@@ -715,9 +716,70 @@ def _run_alternatives(
 
 
 def _run_concrete(call: ForEachCall, active_db: Any) -> "pd.DataFrame | None":
-    """One run with no EachOf left: endpoint policy, generates_file,
-    for_columns resolution and the skip hook, then prepare -> execute ->
-    save."""
+    """One run with no EachOf left, recorded from its first line: whatever
+    fails in :func:`_run_recorded` leaves a run that says why."""
+    if call.dry_run or call.context.preview is not None:
+        return _run_recorded(call, active_db, None)
+    recorder = _new_recorder(call, active_db)
+    run_db = call.db if call.db is not None else database_or_none()
+    # The run's "started" row (scidb.provenance.run_lifecycle): from here
+    # until `finish` writes the ended row, the run reads as running, and as
+    # crashed if its process dies.
+    recorder.start(run_db)
+    try:
+        return _run_recorded(call, active_db, recorder)
+    except BaseException as exc:
+        # Does nothing when the run got as far as its own `finish`.
+        recorder.finish(
+            run_db, output_types=recorder.output_types, progress_fn=call.context.progress_fn, error=exc
+        )
+        raise
+
+
+def _new_recorder(call: ForEachCall, active_db: Any):
+    """The record of one run: what only the run knows (counts, timing,
+    non-identity options), for the run report. scidb.provenance.run_summary
+    owns it."""
+    from scidb.provenance.run_summary import RunRecorder, non_default_settings
+    from scidb.run.glue import is_constant_input
+
+    fn_name = _function_name(call.fn)
+    try:
+        non_default = non_default_settings(
+            call.option_values(),
+            fn=call.fn,
+            constants={k: v for k, v in call.inputs.items() if is_constant_input(v)},
+            iterated=call.selection.metadata_iterables,
+            # Through the keys' one owner (falls back to the configured
+            # database): `active_db` is resolved only for skip_computed or a
+            # schema filter, so reading it left `level=`/`key=[...]` off every
+            # skip_computed=False run (found 2026-12-08 when the default flipped).
+            dataset_keys=dataset_schema_keys_of(active_db),
+        )
+    except Exception as exc:  # a run card is never worth failing a run over
+        Log.debug(f"[run_summary] non_default for {fn_name} not computed: {exc}")
+        non_default = []
+    recorder = RunRecorder(
+        fn_name,
+        locations=call.selection.locations,
+        where=call.selection.where,
+        on_error=call.on_error,
+        skip_computed=call.skip_computed,
+        save=bool(call.save),
+        non_default=non_default,
+    )
+    recorder.output_types = [_output_type_label(o) for o in call.outputs or []]
+    recorder.covers = covers_as_called(
+        fn_name, call.inputs, call.outputs, call.selection.metadata_iterables,
+        call.selection.locations, call.db,
+    )
+    return recorder
+
+
+def _run_recorded(call: ForEachCall, active_db: Any, recorder: Any) -> "pd.DataFrame | None":
+    """One concrete run: endpoint policy, generates_file, for_columns
+    resolution and the skip hook, then prepare -> execute -> save. *recorder*:
+    the run's record, None for a dry run or a preview."""
     fn = call.fn
     # Every Keep innermost, carrying its keys' definitions as they are now.
     # Before anything reads the inputs' identity.
@@ -822,6 +884,8 @@ def _run_concrete(call: ForEachCall, active_db: Any) -> "pd.DataFrame | None":
         Log.debug(f"built skip_computed hook for {getattr(fn, '__name__', repr(fn))}")
 
     fn_name = _function_name(fn)
+    if recorder is not None:
+        recorder.output_types = [_output_type_label(o) for o in outputs or []]
 
     # Read-side round-trip guard: did a selection this function ran with
     # before fail to reach this run? One query, log-only, at run entry — NOT
@@ -833,38 +897,10 @@ def _run_concrete(call: ForEachCall, active_db: Any) -> "pd.DataFrame | None":
         except Exception as exc:  # diagnostics must never fail a run
             Log.debug(f"[selector-check] skipped for {fn_name}: {exc}")
 
-    # What only the run knows (counts, timing, non-identity options), for the
-    # run report: scidb.provenance.run_summary owns it. It listens to the
-    # loop's progress events and is written in the `finally` below.
-    from scidb.provenance.run_summary import RunRecorder, non_default_settings
-    from scidb.run.glue import is_constant_input
-
+    # The recorder listens to the loop's progress events; the `finally` below
+    # writes it.
     caller_progress_fn = context.progress_fn
-    try:
-        non_default = non_default_settings(
-            call.option_values(),
-            fn=call.fn,
-            constants={k: v for k, v in call.inputs.items() if is_constant_input(v)},
-            iterated=call.selection.metadata_iterables,
-            # Through the keys' one owner (falls back to the configured
-            # database): `active_db` is resolved only for skip_computed or a
-            # schema filter, so reading it left `level=`/`key=[...]` off every
-            # skip_computed=False run (found 2026-12-08 when the default flipped).
-            dataset_keys=dataset_schema_keys_of(active_db),
-        )
-    except Exception as exc:  # a run card is never worth failing a run over
-        Log.debug(f"[run_summary] non_default for {fn_name} not computed: {exc}")
-        non_default = []
-    recorder = RunRecorder(
-        fn_name,
-        locations=call.selection.locations,
-        where=call.selection.where,
-        on_error=call.on_error,
-        skip_computed=call.skip_computed,
-        save=bool(save),
-        non_default=non_default,
-    )
-    if not call.dry_run:
+    if recorder is not None:
         context = replace(
             context,
             hooks=replace(
@@ -894,6 +930,7 @@ def _run_concrete(call: ForEachCall, active_db: Any) -> "pd.DataFrame | None":
             generates_file=is_generates_file,
             endpoint_kind=endpoint_kind,
             project_root=call.project_root,
+            narrowing=recorder.trail() if recorder is not None else None,
         )
     if state is None:
         return None
@@ -907,11 +944,7 @@ def _run_concrete(call: ForEachCall, active_db: Any) -> "pd.DataFrame | None":
         )
     state.run_recorder = recorder
     recorder.prepared(state)
-    # The run's "started" row (scidb.provenance.run_lifecycle): from here
-    # until the `finally` below writes the ended row, the run reads as
-    # running, and as crashed if its process dies.
     run_db = call.db if call.db is not None else database_or_none()
-    recorder.start(run_db)
 
     # --- Execute: wrap fn for per-combo needs, delegate the loop to scifor,
     #     log the authoritative run summary. ---
@@ -1126,16 +1159,18 @@ def _for_each_execute(
             resolved = {}
             for k, v in kwargs.items():
                 if isinstance(v, PerComboLoader):
-                    resolved[k] = _resolve_per_combo_loader(
-                        v,
-                        load_kw,
-                        key_types=_schema_key_types,
-                        schema_keys=_schema_keys_for_types,
-                    )
+                    with blame_on("load"):
+                        resolved[k] = _resolve_per_combo_loader(
+                            v,
+                            load_kw,
+                            key_types=_schema_key_types,
+                            schema_keys=_schema_keys_for_types,
+                        )
                 elif isinstance(v, PerComboLoaderMerge):
-                    resolved[k] = _resolve_per_combo_merge(
-                        v, load_kw, schema_keys=_schema_keys_for_types
-                    )
+                    with blame_on("load"):
+                        resolved[k] = _resolve_per_combo_merge(
+                            v, load_kw, schema_keys=_schema_keys_for_types
+                        )
                 else:
                     resolved[k] = v
 
@@ -1171,7 +1206,7 @@ def _for_each_execute(
                 for k, v in load_kw.items():
                     if k not in resolved and k in _fn_params:
                         resolved[k] = v
-            return _orig_fn(**resolved)
+            return call_user_function(_orig_fn, **resolved)
 
         # scifor names the function from `__name__` in its logs and failure
         # groups; without this every wrapped run reads "your function fn".

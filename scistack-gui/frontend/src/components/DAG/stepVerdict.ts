@@ -8,7 +8,7 @@
  * green/red ("does this need running?"); the chip says why.
  */
 
-export type VerdictWord = 'succeeded' | 'succeeded_with_warnings' | 'not_complete'
+export type VerdictWord = 'succeeded' | 'not_complete'
 
 export interface VerdictReason {
   kind: string
@@ -31,7 +31,6 @@ export interface StepVerdict {
   mixed_variables: string[]
   reasons: VerdictReason[]
   new: number
-  warnings: number
   excluded: number
   /** Expected locations the step's own selection leaves out. */
   not_selected: number
@@ -56,7 +55,7 @@ export function coverageParts(v: StepVerdict | null | undefined): { tone: Covera
   const n = v?.state_counts ?? {}
   const sum = (...states: string[]) => states.reduce((t, s) => t + (n[s] ?? 0), 0)
   const parts: { tone: CoverageTone; count: number }[] = [
-    { tone: 'ok', count: sum('present', 'warning') },
+    { tone: 'ok', count: sum('present') },
     { tone: 'outdated', count: sum('outdated') },
     { tone: 'failed', count: sum('failed') },
     { tone: 'absent', count: sum('missing', 'missing_input', 'new', 'not_run') },
@@ -69,20 +68,18 @@ export type ChipTone = 'problem' | 'warning' | 'info' | 'none'
 /** Reasons that mean "something is wrong here", not "run me". */
 const PROBLEM_KINDS = new Set(['failed', 'missing_input', 'disconnected', 'cancelled', 'stopped'])
 
-/** The reason chip's tone: a problem (red), a warning or a stale result
- *  (amber), informational (grey: exclusions, or locations the step's
+/** The reason chip's tone: a problem (red), a stale result (amber), informational (grey: exclusions, or locations the step's
  *  selection leaves out), or no chip at all. */
 export function chipTone(v: StepVerdict | null | undefined): ChipTone {
   if (!v || !v.chip) return 'none'
   const top = v.reasons[0]
   if (top) return PROBLEM_KINDS.has(top.kind) ? 'problem' : 'warning'
-  if (v.warnings) return 'warning'
   return 'info'
 }
 
 /** What the reason chip is about, in scidb's order (`StepVerdict.chip`). */
 export function chipKind(v: StepVerdict): string {
-  return v.reasons[0]?.kind ?? (v.warnings ? 'warning' : v.excluded ? 'excluded' : 'not_selected')
+  return v.reasons[0]?.kind ?? (v.excluded ? 'excluded' : 'not_selected')
 }
 
 /** The tooltip: the whole status line, then each reason. */
@@ -100,7 +97,6 @@ export function statesForReason(kind: string | undefined): string[] {
     case 'not_run': return ['not_run', 'new']
     case 'code_changed':
     case 'inputs_changed': return ['outdated']
-    case 'warning': return ['warning']
     case 'excluded': return ['excluded']
     // Left out by the step, so what matters is whether anything saved it.
     case 'not_selected': return ['not_run', 'missing_input', 'new']

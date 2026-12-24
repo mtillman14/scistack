@@ -275,7 +275,7 @@ def test_render_never_raises():
 
 
 def test_blame_headline_covers_every_category():
-    for blame in ("user_code", "user_value", "setup", "internal", "no_data", None):
+    for blame in ("user_code", "user_value", "setup", "load", "internal", "no_data", None):
         assert blame_headline(blame, False, "f")
     assert blame_headline("user_value", True, "f").startswith("Probably")
 

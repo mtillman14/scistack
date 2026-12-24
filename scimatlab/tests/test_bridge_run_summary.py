@@ -197,7 +197,26 @@ def test_a_loop_that_raised_ends_the_run_failed(db):
     # The .m's catch around scifor.for_each passes MATLAB's error message.
     for_each_save(prep["handle"], [], save=False, loop_error="Undefined function 'foo'.")
     assert _states(db) == [("double_rs", "matlab", "failed")]
-    assert run_summaries(db._duck, "double_rs") == []
+    (s,) = run_summaries(db._duck, "double_rs")
+    assert s.verdict == "failed" and "Undefined function 'foo'." in s.status_line()
+    assert db._duck.fetchall("SELECT outcome FROM _run_outcome") == [("not_reached",)]
+
+
+def test_an_error_while_preparing_is_recorded(db):
+    """2026-12-24: a broken derived key failed prepare and left no run at all."""
+    raw = register_matlab_variable("Raw_RS")
+    register_matlab_variable("Out_RS")
+    for s in (1, 2):
+        db.save_variable(raw, np.array([1.0]), subject=s)
+    with pytest.raises(Exception, match="nonexistent"):
+        for_each_prepare(
+            "double_rs", "hash0", {"x": {"kind": "var_type", "type_name": "Raw_RS"}},
+            ["Out_RS"], {"subject": []}, db=db, distribute="nonexistent",
+        )
+    assert _states(db) == [("double_rs", "matlab", "failed")]
+    (s,) = run_summaries(db._duck, "double_rs")
+    assert s.output_types == ("Out_RS",) and s.notes["expected"] == 2
+    assert "nonexistent" in s.failed_early["message"]
 
 
 def test_a_save_that_raises_still_ends_the_run_failed(db, monkeypatch):

@@ -44,6 +44,7 @@ BLAME_HEADLINES = {
     "user_value": "Fixable in your function {fn}",
     "user_value_probable": "Probably fixable in your function {fn}",
     "setup": "Problem with your setup or data",
+    "load": "An input could not be read",
     "internal": "SciStack internal error, not caused by your code",
     "no_data": "No data",
     # An exception no layer classified (it escaped before one could).

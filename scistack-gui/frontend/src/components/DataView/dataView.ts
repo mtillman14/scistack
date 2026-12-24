@@ -19,7 +19,7 @@
 import { cellText, type ColumnPreview } from '../DataPreview/previewCells.js'
 
 export type CellState =
-  | 'present' | 'warning' | 'outdated' | 'failed' | 'missing'
+  | 'present' | 'outdated' | 'failed' | 'missing'
   | 'missing_input' | 'new' | 'not_run' | 'excluded'
 
 export interface Cell {
@@ -47,7 +47,6 @@ export interface Column {
   footer: string
   present: number
   counted: number
-  unchecked: number
   notes: string[]
   /** What the data is; absent from an older backend. */
   data_kind?: DataKind
@@ -166,7 +165,7 @@ export interface Row {
 
 /** Worst first when rolling up (the Python side's `_SEVERITY`). */
 export const SEVERITY: Record<CellState, number> = {
-  excluded: 0, present: 1, warning: 2, new: 3, outdated: 4,
+  excluded: 0, present: 1, new: 3, outdated: 4,
   not_run: 5, missing: 6, missing_input: 7, failed: 8,
 }
 
@@ -304,6 +303,8 @@ export interface OutcomeCell {
   glyph: string
   label: string
   tone: string
+  /** Why it is in its tile: the input that changed, the error's message. */
+  text: string
   detail: string
   /** "1 excluded": rows left out of a combination that did run. */
   note: string
@@ -316,7 +317,8 @@ export interface OutcomeColumn {
   cells: Record<string, OutcomeCell>
 }
 
-/** The outcome of a location the run was not asked to cover. */
+/** The outcome of a location the run did not cover. It has no tile: such rows
+ *  show while no tile is switched off. */
 export const NOT_IN_RUN = 'not_in_run'
 
 /** The outcome a row shows: its own, the coarser location's it lies under, or
@@ -355,15 +357,6 @@ export function stateCounts(rows: Row[], columns: Column[]): Record<string, numb
     for (const s of new Set(columns.map(c => cellFor(c, row.path)?.state))) if (s) out[s] = (out[s] ?? 0) + 1
   }
   return out
-}
-
-/** How many combinations the run did not cover. Counted at the RUN's keys, as
- *  every other outcome is: a subject the run left out is one, however many
- *  trials its rows list. */
-export function notInRun(rows: Row[], run: OutcomeColumn): number {
-  return new Set(
-    leaves(rows).filter(r => outcomeFor(run, r.path) === null).map(r => locationKey(r.path, run.keys)),
-  ).size
 }
 
 /** The columns that say how a STEP stands: what it writes. Its inputs are
@@ -414,7 +407,6 @@ export function columnHeader(column: Column, focusedOnOne: boolean): string {
 export function footerTitle(column: Column): string {
   if (column.error || !column.resolved) return ''
   const parts = [`${column.present} of ${column.counted} expected location(s) have ${column.variable} saved (excluded ones not counted)`]
-  if (column.unchecked) parts.push(`${column.unchecked} location(s) not checked (saved outside a run)`)
   return parts.join('\n')
 }
 

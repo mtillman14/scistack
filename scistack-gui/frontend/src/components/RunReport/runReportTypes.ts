@@ -30,6 +30,8 @@ export interface RunSummary {
   verdict_glyph?: string
   verdict_label?: string
   status_line: string
+  /** Why it ended early or failed, in words; "" otherwise. */
+  ending?: string
 }
 
 export type Verdict = 'ok' | 'partial' | 'failed' | 'cancelled' | 'stopped' | 'nothing_ran'
@@ -126,8 +128,6 @@ export interface RunReport {
   not_produced?: NotProduced[]
   /** What the run did at each combination (scidb.provenance.run_outcomes). */
   outcomes?: RunOutcomes | null
-  /** "What looks odd?": the anomaly findings the run stored. */
-  findings?: RunFinding[]
   /** Every run verdict's glyph, label and meaning: the banner's legend. */
   verdict_legend?: VerdictLegendEntry[]
 }
@@ -141,32 +141,39 @@ export interface NotProduced {
   locations: Record<string, string>[]
 }
 
-/** One outcome's tile (scidb `run_outcomes.KINDS`, in its order). */
+/** One tile (scidb `run_outcomes.TILES`, in its order). */
 export interface OutcomeTile {
-  outcome: string
-  group: string
+  tile: string
   label: string
   glyph: string
   tone: string
   meaning: string
-  /** null for "not in this run": only the table of locations can count it. */
-  count: number | null
+  count: number
   /** False: the run is from before this was stored, so 0 means "unknown". */
   recorded: boolean
+  parts: { part: string; label: string; count: number }[]
 }
 
 export interface RunOutcomes {
   tiles: OutcomeTile[]
+  /** What the tiles add up to, in scidb's words. */
+  total: {
+    /** null: the run is from before what it covers was stored. */
+    count: number | null
+    unaccounted: number
+    text: string
+    /** Combinations that were not part of the run, outside the total. */
+    others: string
+  }
   column: OutcomeColumn
 }
 
-export interface RunFinding {
-  location: Record<string, string>
-  variable: string | null
-  record_id: string
-  kind: string
-  label: string
-  text: string
+/** What a cell's `outcomes` hold: `changed_inputs/differ`, or `excluded`. */
+export const partId = (tile: string, part: string): string => `${tile}/${part}`
+
+/** Every switch of The Diff's tiles. */
+export function switchesOf(outcomes: RunOutcomes): string[] {
+  return outcomes.tiles.flatMap(t => (t.parts.length ? t.parts.map(p => partId(t.tile, p.part)) : [t.tile]))
 }
 
 export interface CellCounts {
@@ -285,8 +292,8 @@ export function opensByItself(enabled: boolean, rows: RunRow[]): boolean {
 }
 
 /** Problems first, then notes; the backend's order within each. */
-export function attentionOf(report: RunReport, data?: RunReportData): Attention[] {
-  const items = [...report.attention, ...(data?.attention ?? [])]
+export function attentionOf(report: RunReport): Attention[] {
+  const items = report.attention
   return [...items.filter(a => a.severity === 'problem'), ...items.filter(a => a.severity !== 'problem')]
 }
 

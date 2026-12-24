@@ -248,7 +248,7 @@ def _leaf_states_from_status(
 
     schema_keys = list(db.dataset_schema_keys)
     colours: dict[str, LocationState] = {
-        st.PRESENT: "green", st.WARNING: "green", st.EXCLUDED: "grey",
+        st.PRESENT: "green", st.EXCLUDED: "grey",
     }
     locations, record_locations = [], {}
     try:

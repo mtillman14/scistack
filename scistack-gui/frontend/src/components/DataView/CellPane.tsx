@@ -61,8 +61,6 @@ interface CellRecord {
   record_id: string
   made_by: string
   saved_at?: string | null
-  findings: { kind: string; label: string; text: string }[]
-  checked: boolean
 }
 
 /** "Plot…" on a cell (the pane's button and the right-click menu): Plot
@@ -152,8 +150,6 @@ export default function CellPane({ selected, onChanged, onClose, onCloseView, sh
         <div key={r.record_id} style={styles.record}>
           <div>{r.made_by}</div>
           {r.saved_at && <div style={styles.muted}>saved {r.saved_at}</div>}
-          {!r.checked && <div style={styles.muted}>not checked (saved outside a run)</div>}
-          {r.findings.map(f => <div key={f.kind} style={{ color: STATE_COLOR.warning }}>⚠ {f.text}</div>)}
         </div>
       ))}
       <div style={styles.paneActions}>
