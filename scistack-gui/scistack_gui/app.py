@@ -10,7 +10,7 @@ from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from scistack_gui import __version__
@@ -75,6 +75,14 @@ def create_app() -> FastAPI:
     app.include_router(bundles_router, prefix="/api")
     app.include_router(libraries_router, prefix="/api")
     app.include_router(ws_router)
+
+    @app.exception_handler(Exception)
+    async def _say_the_reason(_request, exc: Exception) -> JSONResponse:
+        """An unexpected error's own text, as the VS Code path already shows
+        it. The submodule Run dialog said only "500 Internal Server Error"
+        (2026-12-24)."""
+        logger.error("[app] request failed: %s: %s", type(exc).__name__, exc, exc_info=exc)
+        return JSONResponse({"detail": f"{type(exc).__name__}: {exc}"}, status_code=500)
 
     _mount_frontend(app, Path(__file__).parent / "static")
     return app

@@ -665,12 +665,61 @@ def _value_sources(
     return sources
 
 
+def _keys_the_paths_cannot_supply(metadata_iterables: dict, inputs: dict) -> set[str]:
+    """For a loader (only files and constants feed it): the iterated keys no
+    template names, when a template names at least one other.
+
+    One sit-to-stand file was saved as 15 trials, the trials of another task
+    (2026-12-24): its path names only the subject and session, and ``trial``
+    was filled from the database. A path that names NO key is left alone: the
+    same file for every location is what such a call says.
+    """
+    in_paths = {
+        k
+        for spec in inputs.values()
+        if isinstance(spec, _scifor.PathInput)
+        for k in spec.placeholder_keys()
+    }
+    iterated = set(metadata_iterables)
+    return iterated - in_paths if in_paths & iterated else set()
+
+
+def _add_scoped_key_the_output_names(
+    metadata_iterables: dict, output_names: "list[str] | None", distribute: "bool | str", db
+) -> None:
+    """A loader on a tab within ONE value of a key (``task = STS``) that does
+    not iterate that key saves it anyway, when the output's other records name
+    it. Left blank, the new records sit at "not recorded" beside them and the
+    tab's next step finds nothing (2026-12-24).
+
+    An output no record of which names the key keeps its own level:
+    demographics loaded per subject on a task's tab stay per subject.
+    """
+    missing = [
+        k
+        for k, values in key_scope.current().items()
+        if k not in metadata_iterables and len(values) == 1 and k != distribute
+    ]
+    db = db if db is not None else database_or_none()
+    if not missing or not output_names or db is None:
+        return
+    from scidb.store.unrecorded import named_keys
+
+    for key in sorted(named_keys(db, output_names, missing)):
+        metadata_iterables[key] = []
+        Log.info(
+            f"[loader] {key!r} added from the scope: other records of "
+            f"{', '.join(output_names)} name it, and this step did not iterate it"
+        )
+
+
 def _resolve_iterables(
     metadata_iterables: dict,
     inputs: dict,
     db,
     distribute: "bool | str",
     narrowing: "_narrowing.Narrowing",
+    output_names: "list[str] | None" = None,
 ) -> _ResolvedIterables:
     """Prepare stage: settle the metadata iterables before any data loads.
 
@@ -716,7 +765,11 @@ def _resolve_iterables(
     # tab stated `task = ROM`). Each scoped key the step iterates takes the
     # scope's values here, so Step 2 does not ask the database for it and a
     # value the database has never seen still iterates.
+    _is_loader = _has_pathinput(inputs) and not any(is_loadable(v) for v in inputs.values())
+    if _is_loader:
+        _add_scoped_key_the_output_names(metadata_iterables, output_names, distribute, db)
     _scoped = key_scope.apply_to_iterables(metadata_iterables, user_explicit_keys)
+    _not_in_path = _keys_the_paths_cannot_supply(metadata_iterables, inputs) if _is_loader else set()
 
     # Step 2: Resolve empty lists to all distinct values from the database
     needs_resolve = [
@@ -746,6 +799,14 @@ def _resolve_iterables(
                 )
         for key in needs_resolve:
             values = resolved_db.distinct_schema_values(key)
+            if values and key in _not_in_path:
+                Log.info(
+                    f"[loader] {key!r} is not in the path, so no file says its value: the "
+                    f"output leaves it blank. Not taken from the {len(values)} value(s) other "
+                    f"data has. To set it, name {{{key}}} in the path (with an alias if the "
+                    f"folder spells it another way)"
+                )
+                values = []
             if not values:
                 _unresolved_from_db.append(key)
                 Log.debug(
@@ -2972,10 +3033,12 @@ def _for_each_prepare(
     # The metadata iterables: [] filled from the database / disk, schema
     # propagated, schema-key values stringified.
     narrowing = narrowing if narrowing is not None else _narrowing.Narrowing()
-    resolved = _resolve_iterables(metadata_iterables, to_load, db, distribute, narrowing)
+    output_names = [_output_column_name(o) for o in outputs] if outputs else ["result"]
+    resolved = _resolve_iterables(
+        metadata_iterables, to_load, db, distribute, narrowing, output_names
+    )
     metadata_iterables, _discovered_combos, needs_resolve, resolved_db, _disk_filled = resolved
 
-    output_names = [_output_column_name(o) for o in outputs] if outputs else ["result"]
     Log.debug(f"resolved {len(output_names)} output name(s): {output_names}")
 
     # Dry run: preview the iteration through scifor and stop.

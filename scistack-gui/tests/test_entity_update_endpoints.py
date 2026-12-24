@@ -170,6 +170,67 @@ class TestPathInputAliasesEndpoint:
         )
         assert _registry.get_path_inputs_registry()["XSENS"].aliases == self.ALIASES
 
+    def test_two_edits_in_a_row_both_survive(self, client, tmp_path):
+        """The panel sent the whole declaration from what it last loaded, so
+        a second alias added before the reload erased the first (2026-12-24)."""
+        _toml_project(
+            tmp_path,
+            'variables = []\n\n[parameters]\n\n[path_inputs]\n'
+            'X = "{task}/{trial}.mat"\n',
+        )
+
+        def put(**change):
+            resp = client.put("/api/path-inputs/X", json=change).json()
+            assert resp["ok"], resp
+            return _registry.get_path_inputs_registry()["X"]
+
+        put(alias={"key": "task", "canonical": "STS", "spellings": ["Sit-to-Stand"]})
+        put(alias={"key": "trial", "canonical": "1", "spellings": ["sit_To_Stand", "1"]})
+        x = put(pattern={"key": "task", "pattern": "[A-Za-z-]+"})
+        assert {k: {c: list(v) for c, v in m.items()} for k, m in x.aliases.items()} == {
+            "task": {"STS": ["Sit-to-Stand"]},
+            "trial": {"1": ["sit_To_Stand"]},
+        }
+        # The template alone changes the template alone.
+        x = put(template="{task}/EMG/{trial}.mat")
+        assert set(x.aliases) == {"task", "trial"} and dict(x.key_regex) == {"task": "[A-Za-z-]+"}
+        # Removing the last alias of a key and the pattern.
+        put(alias={"key": "task", "canonical": "STS"})
+        x = put(pattern={"key": "task"})
+        assert set(x.aliases) == {"trial"} and not x.key_regex
+
+    def test_locations_say_where_each_file_will_be_saved(self, client, populated_db, tmp_path):
+        """One sit-to-stand file was saved as 15 trials and nothing showed it
+        beforehand (2026-12-24)."""
+        from scidb import set_key_scope
+
+        for subject in ("s1", "s2"):
+            (tmp_path / "data" / subject).mkdir(parents=True)
+            (tmp_path / "data" / subject / "sts.csv").write_text("x")
+        _toml_project(
+            tmp_path,
+            "variables = []\n\n[parameters]\n\n[path_inputs]\n"
+            f'X = "{(tmp_path / "data").as_posix()}/{{subject}}/sts.csv"\n',
+        )
+
+        def ask():
+            resp = client.post("/api/path-inputs/X/locations", json={"pipeline_id": "main"})
+            assert resp.status_code == 200, resp.text
+            return resp.json()
+
+        got = ask()
+        assert (got["files"], got["files_inside"], got["total"]) == (2, 2, 2)
+        assert got["keys"] == ["subject"] and sorted(got["rows"]) == [["s1"], ["s2"]]
+        assert got["not_in_path"] == ["session"] and got["from_tab"] == {}
+        try:
+            set_key_scope("main", {"session": ["pre"]}, db=populated_db)
+            got = ask()
+            assert got["keys"] == ["subject", "session"]
+            assert sorted(got["rows"]) == [["s1", "pre"], ["s2", "pre"]]
+            assert got["from_tab"] == {"session": ["pre"]} and got["not_in_path"] == []
+        finally:
+            set_key_scope("main", None, db=populated_db)
+
     def test_display_reads_aliases_back(self, client, tmp_path):
         from scistack_gui.domain.graph_builder import path_input_display
 
@@ -246,8 +307,7 @@ class TestPathInputAliasesEndpoint:
         assert entities.read_text() == text
 
     def test_editing_the_template_keeps_key_regex_the_panel_sends(self, client, tmp_path):
-        """The panel rewrites the WHOLE declaration; it sends key_regex on
-        every write, so a template edit must not drop it."""
+        """A template edit must not drop the pattern sent with it."""
         entities = _toml_project(
             tmp_path,
             'variables = []\n\n[parameters]\n\n[path_inputs]\n'

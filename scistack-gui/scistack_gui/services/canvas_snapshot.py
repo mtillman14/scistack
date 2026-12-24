@@ -84,6 +84,17 @@ class EdgeSnap:
 
 
 @dataclass
+class BoundarySnap:
+    """A connection INTO a copied node from one left out of the selection."""
+
+    target: str
+    source_type: str
+    source_label: str
+    source_handle: "str | None" = None
+    target_handle: "str | None" = None
+
+
+@dataclass
 class HideSnap:
     """A hidden edge, as stored (endpoints are the SOURCE's ids: a hide
     matches a connection by its stored endpoints, so a same-database copy
@@ -103,6 +114,9 @@ class CanvasSnapshot:
     uses: list[UseSnap] = field(default_factory=list)
     edges: list[EdgeSnap] = field(default_factory=list)
     hides: list[HideSnap] = field(default_factory=list)
+    #: Only for a paste in this session; not part of :meth:`to_dict` (an
+    #: export captures whole pipelines, which have none).
+    boundary: list[BoundarySnap] = field(default_factory=list)
     #: ``(pipeline_id, direction, var_type)``
 
     def to_dict(self) -> dict:
@@ -184,7 +198,8 @@ def capture(db, pipeline_ids: list[str], node_ids: "list[str] | None" = None) ->
 
     snap = CanvasSnapshot()
     for pid in pipeline_ids:
-        graph = get_pipeline_graph(db, pid)
+        # Structure only: the step verdicts are most of a build, and unread here.
+        graph = get_pipeline_graph(db, pid, run_states=False)
         # Read AFTER the graph build: building graduates manual nodes onto
         # their history-derived twins and MOVES their saved positions (and
         # manual rows) to the placed id (layout.graduate_manual_node). A read
@@ -252,6 +267,19 @@ def capture(db, pipeline_ids: list[str], node_ids: "list[str] | None" = None) ->
                     EdgeSnap(e["source"], e["target"], e.get("sourceHandle"), e.get("targetHandle"))
                 )
 
+        if wanted is not None:
+            by_id = {n["id"]: n for n in graph["nodes"]}
+            snap.boundary = [
+                BoundarySnap(
+                    e["target"],
+                    by_id[e["source"]]["type"],
+                    (by_id[e["source"]].get("data") or {}).get("label") or "",
+                    e.get("sourceHandle"),
+                    e.get("targetHandle"),
+                )
+                for e in graph["edges"]
+                if e["target"] in captured and e["source"] not in captured and e["source"] in by_id
+            ]
         captured_bare = {ids.strip_placement(n) for n in captured}
         for hide in ps.list_hidden_edges(db, pid):
             src = ids.strip_placement(hide.get("source") or "")

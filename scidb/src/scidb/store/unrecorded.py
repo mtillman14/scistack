@@ -79,15 +79,11 @@ def _type_filter(variables: Iterable[str] | None) -> str | None:
     return f"r.type IN ({_quoted(names)})" if names else None
 
 
-def partial_keys(
-    db: "DatabaseManager",
-    variables: Iterable[str] | None,
-    keys: Iterable[str] | None = None,
-) -> dict[str, list[str]]:
-    """``{variable: [keys]}``: for each variable, the schema keys (in dataset
-    order) that some of its records name and some leave blank. Variables with
-    no such key are left out. ``variables=None``: every variable. One query."""
-    started = time.perf_counter()
+def _blank_and_named(
+    db: "DatabaseManager", variables: Iterable[str] | None, keys: Iterable[str] | None
+) -> dict[str, dict[str, tuple[int, int]]]:
+    """``{variable: {key: (records leaving it blank, records naming it)}}``,
+    keys in dataset order. Variables with no data are absent. One query."""
     order = list(db.dataset_schema_keys)
     wanted = order if keys is None else [k for k in order if k in set(keys)]
     duck = getattr(db, "_duck", None)
@@ -108,12 +104,26 @@ def partial_keys(
         f"WHERE {where} AND {has_data_sql('r')} GROUP BY r.type"
     )
     rows = _shared_read(duck, "partial_keys", sql, lambda: duck.fetchall(sql))
+    return {
+        row[0]: {
+            k: (int(row[1 + 2 * i] or 0), int(row[2 + 2 * i] or 0)) for i, k in enumerate(wanted)
+        }
+        for row in rows
+    }
+
+
+def partial_keys(
+    db: "DatabaseManager",
+    variables: Iterable[str] | None,
+    keys: Iterable[str] | None = None,
+) -> dict[str, list[str]]:
+    """``{variable: [keys]}``: for each variable, the schema keys (in dataset
+    order) that some of its records name and some leave blank. Variables with
+    no such key are left out. ``variables=None``: every variable. One query."""
+    started = time.perf_counter()
     out: dict[str, list[str]] = {}
-    for row in rows:
-        variable, counts = row[0], row[1:]
-        partial = [
-            k for i, k in enumerate(wanted) if int(counts[2 * i] or 0) and int(counts[2 * i + 1] or 0)
-        ]
+    for variable, counts in _blank_and_named(db, variables, keys).items():
+        partial = [k for k, (blank, named) in counts.items() if blank and named]
         if partial:
             out[variable] = partial
     if out:
@@ -122,6 +132,19 @@ def partial_keys(
             f"({(time.perf_counter() - started) * 1000:.1f} ms)"
         )
     return out
+
+
+def named_keys(
+    db: "DatabaseManager", variables: Iterable[str], keys: Iterable[str]
+) -> set[str]:
+    """Those of *keys* that some record of *variables* names: a new record
+    leaving one blank would be "not recorded" beside them."""
+    return {
+        k
+        for counts in _blank_and_named(db, variables, keys).values()
+        for k, (_blank, named) in counts.items()
+        if named
+    }
 
 
 def blank_combinations(

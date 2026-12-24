@@ -358,6 +358,39 @@ class TestTheRunSeam:
         assert _glue_scaled_count(populated_db) > before
 
 
+def test_a_rerun_takes_the_extra_from_the_canvas_not_from_history(client, populated_db):
+    """History records an extra's VALUE; build_run_glue reads bindings. A
+    re-run kept the recorded one and died with "'float' object has no
+    attribute 'get'" while planning (2026-12-24)."""
+    from scistack_gui.services.execution_service import build_run_glue, derive_target_for_node
+
+    _register()
+    node = "fn__total__aa11bb22"
+    glue = "var__glue_scale__ab12cd34"
+    for nid, kind, label in (
+        (node, "functionNode", "total"),
+        (glue, "glueNode", "glue_scale"),
+        ("param__scale_factor", "parameterNode", "scale_factor"),
+    ):
+        r = client.put(f"/api/layout/{nid}", json={"x": 0, "y": 0, "node_type": kind, "label": label})
+        assert r.status_code == 200, r.text
+    for eid, source, target, handle in (
+        ("x1", "var__RawSignal", glue, "in__table"),
+        ("x2", "param__scale_factor", glue, "in__factor"),
+        ("x3", glue, node, "in__signal"),
+        ("x4", node, "var__GlueScaled", None),
+    ):
+        r = client.put(f"/api/edges/{eid}", json={"source": source, "target": target, "target_handle": handle})
+        assert r.status_code == 200, r.text
+
+    (first,) = derive_target_for_node(populated_db, node)
+    _run(populated_db, first)
+    (again,) = derive_target_for_node(populated_db, node)
+    assert again.get("call_id"), "the re-run target should come from the recorded row"
+    (spec,) = build_run_glue(again, "total")["signal"]
+    assert spec.extra_inputs == {"factor": 2.0}
+
+
 def _raw_records(db):
     from conftest import RawSignal
 

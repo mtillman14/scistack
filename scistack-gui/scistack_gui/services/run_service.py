@@ -970,6 +970,12 @@ def _build_target_call(
             prep.recorded_output_order,
             run_id,
         )
+        # Std_EMG_Timeseries was never saved and the run said success, with
+        # only the line above to tell (2026-12-24).
+        run.emit(
+            f"⚠ This run does not save {', '.join(unwritten)}, although the step is "
+            f"connected to {'it' if len(unwritten) == 1 else 'them'}.\n"
+        )
     return _TargetCall(
         inputs=inputs,
         glue=glue_arg,

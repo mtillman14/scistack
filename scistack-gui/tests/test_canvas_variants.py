@@ -125,3 +125,46 @@ def test_build_variable_nodes_keeps_the_pooled_count():
     (node,) = build_variable_nodes({"A"}, {"A": 3})
     assert node["data"]["total_records"] == 3
     assert "variant" not in node["data"]
+
+
+def test_a_tab_within_a_key_value_counts_its_own_records(client, populated_db, caplog):
+    """A pasted 5x STS tab showed every variable green with the 6MWT tab's
+    counts (2026-12-24). Nothing for this tab: no colour, and it says so."""
+    from scidb import set_key_scope
+
+    plain = _node(client, "RawSignal")
+    assert "within" not in plain and plain["run_state"] == "green"
+    try:
+        set_key_scope("main", {"session": ["pre"]}, db=populated_db)
+        here = _node(client, "RawSignal")
+        assert here["within"] == {"text": "session = pre", "record_count": 2, "variant_count": 1}
+        assert here["run_state"] == "green" and here["total_records"] == plain["total_records"]
+        with caplog.at_level("INFO"):
+            set_key_scope("main", {"session": ["follow-up"]}, db=populated_db)
+            none = _node(client, "RawSignal")
+        assert none["within"]["record_count"] == 0 and "run_state" not in none
+        assert "with data only outside it" in caplog.text
+    finally:
+        set_key_scope("main", None, db=populated_db)
+
+
+def test_a_tab_names_only_the_variants_with_data_in_it(client, populated_db):
+    """The 6MWT tab's nodes read "V3 of 3" with the 5x STS tab's settings:
+    a variant made only for the other task (2026-12-24)."""
+    from scidb import set_key_scope
+
+    for_each(
+        bandpass_filter, inputs={"signal": RawSignal, "low_hz": 30}, outputs=[FilteredSignal],
+        subject=[1, 2], session=["post"],
+    )
+    try:
+        set_key_scope("main", {"session": ["pre"]}, db=populated_db)
+        data = _node(client)
+        assert data["within"]["variant_count"] == 1
+        assert [(c["ordinal"], c["record_count"]) for c in data["variant"]["current"]] == [(1, 2)]
+        set_key_scope("main", {"session": ["post"]}, db=populated_db)
+        data = _node(client)
+        assert data["within"]["variant_count"] == 2
+        assert [c["ordinal"] for c in data["variant"]["current"]] == [2, 1]
+    finally:
+        set_key_scope("main", None, db=populated_db)

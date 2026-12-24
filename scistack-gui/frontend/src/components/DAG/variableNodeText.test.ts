@@ -89,3 +89,12 @@ test('no variant payload falls back to the pooled count', () => {
   assert.strictEqual(variableNodeText(0).countLine, null)
   assert.strictEqual(variableNodeText(1).countLine, '1 record')
 })
+
+test('on a tab within key values the count is of that tab, the total in the tooltip', () => {
+  const here = variableNodeText(48, undefined, { text: 'task = STS', record_count: 6, variant_count: 1 })
+  assert.equal(here.countLine, '6 records here')
+  assert.match(here.tooltip, /within task = STS\. 48 records/)
+  const none = variableNodeText(48, undefined, { text: 'task = STS', record_count: 0, variant_count: 0 })
+  assert.equal(none.countLine, 'none here')
+  assert.equal(variableNodeText(0, undefined, { text: 'task = STS', record_count: 0, variant_count: 0 }).countLine, null)
+})

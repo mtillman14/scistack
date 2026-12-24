@@ -317,14 +317,31 @@ def resolve_identities(
                 chosen,
                 len(claimants),
             )
-        if len(claimants) > 1:
+        # Only nodes on ONE canvas are duplicates. The same steps copied to
+        # another tab (6MWT -> 5x STS) read the same variables by design, each
+        # within its own tab's locations.
+        by_scope: dict[str, list[str]] = {}
+        for n in dict.fromkeys(plan.rekeys.get(n, n) for n in claimants):
+            by_scope.setdefault(scope_of(n), []).append(n)
+        if len(by_scope) > 1:
+            logger.debug(
+                "[node_identity] wiring %s of '%s' is drawn on %d canvases: %s",
+                wiring,
+                fn_name,
+                len(by_scope),
+                by_scope,
+            )
+        for scope, twins in by_scope.items():
+            if len(twins) < 2:
+                continue
+            first = chosen if chosen in twins else twins[0]
             plan.ambiguities.append(
                 Ambiguity(
                     function_name=fn_name,
                     wiring_id=wiring,
-                    chosen=chosen,
-                    others=tuple(n for n in claimants if n != chosen),
-                    scope=scope_of(chosen),
+                    chosen=first,
+                    others=tuple(n for n in twins if n != first),
+                    scope=scope,
                 )
             )
 

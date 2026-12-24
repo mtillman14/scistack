@@ -35,6 +35,10 @@ def read_text(filepath):
     return Path(str(filepath)).read_text().strip()
 
 
+def read_number(filepath):
+    return np.array([2.0])
+
+
 def shout(text):
     return str(text).upper()
 
@@ -125,10 +129,47 @@ def test_a_loader_whose_path_names_no_task_saves_under_the_scopes_task(db, rom_f
     assert "PathInput discovery drives iteration directly: 1 combo(s)" in caplog.text
 
 
-def test_without_a_scope_the_loader_behaves_as_before(db, rom_files):
-    for_each(read_text, {"filepath": rom_files}, [RomRaw], schema_keys=["subject", "session", "task"], db=db)
+def test_without_a_scope_the_loader_leaves_the_task_blank(db, rom_files, caplog):
+    """It used to save the ROM sheet under 6MWT, the only task the database had
+    (the 2026-12-15 symptom), and one sit-to-stand file as the 15 trials of
+    another task (2026-12-24). No file says the value, so nothing does."""
+    with caplog.at_level("INFO"):
+        for_each(
+            read_text, {"filepath": rom_files}, [RomRaw],
+            schema_keys=["subject", "session", "task", "trial"], db=db,
+        )
     saved = RomRaw.load(as_df=True, db=db)
-    assert saved["task"].tolist() == ["6MWT"], "the only task the database had (the 2026-12-15 symptom)"
+    assert saved[["subject", "session"]].values.tolist() == [["s1", "E01"]]
+    for key in ("task", "trial"):
+        assert key not in saved or saved[key].isna().all(), saved
+    assert "'trial' is not in the path" in caplog.text
+
+
+def test_a_loader_that_does_not_iterate_the_scoped_key_still_saves_it(db, rom_files, caplog):
+    """WalkRaw's other records name the task, so a blank one beside them would
+    be "not recorded" and the tab's next step would find nothing."""
+    with caplog.at_level("INFO"), scidb.within_key_scope({"task": "ROM"}):
+        for_each(read_number, {"filepath": rom_files}, [WalkRaw], schema_keys=["subject", "session"], db=db)
+        for_each(shout, {"text": WalkRaw}, [RomParsed], schema_keys=["subject", "session", "task"], db=db)
+    assert "'task' added from the scope" in caplog.text
+    parsed = RomParsed.load(as_df=True, db=db)
+    assert parsed[["subject", "session", "task"]].values.tolist() == [["s1", "E01", "ROM"]]
+
+
+def test_a_per_subject_loader_on_a_task_tab_stays_per_subject(db, rom_files):
+    """Demographics: no record of it names a task."""
+    for _ in range(2):  # the second run sees its own records
+        with scidb.within_key_scope({"task": "ROM"}):
+            for_each(read_text, {"filepath": rom_files}, [RomRaw], schema_keys=["subject", "session"], db=db)
+    saved = RomRaw.load(as_df=True, db=db)
+    assert len(saved) == 1 and ("task" not in saved or saved["task"].isna().all()), saved
+
+
+def test_a_path_that_names_no_key_still_runs_at_every_location(db, tmp_path):
+    (tmp_path / "norms.txt").write_text("norms")
+    norms = _scifor.PathInput(str(tmp_path / "norms.txt"), name="norms")
+    table = for_each(read_text, {"filepath": norms}, [], save=False, schema_keys=["subject"], db=db)
+    assert sorted(table["subject"]) == ["s1", "s2"]
 
 
 def test_a_downstream_step_runs_only_inside_the_scope(db, rom_files):

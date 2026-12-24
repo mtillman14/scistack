@@ -1446,7 +1446,9 @@ class TestForEachSchemaFiltering:
 
     def test_no_filtering_for_a_pathinput_only_loader(self):
         """Only a PathInput, [] used: a loader creates locations the database
-        does not have yet, so the full product is preserved."""
+        does not have yet, so the full product is preserved. The path names
+        both keys: one it does not name is never filled from the database
+        (test_key_scope.py, 2026-12-24)."""
         from scifor import PathInput
 
         def process(filepath):
@@ -1462,7 +1464,7 @@ class TestForEachSchemaFiltering:
 
         for_each(
             process,
-            inputs={"filepath": PathInput("{subject}/data.csv", name="{subject}/data.csv")},
+            inputs={"filepath": PathInput("no_such_folder/{subject}/{session}.csv", name="by_session")},
             outputs=[MockOutput],
             db=db,
             subject=[],

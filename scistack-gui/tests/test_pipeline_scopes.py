@@ -1542,7 +1542,7 @@ class TestPasteNodes:
             json={
                 "source_pipeline_id": "main",
                 "node_ids": ["mv_in", "mf_proc"],
-                "x": 0,
+                "x": -600,
                 "y": 0,
             },
         )
@@ -1552,10 +1552,54 @@ class TestPasteNodes:
         in_pos = positions[node_id_map["mv_in"]]
         proc_pos = positions[node_id_map["mf_proc"]]
         # Bounding-box top-left (mv_in, the min corner) lands exactly at the anchor.
-        assert in_pos == {"x": 0.0, "y": 0.0}
+        assert in_pos == {"x": -600.0, "y": 0.0}
         # Relative offset between the two copied nodes is preserved.
         assert proc_pos["x"] - in_pos["x"] == 100
         assert proc_pos["y"] - in_pos["y"] == 50
+
+    def test_a_paste_over_other_nodes_lands_below_them(self, client):
+        """A pasted 6MWT chain covered the 5x STS tab's nodes (2026-12-24)."""
+        self._wire(client, "main")
+        r = client.post("/api/pipelines/main/paste-nodes", json={
+            "source_pipeline_id": "main", "node_ids": ["mv_in", "mf_proc"], "x": 110, "y": 110,
+        }).json()
+        positions = client.get("/api/layout", params={"pipeline_id": "main"}).json()["positions"]
+        old = [positions[i] for i in ("mv_in", "mf_proc", "mv_out")]
+        new = [positions[i] for i in r["node_id_map"].values()]
+        assert min(p["y"] for p in new) > max(p["y"] for p in old) + 90
+        assert r["position"] == {"x": min(p["x"] for p in new), "y": min(p["y"] for p in new)}
+
+    def test_a_paste_on_another_tab_reconnects_to_the_same_named_node(self, client):
+        """Eight wires from runConfig had to be redrawn by hand although the
+        5x STS tab already had it (2026-12-24)."""
+        self._wire(client, "main")
+        other = client.post("/api/pipelines", json={"name": "sts"}).json()["pipeline_id"]
+
+        def paste():
+            return client.post(f"/api/pipelines/{other}/paste-nodes", json={
+                "source_pipeline_id": "main", "node_ids": ["mf_proc"], "x": 900, "y": 900,
+            }).json()
+
+        # Nothing of that name there: said, not guessed.
+        first = paste()
+        fn = first["node_id_map"]["mf_proc"]
+        assert first["reconnected"] == []
+        assert first["unconnected"] == [{"source": "PasteRawSignal", "target": fn}]
+
+        client.put("/api/layout/other_in", json={
+            "x": 0, "y": 0, "node_type": "variableNode", "label": "PasteRawSignal", "pipeline_id": other,
+        })
+        second = paste()
+        fn = second["node_id_map"]["mf_proc"]
+        assert second["unconnected"] == []
+        (edge,) = [e for e in ps.get_manual_edges(get_db()) if e["target"] == fn]
+        assert edge["source"] == "other_in" and edge["targetHandle"] == "in__signal"
+
+        # Two of that name: the user's choice again.
+        client.put("/api/layout/other_in2", json={
+            "x": 0, "y": 300, "node_type": "variableNode", "label": "PasteRawSignal", "pipeline_id": other,
+        })
+        assert paste()["reconnected"] == []
 
     def test_paste_drops_edges_to_nodes_outside_the_selection(self, client):
         self._wire(client, "main")

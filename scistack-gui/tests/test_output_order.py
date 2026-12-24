@@ -176,6 +176,17 @@ def test_run_output_types_follows_the_record():
     assert run_output_types({}, ["A"], "A", None) == ["A"]
 
 
+def test_another_nodes_outputs_do_not_drop_this_nodes_second_output():
+    """The recorded orders are the FUNCTION's. meanStdStruct for XSENS had just
+    run, so the EMG node's two outputs looked dropped from the code: its re-run
+    saved only the mean, and reported success (2026-12-24)."""
+    from scistack_gui.services.execution_service import run_output_types
+
+    xsens, emg = ["MeanX", "StdX"], ["MeanE", "StdE"]
+    assert run_output_types({}, emg, "MeanE", [xsens, ["MeanE"], emg]) == emg
+    assert run_output_types({}, emg, "MeanE", [xsens]) == emg  # this node never ran
+
+
 def test_manual_edges_come_back_in_drawn_order(populated_db):
     from scistack_gui.stores import pipeline_store
 
@@ -347,3 +358,27 @@ def test_6b_matlab_split_keeps_the_recorded_order():
         "TenMWT",
         "SixMWT",
     ]
+
+
+def test_a_run_that_leaves_an_output_unsaved_says_so(client, monkeypatch, populated_db):
+    """Std_EMG_Timeseries was never saved, the run said success, and only the
+    debug log had a WARN (2026-12-24)."""
+    from scistack_gui.services import execution_service
+    from scistack_gui.services import run_service as run_api
+
+    _run_two_outputs([OrderTen, OrderSix])
+    _registry._functions["two_outputs"] = two_outputs
+    emitted: list[dict] = []
+    monkeypatch.setattr(run_api, "push_message", emitted.append)
+    monkeypatch.setattr(run_api, "for_each", lambda *a, **k: None)
+    body = {"function_name": "two_outputs", "variants": [], "output_types": ["OrderTen", "OrderSix"]}
+
+    def text():
+        emitted.clear()
+        assert client.post("/api/run", json=body).status_code == 200
+        wait_for_runs()
+        return "".join(m.get("text", "") for m in emitted if m.get("type") == "run_output")
+
+    assert "does not save" not in text()
+    monkeypatch.setattr(execution_service, "run_output_types", lambda *a, **k: ["OrderTen"])
+    assert "does not save OrderSix" in text()

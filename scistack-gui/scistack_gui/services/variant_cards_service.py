@@ -222,6 +222,53 @@ def attach_canvas_variants(db, nodes: list[dict], record_counts: dict[str, int],
     return cards
 
 
+def attach_scope_counts(db, nodes: list[dict], pipeline_id: "str | None", cards: dict) -> None:
+    """``data["within"]`` = ``{text, record_count, variant_count}`` on each Variable node of a
+    canvas that runs within some key values: how much of the variable is for
+    this tab, and how many variants that is. ``data["variant"]["current"]``
+    (*cards*: what it was read from) keeps only the variants with data here:
+    the 6MWT tab named the 5x STS tab's splitter as its current variant.
+    Nothing is attached when the canvas states none.
+
+    A freshly pasted 5x STS tab showed every variable green with the 6MWT
+    tab's record counts (2026-12-24). A colour is the same from every canvas
+    (user rule 2026-12-21), so a variable with nothing for this tab is not
+    turned red here: it has NO colour, and says there is none.
+    """
+    from scidb import current_records_within
+
+    from scistack_gui.services import key_scope_service
+
+    drawn = [n for n in nodes if n.get("type") == "variableNode" and n["data"].get("total_records")]
+    values = key_scope_service.pipeline_values(db, pipeline_id) if drawn else {}
+    if not values:
+        return
+    text = "; ".join(f"{k} = {', '.join(v)}" for k, v in values.items())
+    records = current_records_within([n["data"]["label"] for n in drawn], values, db)
+    empty = []
+    for node in drawn:
+        data = node["data"]
+        here = records[data["label"]]
+        built = cards.get(data["label"])
+        by_card = {c.card_id: len(here & set(c.record_ids)) for c in (built.cards if built else [])}
+        data["within"] = {
+            "text": text, "record_count": len(here),
+            "variant_count": sum(1 for n in by_card.values() if n),
+        }
+        if here and data.get("variant"):
+            data["variant"]["current"] = [
+                {**c, "record_count": by_card[c["card_id"]]}
+                for c in data["variant"]["current"] if by_card.get(c["card_id"])
+            ]
+        if not here:
+            data.pop("run_state", None)
+            empty.append(data["label"])
+    logger.info(
+        "[pipeline] within %s: %d variable(s) counted, %d with data only outside it, "
+        "drawn without a colour: %s", text, len(drawn), len(empty), sorted(empty),
+    )
+
+
 # ---------------------------------------------------------------------------
 # Write: pins
 # ---------------------------------------------------------------------------

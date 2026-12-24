@@ -171,7 +171,7 @@ from scidb.store.canvas_facts import within as within_canvas_facts
 # holds, the ambient scope merged into `locations`, a scope's key chain, the
 # values scoped orders name, and why a parameter name is refused.
 from scidb.store.key_scope import known_values as key_scope_known_values
-from scidb.store.key_scope import types_without_data
+from scidb.store.key_scope import current_records_within, types_without_data
 from scidb.store.key_scope import with_scope as with_key_scope
 from scidb.store.key_orders import chain_for as key_chain_for
 from scidb.store.key_orders import stated_values as key_order_stated_values
@@ -420,6 +420,7 @@ __all__ = [
     "key_scopes",
     "set_key_scope",
     "within_key_scope",
+    "current_records_within",
     "types_without_data",
     # What a canvas says about recorded Parameter values (scidb.store.canvas_facts)
     "within_canvas_facts",

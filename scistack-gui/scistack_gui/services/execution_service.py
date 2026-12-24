@@ -1262,8 +1262,13 @@ def derive_target_for_node(db, node_id: str) -> list[dict]:
                 t["glue_chains"] = dict(resolved.glue_chains)
             # Extras are bindings, which only the canvas has; history records
             # their values. The canvas's win, as for the chain itself.
-            if resolved.glue_extras and not t.get("glue_extras"):
-                t["glue_extras"] = resolved.glue_extras
+            # Never keep the recorded ones: they are plain values, and
+            # build_run_glue reads bindings (a re-run crashed on 2000.0.get).
+            recorded_extras = t.pop("glue_extras", None)
+            if recorded_extras or resolved.glue_extras:
+                logger.info("[execution] %s: glue extras from the canvas %s (recorded: %s)",
+                            context, resolved.glue_extras, recorded_extras)
+            t["glue_extras"] = resolved.glue_extras
             targets.append(t)
     stale = len(matching) - sum(1 for t in targets if any(t is m for m in matching))
     if stale:
@@ -1851,6 +1856,9 @@ def run_output_types(
     from scistack_gui.domain.output_order import writes_together
 
     outputs = [str(t) for t in (node_output_types or []) if t]
+    # The orders are the FUNCTION's; another node of it (meanStdStruct for EMG
+    # and for XSENS) says nothing about this node's outputs.
+    recorded = [r for r in (recorded or []) if set(r) & set(outputs)]
     if recorded and len(recorded[0]) >= 2:
         # An output only OLDER runs wrote (dropped from outputs= since) keeps
         # its handle while its records exist, but the function no longer

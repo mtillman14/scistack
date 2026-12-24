@@ -734,6 +734,77 @@ def _notify_scope_changed(source: str) -> None:
     _notify_dag_updated(source)
 
 
+#: A drawn node's size, for "does the pasted one cover it".
+_NODE_W, _NODE_H = 200.0, 90.0
+
+
+def _canvas_nodes(db, pipeline_id: str) -> list[dict]:
+    """``[{id, type, label, x, y}]`` of what *pipeline_id* draws now; x and y
+    None for a node with no saved position (the frontend lays it out)."""
+    from scistack_gui import ids
+    from scistack_gui.services.pipeline_service import get_pipeline_graph
+    from scistack_gui.stores import layout as layout_store
+
+    nodes = get_pipeline_graph(db, pipeline_id, run_states=False)["nodes"]
+    saved = layout_store.read_positions_by_scope().get(pipeline_id, {})
+    out = []
+    for n in nodes:
+        bare = ids.strip_placement(n["id"])
+        pos = saved.get(n["id"]) or saved.get(bare) or saved.get(ids.placement_id(bare, pipeline_id))
+        out.append({
+            "id": n["id"], "type": n["type"], "label": (n.get("data") or {}).get("label") or "",
+            "x": pos["x"] if pos else None, "y": pos["y"] if pos else None,
+        })
+    return out
+
+
+def _clear_of(present: list[dict], copied: list, translation: "tuple[float, float]"):
+    """*translation*, or the one that puts the copy below everything on the
+    canvas when it would cover a node there. The copy keeps its own layout."""
+    dx, dy = translation
+    there = [(n["x"], n["y"]) for n in present if n["x"] is not None]
+    covers = any(
+        abs(x + dx - a) < _NODE_W and abs(y + dy - b) < _NODE_H for x, y in copied for a, b in there
+    )
+    if not covers:
+        return translation
+    below = max(b for _, b in there) + 2 * _NODE_H
+    logger.info("[scope_service] paste: moved below the canvas's nodes (y=%s), clear of them", below)
+    return dx, below - min(y for _, y in copied)
+
+
+def _reconnect(db, boundary: list, old_to_new: dict, present: list[dict]) -> dict:
+    """Connect a pasted node to the node of the same kind and name already on
+    the target tab, for each input whose source was left out of the copy.
+    Eight wires from ``runConfig`` had to be redrawn by hand although the
+    5x STS tab already had it (2026-12-24).
+
+    ``{"reconnected": [...], "unconnected": [...]}``, each ``{source, target}``
+    by name. Two such nodes, or none, is left to the user. *present* is empty
+    for a paste on the same tab: reconnecting there would only make exact
+    duplicates."""
+    from scistack_gui import ids
+    from scistack_gui.stores import pipeline_store as ps
+
+    named: dict[tuple, list[str]] = {}
+    for n in present:
+        named.setdefault((n["type"], n["label"]), []).append(n["id"])
+    out: dict[str, list] = {"reconnected": [], "unconnected": []}
+    for b in boundary:
+        found = named.get((b.source_type, b.source_label), [])
+        kind = "reconnected" if len(found) == 1 and b.source_label else "unconnected"
+        if kind == "reconnected":
+            ps.write_manual_edge(db, {
+                "id": ids.new_manual_edge_id(),
+                "source": found[0],
+                "target": old_to_new[b.target],
+                "sourceHandle": b.source_handle,
+                "targetHandle": b.target_handle,
+            })
+        out[kind].append({"source": b.source_label, "target": old_to_new[b.target]})
+    return out
+
+
 def _clone_nodes(
     db,
     source_pid: str,
@@ -741,6 +812,7 @@ def _clone_nodes(
     target_pid: str,
     anchor: "tuple[float, float] | None" = None,
     name_instances: bool = False,
+    paste: "dict | None" = None,
 ) -> "tuple[dict[str, str], int, int]":
     """Copy a set of ``source_pid``'s nodes (``node_ids=None`` means every
     node in the scope) into ``target_pid`` with fresh ids. Shared by
@@ -774,7 +846,9 @@ def _clone_nodes(
 
     An edge with either endpoint OUTSIDE the copied set is dropped (only
     possible for an explicit partial selection — a whole-scope copy has no
-    such edges by construction, since every node is included).
+    such edges by construction, since every node is included). ``paste``, when
+    given, is filled with what became of the ones into the copy
+    (:func:`_reconnect`) and with where the copy landed.
 
     One owner for the copy itself: ``services.canvas_snapshot`` (capture,
     then apply), which export/import also use, so a duplicate and an
@@ -789,6 +863,8 @@ def _clone_nodes(
     from scistack_gui.services import canvas_snapshot
 
     snap = canvas_snapshot.capture(db, [source_pid], node_ids)
+    # Read before the copy exists: a build graduates pasted nodes to new ids.
+    present = _canvas_nodes(db, target_pid) if anchor is not None else []
 
     # anchor=None (duplicate_pipeline): keep each node's own position,
     # offset by a fixed amount. anchor=(x, y) (paste_nodes): translate the
@@ -801,6 +877,7 @@ def _clone_nodes(
         min_x = min((x for x, _ in real), default=0.0)
         min_y = min((y for _, y in real), default=0.0)
         translation = (anchor[0] - min_x, anchor[1] - min_y)
+        translation = _clear_of(present, real, translation)
 
     old_to_new = canvas_snapshot.apply(
         db, snap, {source_pid: target_pid}, translation=translation
@@ -844,6 +921,13 @@ def _clone_nodes(
         layout_store.write_node_position(
             solidified_id, solidify_pos["x"], solidify_pos["y"], pipeline_id=source_pid
         )
+
+    if paste is not None:
+        paste.update(
+            _reconnect(db, snap.boundary, old_to_new, present if source_pid != target_pid else [])
+        )
+        if anchor is not None:
+            paste["position"] = {"x": min_x + translation[0], "y": min_y + translation[1]}
 
     if name_instances:
         # A copied output-path node is a new INSTANCE: the next free name of
@@ -938,9 +1022,10 @@ def paste_nodes(
 
     Unlike ``duplicate_pipeline``, this does NOT validate that the result
     compiles: a pasted subgraph is expected to often be a dangling
-    fragment right after paste (edges to nodes outside the selection are
-    dropped — meaningless once the target scope may not even contain
-    them), exactly like manually dragging in a few nodes one at a time.
+    fragment right after paste, exactly like manually dragging in a few nodes
+    one at a time. On another tab, an input from outside the selection is
+    connected to the same-named node there (``_reconnect``); the rest are
+    returned as ``unconnected``.
     The user re-wires boundaries same as any other partially-wired state
     the GUI already tolerates (matches the project's "reversible, not
     restrictive" stance used for hidden edges/ports).
@@ -954,15 +1039,18 @@ def paste_nodes(
         return {"ok": True, "node_id_map": {}}
 
     db = get_db()
+    paste: dict = {}
     old_to_new, n_nodes, n_edges = _clone_nodes(
-        db, source_pipeline_id, node_ids, target_pipeline_id, anchor=(x, y), name_instances=True
+        db, source_pipeline_id, node_ids, target_pipeline_id,
+        anchor=(x, y), name_instances=True, paste=paste,
     )
     logger.info(
         "[scope_service] paste_nodes: %d node(s) from '%s' -> '%s' (%d "
-        "internal edge(s) kept; boundary edges to non-copied nodes dropped)",
+        "internal edge(s) kept; reconnected %s; left unconnected %s)",
         n_nodes, source_pipeline_id, target_pipeline_id, n_edges,
+        paste["reconnected"], paste["unconnected"],
     )
-    return {"ok": True, "node_id_map": old_to_new}
+    return {"ok": True, "node_id_map": old_to_new, **paste}
 
 
 def duplicate_hypothesis(pipeline_id: str, new_name: str) -> dict:

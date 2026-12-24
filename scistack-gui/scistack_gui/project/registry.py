@@ -1600,10 +1600,15 @@ def _missing_function_reason(name: str) -> str:
 def get_function(name: str):
     fn = lookup_function(name)
     if fn is None:
+        failed = "; ".join(f"{e.get('source')}: {e.get('error')}" for e in all_load_errors()[:3])
         raise KeyError(
             f"Function '{name}' not found in registry, and is not an importable "
             f"library function (numpy/pandas/stdlib). "
-            f"Did you pass --module or --project with the script that defines it?"
+            + (
+                f"It may be in a file that was skipped because it did not load: {failed}"
+                if failed
+                else "Did you pass --module or --project with the script that defines it?"
+            )
         )
     return fn
 

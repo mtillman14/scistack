@@ -202,6 +202,108 @@ def update_path_input(
     )
 
 
+#: Rows the panel lists; the counts are of all of them.
+MAX_PREVIEW_ROWS = 50
+
+
+def save_locations(name: str, pipeline_id: "str | None") -> dict:
+    """The files *name*'s template finds and the location each one is, on the
+    tab *pipeline_id*: what a step reading it will save under. Discovery and
+    the tab's key values are the run's own (scifor's ``discover`` and
+    ``fix_discovered_combos``), so the list cannot differ from the run.
+
+    ``{keys, rows: [[value per key]], total, files, files_inside (this tab's
+    Within), from_tab: {key: [..]},
+    not_in_path: [keys no file and no tab gives], error}``."""
+    from scifor import PathInput
+    from scifor.foreach import fix_discovered_combos
+
+    from scistack_gui.project import registry
+    from scistack_gui.runtime.db import db_connection, get_db
+    from scistack_gui.services import key_scope_service
+
+    declared = registry.get_path_inputs_registry().get(name)
+    if declared is None:
+        raise KeyError(f"PathInput '{name}' is not declared")
+    specs = [declared] if isinstance(declared, PathInput) else list(declared.alternatives)
+    with db_connection("save_locations"):
+        db = get_db()
+        schema = list(db.dataset_schema_keys)
+        within = key_scope_service.pipeline_values(db, pipeline_id)
+    # The disk walk is outside the database lock: a network folder can take long.
+    files, inside, seen, in_path = 0, 0, {}, set()
+    for spec in specs:
+        placeholders = set(spec.placeholder_keys())
+        in_path |= placeholders
+        found = spec.discover()
+        files += len(found)
+        named = {k: v for k, v in within.items() if k in placeholders}
+        inside += len(fix_discovered_combos(found, named, placeholders))
+        for combo in fix_discovered_combos(found, within, placeholders):
+            seen.setdefault(tuple(str(combo.get(k, "")) for k in schema), None)
+    from_tab = {k: v for k, v in within.items() if k not in in_path}
+    keys = [k for k in schema if k in in_path or k in from_tab]
+    rows = [[v for k, v in zip(schema, row) if k in keys] for row in seen]
+    out = {
+        "keys": keys,
+        "rows": rows[:MAX_PREVIEW_ROWS],
+        "total": len(rows),
+        "files": files,
+        "files_inside": inside,
+        "from_tab": from_tab,
+        "not_in_path": [k for k in schema if k not in keys],
+    }
+    logger.info(
+        "[path_input_service] %s on %s: %d file(s), %d inside the tab -> %d location(s) by %s; from the tab %s; not in the path %s",
+        name, pipeline_id, files, inside, len(rows), keys, from_tab, out["not_in_path"],
+    )
+    return out
+
+
+def merged_declaration(name: str, sent: dict) -> dict:
+    """:func:`update_path_input`'s arguments: what *name* declares now, with
+    the fields in *sent* over it.
+
+    The panel used to send the whole declaration, built from what it had last
+    loaded. A second edit made before that reload arrived wrote the first one
+    away without a word (an alias, 2026-12-24). The declaration is read here,
+    at the write, so an edit can only change what it names.
+    """
+    from scistack_gui.domain.graph_builder import path_input_display
+    from scistack_gui.project import registry
+
+    declared = registry.get_path_inputs_registry().get(name)
+    out = path_input_display(declared) if declared is not None else {"template": ""}
+    sent = dict(sent)
+    alias, pattern = sent.pop("alias", None), sent.pop("pattern", None)
+    out.update(sent)
+    if alias:
+        aliases = {k: dict(v) for k, v in (out.get("aliases") or {}).items()}
+        key, canonical = alias["key"].strip(), alias["canonical"].strip()
+        row = aliases.setdefault(key, {})
+        if alias.get("spellings"):
+            # The canonical always matches itself: never stored as a spelling.
+            row[canonical] = [
+                s
+                for s in dict.fromkeys([*row.get(canonical, []), *alias["spellings"]])
+                if s != canonical
+            ]
+        else:
+            row.pop(canonical, None)
+        out["aliases"] = {k: v for k, v in aliases.items() if v}
+    if pattern:
+        regex = dict(out.get("key_regex") or {})
+        if pattern.get("pattern"):
+            regex[pattern["key"].strip()] = pattern["pattern"]
+        else:
+            regex.pop(pattern["key"].strip(), None)
+        out["key_regex"] = regex
+    logger.info(
+        "[path_input_service] %s: changing %s", name, sorted([*sent, *(["alias"] if alias else []), *(["pattern"] if pattern else [])])
+    )
+    return out
+
+
 def key_regex_error(
     key_regex: "dict | None", alternate_templates: "list[dict] | None" = None
 ) -> "str | None":

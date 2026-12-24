@@ -209,31 +209,39 @@ def sql_predicate(values: "Mapping[str, Sequence[str]]", alias: str = "s") -> tu
     return (" AND ".join(parts) or "TRUE"), params
 
 
-def types_without_data(
+def current_records_within(
     type_names: Sequence[str], values: "Mapping[str, Sequence[str]] | None" = None, db=None
-) -> list[str]:
-    """The names in *type_names* with no current record inside the scope
-    *values* (none: anywhere). "Current" is ``scidb_current_record()``'s rule:
+) -> dict[str, set[str]]:
+    """``{name: ids of its current records inside the scope}`` for each of *type_names*
+    (*values* none: anywhere). "Current" is ``scidb_current_record()``'s rule:
     a cleared or excluded record is no data (docs/claude/live-vs-history.md).
-    A record saved with no schema keys is inside every scope. A step reading one has nothing to run on there,
-    so a run is refused before it starts rather than finishing with every
-    place "no data" (2026-12-21: RawEMG within task=6MWT)."""
+    A record saved without a scoped key is inside every scope of it."""
     from scidb.provenance.query import CURRENT_RECORD_MACRO
 
     names = sorted({str(t) for t in type_names if t})
-    if not names:
-        return []
+    found: dict[str, set[str]] = {n: set() for n in names}
     duck = _duck_of(db)
-    if not (duck.table_exists("_record") and duck.table_exists("_schema")):
-        return names
+    if not names or not (duck.table_exists("_record") and duck.table_exists("_schema")):
+        return found
     where, params = sql_predicate(normalize(values))
     rows = duck.fetchall(
-        f"SELECT DISTINCT r.type FROM {CURRENT_RECORD_MACRO}(types := ?::VARCHAR[]) r "  # noqa: S608
+        f"SELECT r.type, r.record_id FROM {CURRENT_RECORD_MACRO}(types := ?::VARCHAR[]) r "  # noqa: S608
         f"LEFT JOIN _schema s ON s.schema_id = r.schema_id WHERE r.is_current AND {where}",
         [names, *params],
     )
-    have = {r[0] for r in rows}
-    missing = [n for n in names if n not in have]
+    for type_name, record_id in rows:
+        found[type_name].add(record_id)
+    return found
+
+
+def types_without_data(
+    type_names: Sequence[str], values: "Mapping[str, Sequence[str]] | None" = None, db=None
+) -> list[str]:
+    """The names in *type_names* with nothing to read inside the scope
+    (:func:`current_records_within`). A step reading one has nothing to run on there,
+    so a run is refused before it starts rather than finishing with every
+    place "no data" (2026-12-21: RawEMG within task=6MWT)."""
+    missing = [n for n, found in current_records_within(type_names, values, db).items() if not found]
     Log.debug(f"[key_scope] types_without_data within {describe(normalize(values))}: {missing}")
     return missing
 

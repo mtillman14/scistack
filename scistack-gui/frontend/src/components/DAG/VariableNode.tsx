@@ -8,7 +8,7 @@
  */
 
 import { Handle, Position } from '@xyflow/react'
-import { variableNodeText, type NodeVariants } from './variableNodeText'
+import { variableNodeText, type NodeVariants, type NodeWithin } from './variableNodeText'
 import { useExpectationBadge } from '../../context/ExpectationBadgesContext'
 import { STATE_STYLES } from './runStateStyles'
 import { openDataView } from '../DataView/openDataView'
@@ -24,6 +24,9 @@ export interface VariableNodeData {
   total_records: number
   /** The Variants popup's current card(s) — what the node shows (variableNodeText.ts). */
   variant?: NodeVariants
+  /** This tab's share, when the tab runs within some key values. No run_state
+   *  when it is 0. */
+  within?: NodeWithin
   // 'pending' is GUI-only: a current Parameter value upstream not run yet.
   run_state?: 'green' | 'pending' | 'red'
   /** Variants made by code that is no longer the function's source (scidb
@@ -37,7 +40,7 @@ interface Props {
 
 export default function VariableNode({ data }: Props) {
   const stateStyle = data.run_state ? STATE_STYLES[data.run_state] : null
-  const text = variableNodeText(data.total_records, data.variant)
+  const text = variableNodeText(data.total_records, data.variant, data.within)
   const { badge, open } = useExpectationBadge(data.label)
 
   return (

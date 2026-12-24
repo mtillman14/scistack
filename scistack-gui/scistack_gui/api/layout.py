@@ -147,13 +147,38 @@ class PathInputCreate(BaseModel):
     root_folder: str | None = None
 
 
-class PathInputUpdate(BaseModel):
+class PathInputAliasChange(BaseModel):
+    """One alias row. No ``spellings`` removes it."""
+
+    key: str
+    canonical: str
+    spellings: list[str] = []
+
+
+class PathInputPatternChange(BaseModel):
+    """One key pattern. ``pattern`` None removes it."""
+
+    key: str
+    pattern: str | None = None
+
+
+class PathInputLocations(BaseModel):
     name: str
-    template: str
+    pipeline_id: str | None = None
+
+
+class PathInputUpdate(BaseModel):
+    """A field left out keeps its declared value, so a panel sends only what
+    the user changed. ``alias`` / ``pattern`` change ONE entry."""
+
+    name: str
+    template: str | None = None
     root_folder: str | None = None
     alternate_templates: list[dict] | None = None
     aliases: dict[str, dict[str, list[str]]] | None = None
     key_regex: dict[str, str] | None = None
+    alias: PathInputAliasChange | None = None
+    pattern: PathInputPatternChange | None = None
 
 
 class PathInputRename(BaseModel):
@@ -305,6 +330,13 @@ def _create_path_input(req: PathInputCreate) -> dict:
     return layout_service.create_path_input(req.name, req.template or "", req.root_folder)
 
 
+def _path_input_locations(req: PathInputLocations) -> dict:
+    """The files a PathInput finds, and the location each is saved at."""
+    from scistack_gui.services import path_input_service
+
+    return path_input_service.save_locations(req.name, req.pipeline_id)
+
+
 def _update_path_input(req: PathInputUpdate) -> dict:
     """Rewrite an existing PathInput's declaration in source.
 
@@ -313,14 +345,10 @@ def _update_path_input(req: PathInputUpdate) -> dict:
     separate concept. ``aliases`` belong to the primary template (each
     alternate dict carries its own). ``key_regex`` likewise.
     """
-    return layout_service.update_path_input(
-        req.name,
-        req.template,
-        req.root_folder,
-        req.alternate_templates,
-        req.aliases,
-        req.key_regex,
-    )
+    from scistack_gui.services.path_input_service import merged_declaration
+
+    sent = req.model_dump(exclude_unset=True, exclude={"name"})
+    return layout_service.update_path_input(req.name, **merged_declaration(req.name, sent))
 
 
 def _rename_path_input(req: PathInputRename) -> dict:
@@ -430,6 +458,7 @@ LAYOUT_HANDLERS: tuple[Handler, ...] = (
     Handler("get_path_inputs", "/path-inputs", None, _get_path_inputs, needs_db=False, http_method="GET"),
     Handler("create_path_input", "/path-inputs", PathInputCreate, _create_path_input, needs_db=False, undoable=True, undo_label="add path input"),
     Handler("update_path_input", "/path-inputs/{name}", PathInputUpdate, _update_path_input, needs_db=False, http_method="PUT", undoable=True, undo_label="edit path input"),
+    Handler("path_input_locations", "/path-inputs/{name}/locations", PathInputLocations, _path_input_locations, needs_db=False, holds_db_lock=False, undoable=False, http_errors=_BAD_REQUEST),
     Handler("rename_path_input", "/path-inputs/{name}/rename", PathInputRename, _rename_path_input, needs_db=False, undoable=True, undo_label="rename path input"),
     Handler("delete_path_input", "/path-inputs/{name}", NamedInScope, _delete_path_input, needs_db=False, http_method="DELETE", body=True, undoable=True, undo_label="remove path input"),
     Handler("deep_copy_path_input", "/path-inputs/{node_id}/deep-copy", NodeRef, _deep_copy_path_input, needs_db=False, http_errors=_BAD_REQUEST, body=False, undoable=True, undo_label="copy path input"),

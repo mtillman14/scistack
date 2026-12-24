@@ -4600,6 +4600,30 @@
       "title": "PathBody",
       "type": "object"
     },
+    "PathInputAliasChange": {
+      "description": "One alias row. No ``spellings`` removes it.",
+      "properties": {
+        "canonical": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "spellings": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "key",
+        "canonical"
+      ],
+      "title": "PathInputAliasChange",
+      "type": "object"
+    },
     "PathInputCreate": {
       "properties": {
         "name": {
@@ -4634,6 +4658,53 @@
       "title": "PathInputCreate",
       "type": "object"
     },
+    "PathInputLocations": {
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "pipeline_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "PathInputLocations",
+      "type": "object"
+    },
+    "PathInputPatternChange": {
+      "description": "One key pattern. ``pattern`` None removes it.",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "pattern": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "key"
+      ],
+      "title": "PathInputPatternChange",
+      "type": "object"
+    },
     "PathInputRename": {
       "properties": {
         "name": {
@@ -4651,7 +4722,19 @@
       "type": "object"
     },
     "PathInputUpdate": {
+      "description": "A field left out keeps its declared value, so a panel sends only what\nthe user changed. ``alias`` / ``pattern`` change ONE entry.",
       "properties": {
+        "alias": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PathInputAliasChange"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "aliases": {
           "anyOf": [
             {
@@ -4705,6 +4788,17 @@
         "name": {
           "type": "string"
         },
+        "pattern": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PathInputPatternChange"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "root_folder": {
           "anyOf": [
             {
@@ -4717,12 +4811,19 @@
           "default": null
         },
         "template": {
-          "type": "string"
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
-        "name",
-        "template"
+        "name"
       ],
       "title": "PathInputUpdate",
       "type": "object"
@@ -8042,6 +8143,9 @@
     "paste_nodes": {
       "$ref": "#/$defs/PasteNodes"
     },
+    "path_input_locations": {
+      "$ref": "#/$defs/PathInputLocations"
+    },
     "pin_newest_variant": {
       "$ref": "#/$defs/ReleaseRequest"
     },
@@ -8494,6 +8598,7 @@
     "mark_expectation",
     "node_location_tree",
     "paste_nodes",
+    "path_input_locations",
     "pin_newest_variant",
     "pin_variant",
     "placement_tunables",

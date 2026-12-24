@@ -368,6 +368,29 @@ class TestHiddenClaimants:
         assert len(plan.ambiguities) == 1
         assert plan.node_by_wiring[("f", "w1")] == self.HIDDEN, "oldest wins, as before"
 
+    def test_the_same_step_on_two_tabs_is_no_ambiguity(self):
+        """Steps copied from 6MWT to 5x STS read the same variables, each tab
+        within its own task. The popup covered the page after every run
+        (2026-12-24)."""
+        third = "fn__f__ccc0000000000000"
+        tabs = {self.HIDDEN: "main", self.VISIBLE: "sts", third: "sts"}
+
+        def ambiguities(*nodes):
+            return resolve_identities(
+                [("f", "w1")],
+                associations=[
+                    {"node_id": n, "wiring_id": "w1", "first_seen": f"2026-10-2{i}"}
+                    for i, n in enumerate(nodes)
+                ],
+                scope_of=tabs.get,
+            ).ambiguities
+
+        assert ambiguities(self.HIDDEN, self.VISIBLE) == []
+        # Two on ONE tab still are, wherever the attributed node is.
+        (amb,) = ambiguities(self.HIDDEN, self.VISIBLE, third)
+        assert amb.scope == "sts"
+        assert {amb.chosen, *amb.others} == {self.VISIBLE, third}
+
     def test_a_hidden_node_alone_keeps_its_recorded_wiring(self):
         """Hiding a node never changes any node's identity: with no visible
         claimant, the hidden node keeps W rather than a new node being minted."""

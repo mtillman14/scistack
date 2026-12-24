@@ -434,8 +434,9 @@ def planned_locations(
        values found in that group.
     3. **Ragged keys:** under each crossed combination (a condition), only
        the combinations of the ragged keys found there. A condition with none
-       is ONE location that leaves the ragged keys out ("all trials"). An
-       absent key means every value; ``None`` means not recorded. With
+       is ONE location that leaves the ragged keys out ("all trials"), unless
+       a not-recorded location (4) already stands there. An absent key means
+       every value; ``None`` means not recorded. With
        ``key_roles.ragged_shared`` off, "found" means *own(location, ragged
        keys)* says so (:func:`_own_values`), not "found in any variable".
     4. **Not recorded is found, never expected:** every location of
@@ -507,6 +508,20 @@ def planned_locations(
             seen.add(mark)
             out.append({k: loc[k] for k in keys if k in loc})
 
+    blank = sorted(
+        blank_combinations(db, variables, keys),
+        key=lambda t: tuple((v is None, v or "") for v in t),
+    )
+    # A condition whose only records leave the ragged keys blank is planned by
+    # step 4, at those records. The "all" row beside it is the same place, and
+    # nothing could ever fill it: the step stayed red after every run
+    # (2026-12-24, a loader whose path names no trial).
+    blank_at = {
+        tuple(str(loc[k]) for k in planning + crossed)
+        for loc in (dict(zip(keys, combo)) for combo in blank)
+        if all(loc[k] is None for k in ragged)
+    }
+
     n_all_rows = 0
     for values, lv in strata:
         for combo in itertools.product(*(lv.get(k, []) for k in crossed)):
@@ -515,17 +530,13 @@ def planned_locations(
                 _add(loc)
                 continue
             found = ragged_at.get(tuple(loc[k] for k in planning + crossed), [])
-            if not found:
+            if not found and tuple(loc[k] for k in planning + crossed) not in blank_at:
                 n_all_rows += 1
                 _add(loc)  # the ragged keys left out: every value
             for r in found:
                 _add({**loc, **dict(zip(ragged, r))})
 
     # 4: not recorded, found where a record actually sits.
-    blank = sorted(
-        blank_combinations(db, variables, keys),
-        key=lambda t: tuple((v is None, v or "") for v in t),
-    )
     n_before = len(out)
     for combo in blank:
         _add(dict(zip(keys, combo)))
@@ -1182,7 +1193,11 @@ def variable_status(
     vs.other_records = others
     from scidb.store.unrecorded import partial_keys
 
-    partial = set(partial_keys(db, [variable], keys).get(variable, ()))
+    # The inputs count too: a step fed only not-recorded data so far saves
+    # records that are ALL blank there, which alone would read as "coarser".
+    partial = {
+        k for ks in partial_keys(db, [variable, *step.inputs], keys).values() for k in ks
+    }
     at_loc: dict[tuple, list[str]] = {}
     for rid, loc in mine.items():
         proj = _project(loc, keys, partial)

@@ -49,7 +49,8 @@ existed such records were never processed at all.
 3. **Ragged keys.** Under each crossed combination (a *condition*), only the
    combinations of the ragged keys found there. A condition with none is ONE
    location that **leaves the ragged keys out**: "all trials", shown
-   `(all)`.
+   `(all)`. Not when a not-recorded location (4) already stands there: that is
+   the same place, and an `(all)` row beside it could never be filled.
 4. **Not recorded is found, never expected.** Every location of the step's
    variables' records with a not-recorded key is added as it is, never
    crossed with other values.
@@ -167,3 +168,26 @@ every key but `trial`, so it covers any trial there, and the step reads ✅.
   hidden and must read `key_roles` if it is ever shown again.
 - The MATLAB loop uses the same Python masks, but no MATLAB test passes a
   missing combo value (cases 19-21 are Python only).
+
+## A loader and the keys its path does not name (2026-12-24)
+
+A step fed only by files and Parameters takes a key's values from the path
+(`{trial}`), from the tab's **Within** (`task = STS`), or from the call. It
+never takes them from the database: one sit-to-stand file, whose path names no
+trial, was saved as the 15 trials another task had.
+
+| The path names `{trial}`? | Then `trial` is |
+|---|---|
+| yes | what the files say |
+| no, and the tab is within one trial | that value |
+| no | left blank ("not recorded" beside records that name it) |
+| the path names **no** key at all (one norms file) | every location, as before: that is what such a call says |
+
+A tab within ONE value of a key also supplies it when the step does not iterate
+the key, if the output's other records name it. An output no record of which
+names the key (demographics per subject) keeps its own level.
+
+Owners: `foreach_prepare._keys_the_paths_cannot_supply`,
+`_add_scoped_key_the_output_names`. Both log a `[loader]` line. The PathInput
+panel's "Show where files will be saved" (`path_input_service.save_locations`)
+uses the run's own discovery. Test: `test_loader_unnamed_key_status.py`.

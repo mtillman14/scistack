@@ -28,6 +28,15 @@ export interface NodeVariants {
   current: NodeVariantCard[]
 }
 
+/** `data.within`: how much of the variable is inside the key values this tab
+ *  runs within (`variant_cards_service.attach_scope_counts`). */
+export interface NodeWithin {
+  text: string
+  record_count: number
+  /** Variants with data here. `variant.current` holds only those. */
+  variant_count: number
+}
+
 export interface VariableNodeText {
   /** "★ V3 of 3 · 48 records", "48 records"; null = show "empty". */
   countLine: string | null
@@ -44,7 +53,20 @@ function records(n: number): string {
 
 const GLYPH: Record<string, string> = { pinned: '★ ', default: '☆ ' }
 
-export function variableNodeText(totalRecords: number, variant?: NodeVariants): VariableNodeText {
+/** On a tab within some key values, the count is of THIS tab's records; the
+ *  variable's own total moves to the tooltip. */
+export function variableNodeText(
+  totalRecords: number, variant?: NodeVariants, within?: NodeWithin,
+): VariableNodeText {
+  const text = textAnywhere(totalRecords, variant)
+  if (!within || text.countLine === null) return text
+  const here = within.record_count > 0 ? `${records(within.record_count)} here` : 'none here'
+  const tooltip = `${here}, within ${within.text}. ${text.tooltip}`
+  if (within.variant_count > 1) return { ...text, countLine: `${text.countLine} here`, tooltip }
+  return { countLine: here, heading: null, more: null, tooltip }
+}
+
+function textAnywhere(totalRecords: number, variant?: NodeVariants): VariableNodeText {
   // No variant payload: a server older than it, or its cards failed to build
   // (WARN in scistack.log). Say the pooled number rather than nothing.
   if (!variant) {

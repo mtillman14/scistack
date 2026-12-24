@@ -2226,7 +2226,10 @@ def build_graph(
     # every variable in the project (12 for a tab that draws 2, ~6 s of 18).
     # The left panel also counts the variables inside this pipeline's
     # submodules (members_wire), so their cards come from the same read.
-    from scistack_gui.services.variant_cards_service import attach_canvas_variants
+    from scistack_gui.services.variant_cards_service import (
+        attach_canvas_variants,
+        attach_scope_counts,
+    )
 
     with within_canvas_facts(facts.on(pipeline_id)):
         variant_cards = attach_canvas_variants(
@@ -2235,6 +2238,7 @@ def build_graph(
             record_counts,
             also=(members or {}).get("variables", ()) if with_run_states else (),
         )
+    attach_scope_counts(db, nodes, pipeline_id, variant_cards)
 
     if with_run_states:
         from scistack_gui.services.step_status_service import attach_outdated_variants

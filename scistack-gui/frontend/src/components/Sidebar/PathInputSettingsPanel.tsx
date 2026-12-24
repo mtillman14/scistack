@@ -41,11 +41,10 @@ import {
   aliasCount,
   aliasRows,
   parseSpellings,
-  withAlias,
-  withoutAlias,
   type PathInputAliases,
 } from './pathInputAliases'
-import { withPattern, withoutPattern, type PathInputKeyRegex } from './pathInputKeyRegex'
+import { type PathInputKeyRegex } from './pathInputKeyRegex'
+import PathInputLocations from './PathInputLocations'
 import {
   declaredNote,
   impactSummary,
@@ -73,7 +72,7 @@ function parseTemplateKeys(template: string): string[] {
 }
 
 export default function PathInputSettingsPanel({ id, label, template, root_folder, aliases, key_regex, alternate_templates }: Props) {
-  const { bumpGraph } = useScope()
+  const { bumpGraph, currentScope } = useScope()
   const [deepCopyError, setDeepCopyError] = useState('')
   const [templateDraft, setTemplateDraft] = useState(template)
   const [rootDraft, setRootDraft] = useState(root_folder ?? '')
@@ -130,68 +129,55 @@ export default function PathInputSettingsPanel({ id, label, template, root_folde
   const locked = isLockedForEditing(editability)
   const inputsDisabled = saving || locked
 
-  // The update rewrites the WHOLE declaration, so every write carries the
-  // aliases and key patterns (and each alternate's own) — leaving them out
-  // would drop them.
-  const write = (
-    t: string,
-    root: string,
-    alts: PathInputAlternate[],
-    al: PathInputAliases = aliases,
-    kr: PathInputKeyRegex = key_regex,
-  ) =>
-    submit('update_path_input', {
-      name: label,
-      template: t,
-      root_folder: root.trim() || null,
-      alternate_templates: alts.length ? alts : null,
-      aliases: al,
-      key_regex: kr,
-    })
+  // Send only what changed: the backend merges it into the declaration as it
+  // is on disk (path_input_service.merged_declaration). These props can be
+  // older than the last save.
+  const write = (change: Record<string, unknown>) =>
+    submit('update_path_input', { name: label, ...change })
 
   const templateDirty =
     templateDraft !== template || rootDraft !== (root_folder ?? '')
 
   const saveTemplate = () => {
     if (!templateDirty) return
-    write(templateDraft, rootDraft, alternate_templates)
+    write({ template: templateDraft, root_folder: rootDraft.trim() || null })
   }
 
   const addAlternate = async () => {
     const t = altDraft.trim()
     if (!t) return
     const next = [...alternate_templates, { template: t, root_folder: null }]
-    if (await write(template, rootDraft, next)) setAltDraft('')
+    if (await write({ alternate_templates: next })) setAltDraft('')
   }
 
   const removeAlternate = (index: number) =>
-    write(template, rootDraft, alternate_templates.filter((_, i) => i !== index))
+    write({ alternate_templates: alternate_templates.filter((_, i) => i !== index) })
 
   const addAlias = async () => {
     const key = aliasKey || keys[0] || ''
     const canonical = aliasCanonical.trim()
     const spellings = parseSpellings(aliasSpellings)
     if (!key || !canonical || spellings.length === 0) return
-    if (await write(template, rootDraft, alternate_templates, withAlias(aliases, key, canonical, spellings))) {
+    if (await write({ alias: { key, canonical, spellings } })) {
       setAliasCanonical('')
       setAliasSpellings('')
     }
   }
 
   const removeAlias = (key: string, canonical: string) =>
-    write(template, rootDraft, alternate_templates, withoutAlias(aliases, key, canonical))
+    write({ alias: { key, canonical, spellings: [] } })
 
   // Not trimmed: a pattern's spaces can be meaningful.
   const addPattern = async () => {
     const key = patternKey || keys[0] || ''
     if (!key || !patternDraft) return
-    if (await write(template, rootDraft, alternate_templates, aliases, withPattern(key_regex, key, patternDraft))) {
+    if (await write({ pattern: { key, pattern: patternDraft } })) {
       setPatternDraft('')
     }
   }
 
   const removePattern = (key: string) =>
-    write(template, rootDraft, alternate_templates, aliases, withoutPattern(key_regex, key))
+    write({ pattern: { key, pattern: null } })
 
   const [nameDraft, setNameDraft] = useState(label)
   const saveName = async () => {
@@ -280,6 +266,12 @@ export default function PathInputSettingsPanel({ id, label, template, root_folde
           }}
         />
       </section>
+
+      <PathInputLocations
+        name={label}
+        pipelineId={currentScope}
+        version={JSON.stringify([template, root_folder, aliases, key_regex, alternate_templates])}
+      />
 
       <section style={styles.section}>
         <div style={styles.sectionTitle}>Spelling Aliases</div>

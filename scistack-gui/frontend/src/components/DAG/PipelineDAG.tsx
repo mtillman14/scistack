@@ -74,6 +74,8 @@ import { useBackendMessage } from '../../hooks/useBackendMessage'
 import { useSelectedNode } from '../../context/SelectedNodeContext'
 import { useSidebarSelection } from '../../context/SidebarSelectionContext'
 import { useScope } from '../../context/ScopeContext'
+import { readDismissed, storeDismissed } from './dismissedNotices'
+import { pasteNote, type PasteResult } from './pasteNote'
 import { usePlanRun } from '../../context/PlanRunContext'
 import { useClipboard } from '../../context/ClipboardContext'
 import { SELECTION_CSS, carrySelection, opensSidebarPanel } from './nodeSelection'
@@ -142,7 +144,7 @@ interface GraphWarning {
 export default function PipelineDAG() {
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([])
   const [edges, setEdges, onEdgesChangeBase] = useEdgesState<Edge>([])
-  const { screenToFlowPosition, fitView, getNodes, getEdges } = useReactFlow()
+  const { screenToFlowPosition, fitView, setCenter, getZoom, getNodes, getEdges } = useReactFlow()
   const { selectedNode, setSelectedNode } = useSelectedNode()
   const { setSelectedItem: setSidebarSelectedItem } = useSidebarSelection()
   const { currentScope, breadcrumb, descend, graphVersion, bumpGraph, getDirtyPatch } = useScope()
@@ -228,7 +230,7 @@ export default function PipelineDAG() {
   // Kinds: `wiring_ambiguity`, `adopted`, `stale_settings`; the shape is
   // deliberately generic so the next one does not need a second channel.
   const [graphWarnings, setGraphWarnings] = useState<GraphWarning[]>([])
-  const dismissedWarnings = useRef<Set<string>>(new Set())
+  const dismissedWarnings = useRef<Set<string>>(readDismissed())
 
   // Which refresh dropped a just-placed node/edge (canvasRefreshLog.ts):
   // one report per refresh into scistack.log via report_canvas_refresh.
@@ -573,9 +575,11 @@ export default function PipelineDAG() {
     setClipboard({ sourcePipelineId: currentScope, nodeIds: selectedIds })
   }, [selectedIds, currentScope, setClipboard])
 
+  const [pasting, setPasting] = useState(false)
   const handlePaste = useCallback(() => {
-    if (!clipboard) return
+    if (!clipboard || pasting) return
     const position = screenToFlowPosition(lastMousePosRef.current)
+    setPasting(true)
     callBackend('paste_nodes', {
       pipeline_id: currentScope,
       source_pipeline_id: clipboard.sourcePipelineId,
@@ -584,13 +588,20 @@ export default function PipelineDAG() {
       y: position.y,
     })
       .then(res => {
-        const { node_id_map } = res as { node_id_map: Record<string, string> }
+        const { node_id_map, position: at, unconnected } = res as PasteResult
         setSelectedIds(Object.values(node_id_map))
         setClipboard(null)  // one paste consumes the clipboard — the Paste button disappears
         bumpGraph()
+        // The copy lands elsewhere when the cursor was over other nodes: go there.
+        if (at && (Math.abs(at.x - position.x) > 1 || Math.abs(at.y - position.y) > 1)) {
+          void setCenter(at.x + 300, at.y + 200, { zoom: getZoom(), duration: 300 })
+        }
+        const note = pasteNote(Object.keys(node_id_map).length, unconnected ?? [])
+        if (note) void showMessage(note)
       })
       .catch(err => void showMessage(`Could not paste: ${(err as Error).message}`))
-  }, [clipboard, currentScope, screenToFlowPosition, bumpGraph, setClipboard])
+      .finally(() => setPasting(false))
+  }, [clipboard, pasting, currentScope, screenToFlowPosition, setCenter, getZoom, bumpGraph, setClipboard])
 
   // Cmd/Ctrl+Z / Shift+Cmd/Ctrl+Z for the whole pipeline page (canvas and
   // sidebar edits share one stack). A Plot Studio opened over the canvas
@@ -1166,6 +1177,7 @@ export default function PipelineDAG() {
         ${SELECTION_CSS}
       `}</style>
       <ReactFlow
+        minZoom={0.1}
         nodes={nodes}
         edges={edges}
         onNodesChange={onNodesChange}
@@ -1219,8 +1231,8 @@ export default function PipelineDAG() {
                 </button>
               )}
               {clipboard && (
-                <button style={styles.clipboardBtn} onClick={handlePaste} type="button" title="Cmd/Ctrl+V — pastes at the cursor">
-                  📋 Paste {clipboard.nodeIds.length}
+                <button style={styles.clipboardBtn} onClick={handlePaste} disabled={pasting} type="button" title="Cmd/Ctrl+V — pastes at the cursor">
+                  {pasting ? `📋 Pasting ${clipboard.nodeIds.length}…` : `📋 Paste ${clipboard.nodeIds.length}`}
                 </button>
               )}
             </div>
@@ -1539,6 +1551,7 @@ export default function PipelineDAG() {
           warnings={graphWarnings}
           onDismiss={() => {
             for (const w of graphWarnings) dismissedWarnings.current.add(w.signature)
+            storeDismissed(dismissedWarnings.current)
             setGraphWarnings([])
           }}
         />
@@ -1575,8 +1588,8 @@ export default function PipelineDAG() {
  * unintended (two nodes computing the same thing) and because it is
  * recoverable — rewire one and it resolves itself. Nothing is merged: a
  * silent collapse of two nodes a person created is a worse failure than a
- * message they can act on. Dismissal is per tab and per pair, so the same
- * ambiguity does not re-open on every `dag_updated`.
+ * message they can act on. "Got it" is remembered per notice, also after a
+ * reload (dismissedNotices.ts); a notice about something else still opens.
  */
 function GraphWarningDialog({
   warnings,

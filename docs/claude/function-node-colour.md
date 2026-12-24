@@ -88,3 +88,11 @@ path, not its bytes.
 
 Tests: `scistack-gui/tests/test_node_colour_rule.py`,
 `test_steps_to_check.py`, `test_two_instances.py`.
+
+## A tab within key values (2026-12-24)
+
+A variable's count on such a tab is of the records inside the tab's Within
+(`data.within`, `variant_cards_service.attach_scope_counts`; scidb
+`current_records_within`). With none it says "none here" and has **no** colour:
+another tab's data being up to date says nothing about this one, and red would
+break "the same from every canvas".

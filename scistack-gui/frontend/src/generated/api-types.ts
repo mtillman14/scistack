@@ -236,6 +236,7 @@ export interface ApiParams {
   mark_expectation: ExpectationMark
   node_location_tree: NodeLocationTreeRequest
   paste_nodes: PasteNodes
+  path_input_locations: PathInputLocations
   pin_newest_variant: ReleaseRequest
   pin_variant: PinRequest
   placement_tunables: UseRef
@@ -979,6 +980,14 @@ export interface PasteNodes {
   source_pipeline_id: string
   x?: number | null
   y?: number | null
+}
+/**
+ * This interface was referenced by `ApiParams`'s JSON-Schema
+ * via the `definition` "PathInputLocations".
+ */
+export interface PathInputLocations {
+  name: string
+  pipeline_id?: string | null
 }
 /**
  * This interface was referenced by `ApiParams`'s JSON-Schema
@@ -2527,10 +2536,14 @@ export interface ParameterUpdate {
   values?: (number | string | boolean)[]
 }
 /**
+ * A field left out keeps its declared value, so a panel sends only what
+ * the user changed. ``alias`` / ``pattern`` change ONE entry.
+ *
  * This interface was referenced by `ApiParams`'s JSON-Schema
  * via the `definition` "PathInputUpdate".
  */
 export interface PathInputUpdate {
+  alias?: PathInputAliasChange | null
   aliases?: {
     [k: string]: {
       [k: string]: string[]
@@ -2541,8 +2554,30 @@ export interface PathInputUpdate {
     [k: string]: string
   } | null
   name: string
+  pattern?: PathInputPatternChange | null
   root_folder?: string | null
-  template: string
+  template?: string | null
+}
+/**
+ * One alias row. No ``spellings`` removes it.
+ *
+ * This interface was referenced by `ApiParams`'s JSON-Schema
+ * via the `definition` "PathInputAliasChange".
+ */
+export interface PathInputAliasChange {
+  canonical: string
+  key: string
+  spellings?: string[]
+}
+/**
+ * One key pattern. ``pattern`` None removes it.
+ *
+ * This interface was referenced by `ApiParams`'s JSON-Schema
+ * via the `definition` "PathInputPatternChange".
+ */
+export interface PathInputPatternChange {
+  key: string
+  pattern?: string | null
 }
 /**
  * This interface was referenced by `ApiParams`'s JSON-Schema
