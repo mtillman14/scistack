@@ -61,7 +61,7 @@ from typing import TYPE_CHECKING, Any, Callable
 
 from scidb.model.log import Log
 from scidb.provenance.narrowing import log_zero
-from scidb.provenance.outcomes import OutcomeCollector, record_outcomes
+from scidb.provenance.outcomes import NOT_REACHED, UP_TO_DATE, OutcomeCollector, record_left_out, record_outcomes
 from scidb.store.tables import RUN_SUMMARY
 
 if TYPE_CHECKING:
@@ -419,6 +419,10 @@ class RunRecorder:
         #: The preparation's trail (scidb.provenance.narrowing.Narrowing): why
         #: the run had the combinations it had. Set once prepare returned.
         self.narrowing: Any = None
+        #: The combinations handed to the loop, in the loop's order.
+        self.planned: list[dict] = []
+        #: The combinations ``skip_computed`` found up to date.
+        self.already_done: list[dict] = []
         #: The ``_run`` row's id, once the save has written one.
         self.saved_run_id: str | None = None
         self.saved_records = 0
@@ -439,6 +443,8 @@ class RunRecorder:
         from scidb.model.input_spec import type_name
 
         self.narrowing = state.narrowing
+        self.planned = list(state.full_combos or [])
+        self.already_done = list(state.skipped_combos or [])
         self.settings["call_id"] = state.call_id
         self.settings["input_types"] = {
             p: t for p, t in ((p, type_name(v)) for p, v in (state.inputs or {}).items()) if t
@@ -459,6 +465,7 @@ class RunRecorder:
                     "reason": g.get("reason"),
                     "count": g.get("count"),
                     "no_data": bool(g.get("no_data")),
+                    "blame": g.get("blame"),
                     "blame_label": g.get("blame_label"),
                 }
                 for g in (info.get("failures") or [])[:_MAX_NOTE_GROUPS]
@@ -589,11 +596,27 @@ class RunRecorder:
         if total == 0:
             log_zero(self.function_name, self.narrowing.to_dict())
 
+    def _not_reached(self) -> list[dict]:
+        """The planned combinations a cancelled or stopped loop never got to:
+        the loop goes through them in order."""
+        if not (self.cancelled or self.stopped):
+            return []
+        from scifor.locations import filter_combos
+
+        planned = filter_combos(self.planned, self.settings["locations"], context=f"{self.function_name} (not reached)")
+        return planned[self.counts["completed"] + self.counts["skipped"]:]
+
     def _notes(self, up_to_date: int) -> dict:
         notes: dict = {
             "failures": self.failures, "output_skips": self.output_skips, "save_skips": self.save_skips,
         }
         trail = self.narrowing
+        if trail is not None:
+            # Which rows of `_run_outcome` this run could write: a run from
+            # before 2026-12-23 lacks it, and its report says "not recorded"
+            # where this one says 0.
+            notes["left_out_recorded"] = True
+            notes["level"] = list(trail.level)
         if trail is not None and (trail.steps or self.counts["total"] + up_to_date == 0):
             notes["narrowing"] = trail.to_dict()
         return notes
@@ -655,6 +678,16 @@ class RunRecorder:
                     f"[outcomes] {fn}: could not store {len(self.outcomes.events)} "
                     f"location outcome(s): {type(e).__name__}: {e}"
                 )
+        if self.narrowing is not None:
+            left_out = [*self.narrowing.left_out, *((UP_TO_DATE, c, "") for c in self.already_done)]
+            try:
+                left_out += [(NOT_REACHED, c, "The run ended before this one.") for c in self._not_reached()]
+                n_outcomes += record_left_out(db, fn, output_types, left_out, run_id=run_id)
+            except Exception as e:  # never fail a run over its explanation
+                Log.warn(
+                    f"[outcomes] {fn}: could not store {len(left_out)} left-out "
+                    f"location(s): {type(e).__name__}: {e}"
+                )
         if self.not_saved_locations:
             try:
                 from scidb.provenance.outcomes import record_not_saved
@@ -706,6 +739,17 @@ class RunRecorder:
             except Exception as e:
                 Log.debug(f"[run_summary] {fn}: run_recorded event not delivered: {e}")
         return run_id
+
+
+def run_local_start(summary: RunSummary):
+    """The run's start on the local clock that ``_record_save.timestamp`` uses
+    (naive local datetime), or ``None``. The one conversion of a run's
+    ``started_at`` (naive UTC) into save-timestamp time; ``run_report`` uses
+    it to tell what a run saved from what it only skipped."""
+    start = summary.started_at
+    if start is None or not hasattr(start, "replace"):
+        return None
+    return start.replace(tzinfo=timezone.utc).astimezone().replace(tzinfo=None)
 
 
 # ---------------------------------------------------------------------------

@@ -56,7 +56,7 @@ scifor summary event ─┬─ scidb pipeline step report: entry.failures / entr
   frontend NodeFailuresContext            extension FailureReporter
   (rules: DAG/runFailures.ts)             (rules: runFailures.ts)
   - red "✗ N combos failed" badge         - Problems panel: one Error per reason
-  - step view, Last run (traceback,         at user_frame; disposed with the session
+  - step view, The Diff (traceback,         at user_frame; disposed with the session
     click → reveal_in_editor)             - error notification: Show failures / Open log
 ```
 

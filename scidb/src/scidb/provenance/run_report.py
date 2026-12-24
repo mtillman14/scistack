@@ -31,9 +31,9 @@ Two calls, by cost:
 
 Limits, stated in the report's ``notes`` where they apply:
 
-* A combination that was already up to date is counted, not listed: the run
-  did not touch it, and its outputs belong to the earlier run that computed
-  them.
+* A combination that was already up to date has an outcome (``run_outcomes``)
+  but no inputs or outputs here: the run did not touch it, and its outputs
+  belong to the earlier run that computed them.
 * A run that saved nothing lists no inputs or outputs. When it skipped
   combinations it still has a ``_run`` row (the skip refresh records the run
   on their existing outputs), so its header (time, origin, step) is shown.
@@ -136,8 +136,8 @@ class RunReport:
     marks: list[dict]
     attention: list[Attention] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
-    #: "Changed schema key combinations": ``scidb.provenance.combo_changes``.
-    combo_changes: dict | None = None
+    #: What the run did at each combination: ``scidb.provenance.run_outcomes``.
+    outcomes: dict | None = None
     #: "What looks odd?": the anomaly findings the run stored.
     findings: list[dict] = field(default_factory=list)
     #: Where the run produced nothing, by reason, failures first:
@@ -146,8 +146,8 @@ class RunReport:
 
     def to_dict(self) -> dict:
         return {
+            "outcomes": self.outcomes,
             "not_produced": list(self.not_produced),
-            "combo_changes": self.combo_changes,
             "findings": list(self.findings),
             "verdict_legend": verdict_legend(),
             "summary": self.summary.to_dict(),
@@ -277,7 +277,7 @@ def _run_graph(db: "DatabaseManager", summary: RunSummary) -> _RunGraph:
     # (`foreach_save.record_skipped_only`) so step name and declared names do
     # not lag. Its newest save predates this run's start; the run did not
     # write it, so it is counted (summary.up_to_date), not listed.
-    from scidb.provenance.combo_changes import run_local_start
+    from scidb.provenance.run_summary import run_local_start
 
     start = run_local_start(summary)
     if start is not None:
@@ -398,8 +398,7 @@ def run_report(db: "DatabaseManager", run_id: str) -> RunReport:
             f"computed them and are not listed here."
         )
     attention = _summary_attention(db, summary, graph, outputs)
-    scope = sorted({i["variable"] for i in inputs if i["kind"] == INPUT_VARIABLE})
-    changes, findings = _changes_and_findings(db, summary, notes, scope)
+    outcomes, findings = _outcomes_and_findings(db, summary, graph, notes)
     t_changes = time.perf_counter()
     report = RunReport(
         summary=summary,
@@ -411,13 +410,13 @@ def run_report(db: "DatabaseManager", run_id: str) -> RunReport:
         marks=marks,
         attention=attention,
         notes=notes,
-        combo_changes=changes,
+        outcomes=outcomes,
         findings=findings,
         not_produced=_not_produced(db, summary),
     )
     Log.info(
         f"[run_report] run={run_id} fn={summary.function_name}: "
-        f"changes in {(t_changes - t_cards) * 1000:.1f} ms; "
+        f"outcomes in {(t_changes - t_cards) * 1000:.1f} ms; "
         f"{len(graph.invocation_ids)} invocation(s), {len(inputs)} input(s), "
         f"{len(outputs)} output(s), {len(exclusions)} exclusion(s), "
         f"{len(attention)} attention item(s); graph "
@@ -431,29 +430,31 @@ def _text(value: Any) -> Any:
     return value.isoformat() if hasattr(value, "isoformat") else value
 
 
-def _changes_and_findings(db: "DatabaseManager", summary: RunSummary, notes: list[str], scope: list[str]):
-    """The changed combinations (``combo_changes``, with the step's input
-    variables as exclusion scopes) and the findings. A section that cannot be
-    computed becomes a note, never a refused report.
+def _outcomes_and_findings(db: "DatabaseManager", summary: RunSummary, graph: _RunGraph, notes: list[str]):
+    """What the run did at each combination (``run_outcomes``) and the
+    findings. A section that cannot be computed becomes a note, never a
+    refused report.
 
     How the step stands today is not here: until 2026-12-23 the report also
     carried ``status.run_verdict``, which judges the step NOW, so editing a
     function changed what an old run's report said."""
-    from scidb.provenance.combo_changes import combo_changes
     from scidb.provenance.findings import findings_of_run
+    from scidb.provenance.run_outcomes import run_outcomes
 
-    changes = None
+    outcomes = None
     try:
-        changes = combo_changes(db, summary, scope).to_dict()
+        outcomes = run_outcomes(db, summary, graph)
     except Exception as e:
-        Log.warn(f"[run_report] run={summary.run_id}: changed combinations not computed: {type(e).__name__}: {e}")
-        notes.append(f"The changed combinations could not be computed: {type(e).__name__}: {e}")
+        Log.warn(
+            f"[run_report] run={summary.run_id}: outcomes not computed: {type(e).__name__}: {e}", exc_info=True
+        )
+        notes.append(f"The outcomes could not be computed: {type(e).__name__}: {e}")
     try:
         found = findings_of_run(db, summary.run_id)
     except Exception as e:
         Log.warn(f"[run_report] run={summary.run_id}: findings not read: {type(e).__name__}: {e}")
         found = []
-    return changes, found
+    return outcomes, found
 
 
 def _settings(duck, summary: RunSummary, graph: _RunGraph) -> dict:
@@ -494,6 +495,7 @@ def _settings(duck, summary: RunSummary, graph: _RunGraph) -> dict:
         "on_error": summary.settings.get("on_error"),
         "skip_computed": summary.settings.get("skip_computed"),
         "save": summary.settings.get("save"),
+        "non_default": list(summary.settings.get("non_default") or []),
     }
 
 

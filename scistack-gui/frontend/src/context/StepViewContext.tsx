@@ -41,6 +41,9 @@ export type OpenedFrom = 'menu' | 'arrow' | 'input' | 'badge' | 'canvas' | 'run'
 interface StepViewValue {
   view: 'step' | 'run' | null
   step: StepTarget | null
+  /** The node whose path the arrows walk: the one last opened by a click, a
+   *  run or a card. The arrows and an input's heading keep it. */
+  pathNode: string | null
   /** The last run that ended while this page was open. */
   lastRun: RunRow[] | null
   /** Counts run ends, so LAST RUN reads its list again. */
@@ -70,6 +73,7 @@ export function StepViewProvider({ children }: { children: React.ReactNode }) {
   const { failures } = useNodeFailures()
   const [view, setView] = useState<'step' | 'run' | null>(null)
   const [step, setStep] = useState<StepTarget | null>(null)
+  const [pathNode, setPathNode] = useState<string | null>(null)
   const [lastRun, setLastRun] = useState<RunRow[] | null>(null)
   const [runsEnded, setRunsEnded] = useState(0)
   const [autoOpen, setAutoOpenState] = useState<boolean>(readAutoOpen)
@@ -92,6 +96,7 @@ export function StepViewProvider({ children }: { children: React.ReactNode }) {
   const openStep = useCallback((target: StepTarget, from: OpenedFrom) => {
     console.info(`[StepView] open ${target.nodeId ?? target.functionName} from=${from}${target.runId ? ` run=${target.runId}` : ''}`)
     setStep(target)
+    if (from !== 'arrow' && from !== 'input') setPathNode(target.nodeId)
     setView('step')
   }, [])
   const showRun = useCallback(() => setView('run'), [])
@@ -152,7 +157,7 @@ export function StepViewProvider({ children }: { children: React.ReactNode }) {
 
   return (
     <StepViewContext.Provider value={{
-      view, step, lastRun, runsEnded, endedRunsOf, openStep, showFailures, showRun, close, autoOpen, setAutoOpen,
+      view, step, pathNode, lastRun, runsEnded, endedRunsOf, openStep, showFailures, showRun, close, autoOpen, setAutoOpen,
     }}>
       {children}
     </StepViewContext.Provider>

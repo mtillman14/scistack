@@ -50,6 +50,8 @@
     "src/components/DAG/columnChipTitle.test.ts",
     "src/components/DataView/dataView.ts",
     "src/components/DataView/dataView.test.ts",
+    "src/components/DataPreview/previewCells.ts",
+    "src/components/DataPreview/dataPreview.test.ts",
     "src/components/RunReport/runReportTypes.ts",
     "src/components/RunReport/runReportTypes.test.ts",
     "src/webviewRpc.ts",

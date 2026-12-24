@@ -1,10 +1,12 @@
 /**
- * LAST RUN: what one stored run of a step did, as it was when it ended. Every
- * count, label and sentence is scidb's (scidb.provenance.run_report through
- * `run_report`); nothing here says how the step stands today, which is the
- * box below it (StepNow). The summary part costs queries only and paints
- * first; the data part reads the run's records, by itself for a modest run
- * and on request for a large one.
+ * THE DIFF: what one stored run of a step did, as it was when it ended. One
+ * tile per possible outcome of a combination, always in the same place; the
+ * tiles switch rows of the table below on and off (StepNow's "This run"
+ * column). Every count, label and sentence is scidb's
+ * (scidb.provenance.run_report and run_outcomes through `run_report`); how the
+ * step stands today is the box below it. The summary part costs queries only
+ * and paints first; the data part reads the run's records, by itself for a
+ * modest run and on request for a large one.
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -12,24 +14,27 @@ import { callBackend } from '../../api'
 import { useNodeFailures } from '../../context/NodeFailuresContext'
 import { useStepView } from '../../context/StepViewContext'
 import { openDataPreview } from '../DataPreview/dataPreview'
+import { NOT_IN_RUN } from '../DataView/dataView'
 import { openDataView } from '../DataView/openDataView'
-import { SHOW_EXPECTED_LOCATIONS } from '../Expectation/expectationTypes'
+import { OUTCOME_COLOR } from '../DataView/outcomeColors'
 import FailureGroups from '../FailureGroups'
+import Tiles from '../Tiles'
 import { styles } from '../RunReport/runReportStyles'
 import {
   attentionOf,
+  diffTitle,
   durationText,
   keysText,
   legendText,
-  locationsText,
+  settingLines,
   shapeLines,
   shouldAutoRead,
   startedText,
   verdictTone,
-  type ChangeGroup,
   type InputCard,
   type NotProduced,
   type OutputCard,
+  type RunOutcomes,
   type RunReport,
   type RunReportData,
   type RunSummary,
@@ -48,10 +53,19 @@ interface Props {
   outputs?: string[]
   /** The run to open on; null = the newest. */
   runId: string | null
+  /** Why the step's latest run left nothing stored, when it did. */
+  why?: string | null
+  /** The outcomes switched on; null = all. */
+  on: ReadonlySet<string> | null
+  onChange: (on: Set<string>) => void
+  /** The run shown, for the table below; null while there is none. */
+  onShown: (outcomes: RunOutcomes | null) => void
+  /** How many of the table's locations the run did not cover. */
+  notInRun: number | null
 }
 
 /** Mounted once per step (its parent keys it), so nothing here outlives one. */
-export default function LastRun({ functionName, nodeId, outputs, runId: openOn }: Props) {
+export default function LastRun({ functionName, nodeId, outputs, runId: openOn, why, on, onChange, onShown, notInRun }: Props) {
   const { runsEnded, endedRunsOf } = useStepView()
   const { failures } = useNodeFailures()
   const [runs, setRuns] = useState<RunSummary[] | null>(null)
@@ -77,7 +91,8 @@ export default function LastRun({ functionName, nodeId, outputs, runId: openOn }
   // The node's own last run when it ended here: two nodes of one function can
   // share the list above, whose newest may be the other node's.
   const own = nodeId ? endedRunsOf(nodeId) : []
-  const runId = picked ?? own[own.length - 1] ?? runs?.[0]?.run_id ?? null
+  const latest = own[own.length - 1] ?? runs?.[0]?.run_id ?? null
+  const runId = picked ?? latest
   useEffect(() => {
     if (!runId) return
     let cancelled = false
@@ -114,26 +129,60 @@ export default function LastRun({ functionName, nodeId, outputs, runId: openOn }
     if (shown && data[shown.summary.run_id] === undefined && shouldAutoRead(shown.summary)) readRecords(shown.summary.run_id)
   }, [shown, data, readRecords])
 
+  const outcomes = shown?.outcomes ?? null
+  useEffect(() => { onShown(outcomes) }, [outcomes, onShown])
+
   const live = nodeId ? failures[nodeId]?.groups ?? [] : []
-  if (error) return <div style={styles.error}>{error}</div>
-  if (runs !== null && runs.length === 0 && !runId) {
-    return (
-      <div data-testid="step-last-run-empty">
-        <div style={styles.hint}>No runs of <b>{functionName}</b> are recorded yet.</div>
-        <FailureGroups groups={live} nodeId={nodeId ?? ''} />
-      </div>
-    )
-  }
-  if (!shown) return <div style={styles.hint}>Loading…</div>
+  const none = runs !== null && runs.length === 0 && !runId
+  const isLatest = !shown || latest === null || shown.summary.run_id === latest
   return (
-    <RunView
-      nodeId={nodeId}
-      report={shown}
-      runs={runs ?? []}
-      dataState={data[shown.summary.run_id]}
-      onPickRun={setPicked}
-      onReadRecords={() => readRecords(shown.summary.run_id)}
-    />
+    <>
+      <div style={styles.diffTitle} data-testid="diff-title">{diffTitle(shown?.summary.started_at ?? null, isLatest)}</div>
+      {why && <div style={styles.failedLine} data-testid="step-no-run">Its latest run stored nothing: {why}</div>}
+      {error && <div style={styles.error}>{error}</div>}
+      {!error && none && (
+        <div data-testid="step-last-run-empty">
+          <div style={styles.hint}>No runs of <b>{functionName}</b> are recorded yet.</div>
+          <FailureGroups groups={live} nodeId={nodeId ?? ''} />
+        </div>
+      )}
+      {!error && !none && !shown && <div style={styles.hint}>Loading…</div>}
+      {!error && shown && (
+        <RunView
+          nodeId={nodeId}
+          report={shown}
+          runs={runs ?? []}
+          dataState={data[shown.summary.run_id]}
+          onPickRun={setPicked}
+          onReadRecords={() => readRecords(shown.summary.run_id)}
+          tiles={outcomes && (
+            <OutcomeTiles outcomes={outcomes} on={on} onChange={onChange} notInRun={notInRun} />
+          )}
+        />
+      )}
+    </>
+  )
+}
+
+/** One tile per outcome a combination can have, 0 or not. */
+function OutcomeTiles({ outcomes, on, onChange, notInRun }: {
+  outcomes: RunOutcomes; on: ReadonlySet<string> | null; onChange: (on: Set<string>) => void; notInRun: number | null
+}) {
+  return (
+    <div style={{ margin: '8px 0' }}>
+      <Tiles
+        who="StepView diff"
+        testid="diff-tiles"
+        dark
+        tiles={outcomes.tiles.map(t => ({
+          id: t.outcome, group: t.group, label: t.label, glyph: t.glyph, meaning: t.meaning,
+          color: OUTCOME_COLOR[t.tone] ?? OUTCOME_COLOR.neutral,
+          count: t.outcome === NOT_IN_RUN ? notInRun ?? 0 : t.recorded ? t.count : null,
+        }))}
+        on={on ?? new Set(outcomes.tiles.map(t => t.outcome))}
+        onChange={onChange}
+      />
+    </div>
   )
 }
 
@@ -144,6 +193,7 @@ interface ViewProps {
   dataState: DataState | undefined
   onPickRun: (runId: string) => void
   onReadRecords: () => void
+  tiles: React.ReactNode
 }
 
 const TONE_STYLE = {
@@ -153,7 +203,7 @@ const TONE_STYLE = {
   neutral: { background: '#262640', border: '1px solid #4a4a6a', color: '#ccc' },
 } as const
 
-function RunView({ nodeId, report, runs, dataState, onPickRun, onReadRecords }: ViewProps) {
+function RunView({ nodeId, report, runs, dataState, onPickRun, onReadRecords, tiles }: ViewProps) {
   const s = report.summary
   const { failures } = useNodeFailures()
   const { endedRunsOf } = useStepView()
@@ -209,6 +259,7 @@ function RunView({ nodeId, report, runs, dataState, onPickRun, onReadRecords }: 
           <span style={styles.bannerInfo} aria-label="What the status icons mean">ⓘ</span>
         </div>
       </div>
+      {tiles}
       {[...report.notes, ...(data?.notes ?? [])].map((n, i) => <div key={i} style={styles.note}>{n}</div>)}
 
       <FailureGroups groups={live} nodeId={nodeId ?? ''} />
@@ -237,53 +288,8 @@ function RunView({ nodeId, report, runs, dataState, onPickRun, onReadRecords }: 
         </Section>
       )}
 
-      {report.combo_changes && (
-        <Fold title="Changed since the previous run"><ChangesSection report={report} /></Fold>
-      )}
       <Fold title="Inputs, outputs and settings of this run">
-        <Section title="Inputs">
-          {report.inputs.length === 0 && <div style={styles.hint}>No inputs recorded for this run.</div>}
-          {report.inputs.map(card => <InputRow key={card.param} card={card} data={data} />)}
-        </Section>
-        <Section title="Outputs">
-          {report.outputs.map(card => (
-            <OutputRow key={card.variable} card={card} data={data} functionName={s.function_name} />
-          ))}
-        </Section>
-      <Section title="What was it run with?">
-        <SettingsTable report={report} />
-      </Section>
-
-      <Section title="Inclusions and exclusions">
-        <div style={styles.kv}>
-          <span style={styles.k}>Locations selected</span>
-          <span>{locationsText(report.settings.locations)}</span>
-        </div>
-        <div style={styles.kv}>
-          <span style={styles.k}>Excluded when it ran</span>
-          <span>
-            {report.exclusions.length === 0 && 'nothing'}
-            {report.exclusions.map((e, i) => (
-              <div key={i}>
-                <code>{keysText(e.keys)}</code> — {e.reason}
-                {e.changed_at ? <span style={styles.dim}> ({e.changed_at.slice(0, 10)})</span> : null}
-              </div>
-            ))}
-          </span>
-        </div>
-        {SHOW_EXPECTED_LOCATIONS && report.marks.length > 0 && (
-          <div style={styles.kv}>
-            <span style={styles.k} title="Marks say what should exist. They never change what runs.">Expected / Not expected marks</span>
-            <span>
-              {report.marks.map((m, i) => (
-                <div key={i}>
-                  {m.variable} <code>{keysText(m.keys)}</code>: {m.expected ? 'expected' : 'not expected'} — {m.reason}
-                </div>
-              ))}
-            </span>
-          </div>
-        )}
-      </Section>
+        <Details report={report} data={data} />
       </Fold>
     </div>
   )
@@ -312,43 +318,6 @@ function Fold({ title, children }: { title: string; children: React.ReactNode })
   )
 }
 
-/** "Changed schema key combinations": per output, what this run added and
- *  removed since the previous run, each with its reason (scidb combo_changes). */
-function ChangesSection({ report }: { report: RunReport }) {
-  const c = report.combo_changes
-  if (!c) return null
-  const vs = c.compared_to
-    ? `Compared with the previous run (${startedText(c.compared_to.started_at)}). Pick a run above to compare others.`
-    : 'The first recorded run of this function: everything it covers is listed as added.'
-  return (
-    <Section title="Changed schema key combinations">
-      <div style={styles.dim}>{vs}</div>
-      {c.variables.map(v => (
-        <div key={v.variable} style={styles.card} data-testid="run-report-changes">
-          <div style={v.added.length || v.removed.length ? styles.changeHeadline : undefined}>{v.headline}</div>
-          {v.added.map(g => <ChangeLine key={`+${g.label}`} sign="+" group={g} />)}
-          {v.removed.map(g => <ChangeLine key={`-${g.label}`} sign="−" group={g} />)}
-        </div>
-      ))}
-    </Section>
-  )
-}
-
-function ChangeLine({ sign, group }: { sign: '+' | '−'; group: ChangeGroup }) {
-  const where = group.compact.slice(0, 3).join('; ') + (group.compact.length > 3 ? '; …' : '')
-  return (
-    <div style={sign === '+' ? styles.added : styles.removed} data-testid="run-report-change" data-reason={group.reason}>
-      {sign}{group.count.toLocaleString()} {group.label}: <code>{where}</code>
-      {group.compact.length > 3 && (
-        <details>
-          <summary style={styles.dim}>all {group.count.toLocaleString()}</summary>
-          {group.compact.map(line => <div key={line}><code>{line}</code></div>)}
-        </details>
-      )}
-    </div>
-  )
-}
-
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div style={styles.section}>
@@ -371,112 +340,144 @@ function VariableLink({ name }: { name: string }) {
   )
 }
 
-/** One argument, any kind: a kind badge, then its variable or its value(s). */
-function InputRow({ card, data }: { card: InputCard; data: RunReportData | undefined }) {
-  const shapes = card.variable ? shapeLines(data?.variables[card.variable]) : []
+/** Icon and colour per kind of item, the same everywhere in the list. */
+const KIND_LOOK: Record<InputCard['kind'] | 'setting' | 'code', { icon: string; color: string }> = {
+  variable: { icon: '▦', color: '#7dd3fc' },
+  parameter: { icon: '◆', color: '#c4b5fd' },
+  constant: { icon: '●', color: '#a3a3b8' },
+  path_input: { icon: '▤', color: '#fcd34d' },
+  code: { icon: 'ƒ', color: '#86efac' },
+  setting: { icon: '⚙', color: '#a3a3b8' },
+}
+
+/** One item of the run, always in the same six places: which side it is on,
+ *  its kind, the argument it fills, what it was, its shape, what to do. */
+function DetailRow({ side, kind, kindLabel, name = '', value, shape = '', action, testid, title }: {
+  side: 'IN' | 'OUT' | 'SET'
+  kind: keyof typeof KIND_LOOK
+  kindLabel: string
+  name?: string
+  value: React.ReactNode
+  shape?: React.ReactNode
+  action?: React.ReactNode
+  testid: string
+  title?: string
+}) {
+  const look = KIND_LOOK[kind]
   return (
-    <div style={styles.card} data-testid="run-report-input" data-kind={card.kind}>
-      <span style={styles.kindBadge}>{card.kind_label}</span>{' '}
-      <b>{card.param}</b>
-      {card.kind === 'variable' ? (
-        <>
-          {' ← '}<VariableLink name={card.variable!} />
-          {card.through_glue ? <span style={styles.dim}> · through glue</span> : null}
-          {(card.selectors ?? []).length > 0 && <span style={styles.dim}> · selection {card.selectors!.join('; ')}</span>}
-          {(card.variants ?? []).map((v, i) => (
-            'more' in v
-              ? <div key={i} style={styles.dim}>… +{v.more} more variant(s)</div>
-              : Object.keys(v.params).length > 0 && (
-                <div key={i} style={styles.variant}>
-                  variant: {Object.entries(v.params).map(([k, val]) => `${k}=${val}`).join(', ')}
-                </div>
-              )
-          ))}
-          {shapes.map(line => <div key={line} style={styles.shapeLine}>{line}</div>)}
-        </>
-      ) : (
-        <>
-          {card.name ? <span style={styles.dim}> ({card.name})</span> : null}
-          {' = '}
-          <code>{(card.values ?? []).slice(0, 8).join(', ')}{(card.values ?? []).length > 8 ? `, … (+${card.values!.length - 8})` : ''}</code>
-        </>
-      )}
-    </div>
+    <tr data-testid={testid} data-kind={kind} title={title}>
+      <td style={{ ...styles.cell, ...styles.dim }}>{side}</td>
+      <td style={{ ...styles.cell, color: look.color, whiteSpace: 'nowrap' }}>{look.icon} {kindLabel}</td>
+      <td style={styles.cell}><b>{name}</b></td>
+      <td style={{ ...styles.cell, ...styles.mono }}>{value}</td>
+      <td style={{ ...styles.cell, ...styles.mono, color: '#aaa' }}>{shape}</td>
+      <td style={styles.cell}>{action}</td>
+    </tr>
   )
 }
 
-/** One output: name, data kind, shape, the variant(s) the run wrote, and a
- *  button per variant to see its records in the Data popup. */
-function OutputRow({ card, data, functionName }: { card: OutputCard; data: RunReportData | undefined; functionName: string }) {
-  const kind = card.data_kind?.summary
-  const shapes = shapeLines(data?.variables[card.variable])
-  const variants = card.variants ?? []
-  const open = (selection?: Record<string, unknown>, label?: string) => {
-    console.info(`[StepView] open data view var=${card.variable} ${label ?? '(default variant)'}`)
-    openDataView({ variables: [card.variable], variant: selection, functionName })
-  }
-  return (
-    <div style={styles.card} data-testid="run-report-output">
-      <div>
-        <b style={styles.outName}>{card.variable}</b>
-        {kind && kind !== 'unknown' && <span style={styles.dim}> · {kind}</span>}
-        {card.records === 0 && <span style={styles.dim}> · nothing written by this run</span>}
-      </div>
-      {shapes.map(line => <div key={line} style={styles.shapeLine}>{line}</div>)}
-      {variants.length === 0 && card.records > 0 && (
-        <button type="button" style={styles.btn} onClick={() => open()}>Open in Data ▸</button>
-      )}
-      {variants.map(v => (
-        <div key={v.card_id} style={styles.variantRow}>
-          <span style={styles.variantId} title={`Variant ${v.card_id}`}>{v.label}</span>
-          <button type="button" style={styles.btn} onClick={() => open(v.selection, v.label)}
-            title={`Show ${card.variable} ${v.label} in the Data popup`}>Open in Data ▸</button>
-        </div>
-      ))}
-    </div>
-  )
-}
-
-function SettingsTable({ report }: { report: RunReport }) {
+/** What the run read, wrote and was set to: one aligned line per item. */
+function Details({ report, data }: { report: RunReport; data: RunReportData | undefined }) {
   const st = report.settings
-  const [codeOpen, setCodeOpen] = useState<string | null>(null)
-  const rows: [string, React.ReactNode][] = []
-  for (const v of st.function_versions) {
-    const units = Object.entries(v.source.units)
-    rows.push([
-      'Function version',
-      <span key={v.hash}>
-        <code>{v.hash.slice(0, 12)}</code> <span style={styles.dim}>({v.invocations} call(s))</span>{' '}
-        {units.length > 0
-          ? (
-            <button type="button" style={styles.linkBtn} onClick={() => setCodeOpen(codeOpen === v.hash ? null : v.hash)}>
-              {codeOpen === v.hash ? 'Hide the code' : 'Show the code as it ran'}
-            </button>
-          )
-          : <span style={styles.dim}>code not stored</span>}
-        {codeOpen === v.hash && units.map(([name, source]) => (
-          <pre key={name} style={styles.code}>{source}</pre>
-        ))}
-      </span>,
-    ])
-  }
-  // Constants, Parameters, path inputs and selections are under Inputs.
-  for (const label of st.run_options) rows.push(['Run options', <code key={label}>{label}</code>])
-  rows.push(['where', st.where ? <code key="w">{st.where}</code> : <span key="w" style={styles.dim}>none</span>])
-  rows.push([
-    'Other',
-    <span key="o">
-      on_error={st.on_error ?? '?'} · skip_computed={String(st.skip_computed)} · save={String(st.save)}
-    </span>,
-  ])
+  const { shown, atDefault } = settingLines(st)
+  const [code, setCode] = useState<string | null>(null)
+  const [defaultsOpen, setDefaultsOpen] = useState(false)
+  const opened = st.function_versions.find(v => v.hash === code)
   return (
     <>
-      {rows.map(([k, v], i) => (
-        <div key={i} style={styles.kv}>
-          <span style={styles.k}>{k}</span>
-          <span style={styles.v}>{v}</span>
-        </div>
+      <table style={styles.details}>
+        <tbody>
+          {report.inputs.map(card => <InputRow key={card.param} card={card} data={data} />)}
+          {report.outputs.flatMap(card => outputRows(card, data, report.summary.function_name))}
+          {st.function_versions.map(v => (
+            <DetailRow key={v.hash} side="SET" kind="code" kindLabel="Code" testid="run-report-setting"
+              value={<>{v.hash.slice(0, 12)} <span style={styles.dim}>({v.invocations} call(s))</span></>}
+              action={Object.keys(v.source.units).length > 0
+                ? (
+                  <button type="button" style={styles.linkBtn} onClick={() => setCode(code === v.hash ? null : v.hash)}>
+                    {code === v.hash ? 'Hide' : 'Show ▸'}
+                  </button>
+                )
+                : <span style={styles.dim}>not stored</span>}
+            />
+          ))}
+          {[...st.run_options, ...shown].map(line => (
+            <DetailRow key={line} side="SET" kind="setting" kindLabel="Setting" value={line} testid="run-report-setting" />
+          ))}
+          {atDefault.length > 0 && (
+            <DetailRow side="SET" kind="setting" kindLabel="Setting" testid="run-report-defaults"
+              value={defaultsOpen ? atDefault.map(line => <div key={line}>{line}</div>) : ''}
+              action={(
+                <button type="button" style={styles.linkBtn} title={atDefault.join('\n')} onClick={() => setDefaultsOpen(!defaultsOpen)}>
+                  {defaultsOpen ? 'Hide defaults' : `${atDefault.length} at default ▸`}
+                </button>
+              )}
+            />
+          )}
+        </tbody>
+      </table>
+      {opened && Object.entries(opened.source.units).map(([name, source]) => (
+        <pre key={name} style={styles.code}>{source}</pre>
       ))}
     </>
   )
+}
+
+function InputRow({ card, data }: { card: InputCard; data: RunReportData | undefined }) {
+  if (card.kind !== 'variable') {
+    const values = card.values ?? []
+    return (
+      <DetailRow side="IN" kind={card.kind} kindLabel={card.kind_label} name={card.param} testid="run-report-input"
+        title={values.join('\n')}
+        value={`${values.slice(0, 8).join(', ')}${values.length > 8 ? `, … (+${values.length - 8})` : ''}`}
+        shape={card.name && card.name !== card.param ? card.name : ''}
+      />
+    )
+  }
+  const variants = (card.variants ?? []).map(v => (
+    'more' in v ? `… +${v.more} more variant(s)` : Object.entries(v.params).map(([k, val]) => `${k}=${val}`).join(', ')
+  )).filter(Boolean)
+  return (
+    <DetailRow side="IN" kind="variable" kindLabel={card.kind_label} name={card.param} testid="run-report-input"
+      value={(
+        <>
+          <VariableLink name={card.variable!} />
+          {card.through_glue && <span style={styles.dim}> through glue</span>}
+          {(card.selectors ?? []).length > 0 && <span style={styles.dim}> {card.selectors!.join('; ')}</span>}
+          {variants.map(text => <div key={text} style={styles.variant}>{text}</div>)}
+        </>
+      )}
+      shape={shapeLines(data?.variables[card.variable!]).map(line => <div key={line}>{line}</div>)}
+    />
+  )
+}
+
+/** A line per variant the run wrote, each opening its records in the Data popup. */
+function outputRows(card: OutputCard, data: RunReportData | undefined, functionName: string) {
+  const kind = card.data_kind?.summary
+  const shapes = shapeLines(data?.variables[card.variable])
+  const variants = card.variants?.length ? card.variants : [null]
+  return variants.map(v => (
+    <DetailRow key={`${card.variable}:${v?.card_id ?? ''}`} side="OUT" kind="variable" kindLabel="Variable" testid="run-report-output"
+      value={(
+        <>
+          {card.variable}
+          {v && <span style={styles.variantId} title={`Variant ${v.card_id}`}> {v.label}</span>}
+          {card.records === 0 && <span style={styles.dim}> nothing written by this run</span>}
+        </>
+      )}
+      shape={shapes.length ? shapes.map(line => <div key={line}>{line}</div>) : kind && kind !== 'unknown' ? kind : ''}
+      action={card.records > 0 && (
+        <button
+          type="button"
+          style={styles.linkBtn}
+          title={`Show ${card.variable}${v ? ` ${v.label}` : ''} in the Data popup`}
+          onClick={() => {
+            console.info(`[StepView] open data view var=${card.variable} ${v?.label ?? '(default variant)'}`)
+            openDataView({ variables: [card.variable], variant: v?.selection, functionName })
+          }}
+        >Open ▸</button>
+      )}
+    />
+  ))
 }

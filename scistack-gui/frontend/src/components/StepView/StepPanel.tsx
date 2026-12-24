@@ -2,27 +2,28 @@
  * StepPanel — one step at a time, below the canvas
  * (.claude/plan-step-view.md, docs/claude/run-report.md).
  *
- * Two boxes that are never mixed: LAST RUN (LastRun.tsx) is what one stored
- * run did and does not change afterwards; NOW (StepNow.tsx) is the database at
- * this moment. The arrows go through the open canvas's function nodes in
- * pipeline order, selecting and centring each, so the right sidebar shows its
- * settings. After a run of several steps the panel starts on the run summary,
+ * Two boxes: THE DIFF (LastRun.tsx) is what one stored run did and does not
+ * change afterwards; NOW (StepNow.tsx) is the database at this moment. Their
+ * tiles filter the one table together, whose "This run" column is The Diff's.
+ * The arrows walk the path through the step that was clicked (`pathThrough`:
+ * its ancestors, itself, its descendants), selecting and centring each, so the
+ * right sidebar shows its settings. After a run of several steps the panel starts on the run summary,
  * one line per step.
  */
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useEdges, useNodes, useReactFlow, type Node } from '@xyflow/react'
 import { useNodeFailures } from '../../context/NodeFailuresContext'
 import { useSelectedNode } from '../../context/SelectedNodeContext'
 import { useSidebarSelection } from '../../context/SidebarSelectionContext'
 import { useStepView, type OpenedFrom } from '../../context/StepViewContext'
-import { stepsInOrder, type GraphPayload, type WireNode } from '../../sidePanel/pipelineTreeCore'
+import { pathThrough, type GraphPayload, type WireNode } from '../../sidePanel/pipelineTreeCore'
 import { followSelection } from '../DAG/followSelection'
 import { OTHER_KEY } from '../DAG/runFailures'
 import FailureGroups from '../FailureGroups'
 import ResizeHandle, { useResizablePanel } from '../ResizeHandle'
 import { styles as report } from '../RunReport/runReportStyles'
-import { startedText, verdictTone, type RunRow } from '../RunReport/runReportTypes'
+import { startedText, verdictTone, type RunOutcomes, type RunRow } from '../RunReport/runReportTypes'
 import LastRun from './LastRun'
 import StepNow from './StepNow'
 
@@ -110,15 +111,14 @@ function RunSummaryView() {
 }
 
 function StepView() {
-  const { step, lastRun, openStep, showRun } = useStepView()
+  const { step, pathNode, lastRun, openStep, showRun } = useStepView()
   const nodes = useNodes()
   const edges = useEdges()
   const { fitView, setNodes } = useReactFlow()
-  const { selectedNode, setSelectedNode } = useSelectedNode()
+  const { setSelectedNode } = useSelectedNode()
   const { setSelectedItem } = useSidebarSelection()
 
   const graph = useMemo<GraphPayload>(() => ({ nodes: nodes as unknown as WireNode[], edges }), [nodes, edges])
-  const order = useMemo(() => stepsInOrder(graph), [graph])
 
   // The step's node on the open canvas. A refresh can re-key it
   // (followSelection). A Runs card names only the function: its node, when
@@ -136,6 +136,22 @@ function StepView() {
   }, [step, nodes])
   useEffect(() => { if (node) last.current = node }, [node])
 
+  // The path the arrows walk. A step reached outside it (an input made on
+  // another branch), or a path node that has left the canvas, starts its own.
+  const nodeId = node?.id ?? null
+  const { through, order } = useMemo(() => {
+    if (!nodeId) return { through: null, order: [] as WireNode[] }
+    const kept = pathNode ? pathThrough(graph, pathNode) : []
+    return kept.some(n => n.id === nodeId) && kept.some(n => n.id === pathNode)
+      ? { through: pathNode, order: kept }
+      : { through: nodeId, order: pathThrough(graph, nodeId) }
+  }, [graph, pathNode, nodeId])
+  const pathText = order.map(label).join(', ')
+  const throughName = label(order.find(n => n.id === through))
+  useEffect(() => {
+    if (through) console.info(`[StepView] path through ${throughName}: ${pathText}`)
+  }, [through, throughName, pathText])
+
   const go = useCallback((id: string, from: OpenedFrom) => {
     const target = nodes.find(n => n.id === id)
     if (!target) return
@@ -145,17 +161,6 @@ function StepView() {
     void fitView({ nodes: [{ id }], duration: 250, maxZoom: 1 })
     openStep({ nodeId: id, functionName: label(target) }, from)
   }, [nodes, setNodes, setSelectedNode, setSelectedItem, fitView, openStep])
-
-  // While the view is open it follows the node clicked on the canvas.
-  const followed = useRef(selectedNode?.id ?? null)
-  useEffect(() => {
-    const id = selectedNode?.id ?? null
-    if (id === followed.current) return
-    followed.current = id
-    if (selectedNode?.type === 'functionNode' && id && id !== node?.id) {
-      openStep({ nodeId: id, functionName: label(selectedNode) }, 'canvas')
-    }
-  }, [selectedNode, node, openStep])
 
   if (!step) return null
   const functionName = node ? label(node) : step.functionName
@@ -170,34 +175,70 @@ function StepView() {
     <>
       <div style={styles.header}>
         <button type="button" style={styles.arrow} disabled={!prev} data-testid="step-prev"
-          onClick={() => prev && go(prev.id, 'arrow')} title={prev ? `Previous step: ${label(prev)}` : 'The first step'}
+          onClick={() => prev && go(prev.id, 'arrow')} title={prev ? `Previous step: ${label(prev)}` : 'The first step of this path'}
         >◂ {prev ? label(prev) : ''}</button>
         <span style={report.fnName} data-testid="step-name">{functionName}</span>
         <button type="button" style={styles.arrow} disabled={!next} data-testid="step-next"
-          onClick={() => next && go(next.id, 'arrow')} title={next ? `Next step: ${label(next)}` : 'The last step'}
+          onClick={() => next && go(next.id, 'arrow')} title={next ? `Next step: ${label(next)}` : 'The last step of this path'}
         >{next ? label(next) : ''} ▸</button>
-        {at >= 0 && <span style={report.dim}>step {at + 1} of {order.length}</span>}
+        {at >= 0 && (
+          <span style={report.dim} data-testid="step-path" title={pathText}>
+            {at + 1} of {order.length} in the path through {throughName}
+          </span>
+        )}
         {lastRun && lastRun.length > 1 && (
           <button type="button" style={report.linkBtn} onClick={showRun}>◂ Run summary</button>
         )}
         <PanelButtons />
       </div>
       <div style={styles.scroll}>
-        <div style={styles.box} data-testid="step-last-run">
-          <div style={styles.boxTitle}>Last run</div>
-          {why && <div style={report.failedLine} data-testid="step-no-run">Its latest run stored nothing: {why}</div>}
-          <LastRun
-            key={key}
-            functionName={functionName}
-            nodeId={node?.id ?? step.nodeId}
-            outputs={outputs?.judged_as?.outputs ?? outputs?.output_types}
-            runId={step.runId ?? null}
-          />
-        </div>
-        <div style={{ ...styles.box, ...styles.now }} data-testid="step-now">
-          <div style={{ ...styles.boxTitle, color: '#0e7490' }}>Now</div>
-          <StepNow key={key} functionName={functionName} node={node} graph={graph} onGoTo={id => go(id, 'input')} />
-        </div>
+        <StepBoxes
+          key={key}
+          functionName={functionName}
+          nodeId={node?.id ?? step.nodeId}
+          node={node}
+          graph={graph}
+          outputs={outputs?.judged_as?.outputs ?? outputs?.output_types}
+          runId={step.runId ?? null}
+          why={why}
+          onGoTo={id => go(id, 'input')}
+        />
+      </div>
+    </>
+  )
+}
+
+interface BoxesProps {
+  functionName: string
+  nodeId: string | null
+  node: Node | null
+  graph: GraphPayload
+  outputs?: string[]
+  runId: string | null
+  why?: string | null
+  onGoTo: (nodeId: string) => void
+}
+
+/** One step's two boxes (its parent keys it) and what they share: the run
+ *  shown, and which of its outcomes are switched on. */
+function StepBoxes({ functionName, nodeId, node, graph, outputs, runId, why, onGoTo }: BoxesProps) {
+  const [outcomes, setOutcomes] = useState<RunOutcomes | null>(null)
+  const [on, setOn] = useState<Set<string> | null>(null)
+  const [notInRun, setNotInRun] = useState<number | null>(null)
+  const run = useMemo(() => {
+    if (!outcomes) return null
+    const all = outcomes.tiles.map(t => t.outcome)
+    return { column: outcomes.column, on: on ?? new Set(all), filtered: on !== null && all.some(o => !on.has(o)) }
+  }, [outcomes, on])
+  return (
+    <>
+      <div style={styles.box} data-testid="step-last-run">
+        <LastRun functionName={functionName} nodeId={nodeId} outputs={outputs} runId={runId} why={why}
+          on={on} onChange={setOn} onShown={setOutcomes} notInRun={notInRun} />
+      </div>
+      <div style={{ ...styles.box, ...styles.now }} data-testid="step-now">
+        <div style={{ ...styles.boxTitle, color: '#0e7490' }}>Now</div>
+        <StepNow functionName={functionName} node={node} graph={graph} onGoTo={onGoTo} run={run} onNotInRun={setNotInRun} />
       </div>
     </>
   )

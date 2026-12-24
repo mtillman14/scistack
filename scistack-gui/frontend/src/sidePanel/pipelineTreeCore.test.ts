@@ -6,7 +6,7 @@
 
 import { test } from 'node:test';
 import * as assert from 'node:assert';
-import { exclusionRows, inputSource, stepRows, stepsInOrder, type GraphPayload } from './pipelineTreeCore.js';
+import { exclusionRows, inputSource, pathThrough, stepRows, stepsInOrder, type GraphPayload } from './pipelineTreeCore.js';
 
 const graph: GraphPayload = {
   nodes: [
@@ -59,6 +59,43 @@ test('a loop still lists every step once', () => {
   const g = chain({ id: 'V', type: 'variableNode' });
   g.edges!.push({ source: 'fn__a', target: 'fn__z' });
   assert.strictEqual(stepsInOrder(g).length, 2);
+});
+
+/** Steps joined by a variable each: ['a>b', ...]. Rows are given by *y*. */
+const wired = (links: string[], y: Record<string, number> = {}): GraphPayload => {
+  const names = [...new Set(links.flatMap(l => l.split('>')))].sort();
+  return {
+    nodes: [
+      ...names.map(n => ({ id: n, type: 'functionNode', position: { x: 0, y: y[n] ?? 0 }, data: { label: n } })),
+      ...links.map(l => ({ id: l, type: 'variableNode', data: { label: l } })),
+    ],
+    edges: links.flatMap(l => {
+      const [from, to] = l.split('>');
+      return [{ source: from, target: l }, { source: l, target: to }];
+    }),
+  };
+};
+const names = (ns: { data: { label?: string } }[]) => ns.map(n => n.data.label).join(' ');
+
+test('one branch is finished before the next one starts', () => {
+  // Regression 2026-12-23: ready steps were taken by name, so the arrows
+  // hopped between branches: a b c d, for a>d and b>c.
+  assert.strictEqual(names(stepsInOrder(wired(['a>d', 'b>c'], { a: 0, d: 0, b: 1, c: 1 }))), 'a d b c');
+});
+
+test('what comes after a loop stays after it', () => {
+  // Regression 2026-12-23: past a loop the order was by name.
+  const g = wired(['x>y', 'y>x', 'y>b', 'b>a']);
+  const order = names(stepsInOrder(g));
+  assert.ok(order.endsWith('b a'), order);
+});
+
+test('the path through a step is what leads to it and what it leads to', () => {
+  const g = wired(['A>B', 'A>C', 'B>D', 'C>D', 'E>F'], { B: 0, C: 1 });
+  assert.strictEqual(names(pathThrough(g, 'B')), 'A B D');
+  assert.strictEqual(names(pathThrough(g, 'D')), 'A B C D');
+  assert.strictEqual(names(pathThrough(g, 'A')), 'A B C D');
+  assert.strictEqual(names(pathThrough(g, 'E')), 'E F');
 });
 
 test('an input leads to the step that made it, through glue and merge', () => {

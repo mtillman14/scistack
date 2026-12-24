@@ -72,6 +72,10 @@ class Narrowing:
     #: Combinations handed to the loop, up-to-date ones included; None until
     #: the preparation finished.
     prepared: int | None = None
+    #: ``(outcome, location, reason)`` per combination that never started, and
+    #: per excluded row below the level (``scidb.provenance.outcomes``' words).
+    #: The recorder writes them to ``_run_outcome``; not part of the notes.
+    left_out: list[tuple[str, dict, str]] = field(default_factory=list)
 
     def set_keys(self, iterables: dict, sources: dict[str, str]) -> None:
         self.level = list(iterables)
@@ -102,6 +106,10 @@ class Narrowing:
             has = [str(v) for v in values_of(key)]
             if not {str(v) for v in tried} & set(has):
                 self.missing.append({"key": key, "has": _sample(has)})
+
+    def leave_out(self, outcome: str, combo: dict, reason: str) -> None:
+        """One combination (or, below the level, one row) left out, and why."""
+        self.left_out.append((outcome, dict(combo), reason))
 
     def loop_ran(self, total: int) -> None:
         """The loop's own count. Its one filter is the location selection."""

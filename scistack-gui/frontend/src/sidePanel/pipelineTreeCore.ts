@@ -26,6 +26,7 @@ export interface WireVerdict {
 export interface WireNode {
   id: string
   type: string
+  position?: { x: number; y: number }
   data: {
     label?: string
     output_types?: string[]
@@ -114,25 +115,58 @@ export function inputSource(graph: GraphPayload, nodeId: string, variable: strin
   return { kind: 'elsewhere', text: `No step on this canvas makes ${variable}: it was saved by hand, or by code outside this canvas.` }
 }
 
-/** Function nodes in pipeline order: a topological sort over what feeds
- *  what, through variables, glue, merge and submodule nodes; ties by label. */
-export function stepsInOrder(graph: GraphPayload): WireNode[] {
-  const nodes = graph.nodes ?? []
-  const fns = nodes.filter(n => n.type === 'functionNode')
+/** The function nodes directly upstream of each one, through variables, glue,
+ *  merge and submodule nodes. */
+function stepsBefore(graph: GraphPayload): Map<string, string[]> {
   const walk = upstreamOf(graph, FUNCTION)
-  const upstream = new Map(fns.map(f => [
-    f.id, new Set(walk(f.id).filter(n => n.type === 'functionNode').map(n => n.id)),
+  return new Map((graph.nodes ?? []).filter(n => n.type === 'functionNode').map(f => [
+    f.id, walk(f.id).filter(n => n.type === 'functionNode').map(n => n.id),
   ]))
+}
+
+/** Top to bottom, then left to right on the canvas, then by label. */
+function byPlace(a: WireNode, b: WireNode): number {
+  return (a.position?.y ?? 0) - (b.position?.y ?? 0)
+    || (a.position?.x ?? 0) - (b.position?.x ?? 0)
+    || (a.data.label ?? '').localeCompare(b.data.label ?? '')
+}
+
+/** Function nodes in topological order: every step after the steps that feed
+ *  it. Depth-first from the last steps back, so one branch is finished before
+ *  the next one starts. A loop has no order of its own, but what comes before
+ *  it stays before it, and what comes after stays after. */
+export function stepsInOrder(graph: GraphPayload): WireNode[] {
+  const fns = (graph.nodes ?? []).filter(n => n.type === 'functionNode').sort(byPlace)
+  const byId = new Map(fns.map(f => [f.id, f]))
+  const before = stepsBefore(graph)
+  const feeds = new Set([...before.values()].flat())
   const out: WireNode[] = []
-  const done = new Set<string>()
-  const remaining = [...fns].sort((a, b) => (a.data.label ?? '').localeCompare(b.data.label ?? ''))
-  while (remaining.length) {
-    const i = remaining.findIndex(f => [...(upstream.get(f.id) ?? [])].every(u => done.has(u)))
-    const next = remaining.splice(i >= 0 ? i : 0, 1)[0] // a cycle: take the first
-    done.add(next.id)
-    out.push(next)
+  const seen = new Set<string>()
+  const visit = (f: WireNode) => {
+    if (seen.has(f.id)) return
+    seen.add(f.id)
+    for (const u of (before.get(f.id) ?? []).map(id => byId.get(id)!).sort(byPlace)) visit(u)
+    out.push(f)
   }
+  fns.filter(f => !feeds.has(f.id)).forEach(visit)
+  fns.forEach(visit) // a loop at the end has no last step
   return out
+}
+
+/** The path through one step: everything that leads to it, the step, and
+ *  everything it leads to, in `stepsInOrder`'s order. */
+export function pathThrough(graph: GraphPayload, nodeId: string): WireNode[] {
+  const before = stepsBefore(graph)
+  const after = new Map<string, string[]>()
+  for (const [id, ups] of before) for (const u of ups) after.set(u, [...(after.get(u) ?? []), id])
+  const reach = (next: Map<string, string[]>) => {
+    const seen = new Set<string>([nodeId])
+    for (const id of seen) for (const n of next.get(id) ?? []) seen.add(n)
+    return seen
+  }
+  const up = reach(before)
+  const down = reach(after)
+  return stepsInOrder(graph).filter(n => up.has(n.id) || down.has(n.id))
 }
 
 export function stepRows(graph: GraphPayload): StepRow[] {

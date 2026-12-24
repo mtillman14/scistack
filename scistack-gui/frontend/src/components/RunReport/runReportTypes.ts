@@ -7,6 +7,8 @@
  * view opens by itself, and number formatting.
  */
 
+import type { OutcomeColumn } from '../DataView/dataView.js'
+
 export interface RunSummary {
   run_id: string
   group_id: string | null
@@ -65,6 +67,8 @@ export interface RunSettings {
   on_error: string | null
   skip_computed: boolean | null
   save: boolean | null
+  /** Every option that differs from its default, as `name=value`. */
+  non_default: string[]
 }
 
 /** One argument of the function, any kind (scidb `run_report._input_cards`). */
@@ -116,14 +120,12 @@ export interface RunReport {
   settings: RunSettings
   inputs: InputCard[]
   outputs: OutputCard[]
-  exclusions: { keys: Record<string, string>; reason: string; changed_at: string | null }[]
-  marks: { variable: string; keys: Record<string, string>; expected: boolean; reason: string }[]
   attention: Attention[]
   notes: string[]
   /** Where the run produced nothing, by reason, failures first. */
   not_produced?: NotProduced[]
-  /** "Changed schema key combinations" (scidb.provenance.combo_changes). */
-  combo_changes?: ComboChanges | null
+  /** What the run did at each combination (scidb.provenance.run_outcomes). */
+  outcomes?: RunOutcomes | null
   /** "What looks odd?": the anomaly findings the run stored. */
   findings?: RunFinding[]
   /** Every run verdict's glyph, label and meaning: the banner's legend. */
@@ -139,28 +141,23 @@ export interface NotProduced {
   locations: Record<string, string>[]
 }
 
-export interface ChangeGroup {
-  reason: 'new_data' | 'included_again' | 'excluded' | 'gone'
+/** One outcome's tile (scidb `run_outcomes.KINDS`, in its order). */
+export interface OutcomeTile {
+  outcome: string
+  group: string
   label: string
-  count: number
-  compact: string[]
-  locations: Record<string, string>[]
-  truncated: boolean
+  glyph: string
+  tone: string
+  meaning: string
+  /** null for "not in this run": only the table of locations can count it. */
+  count: number | null
+  /** False: the run is from before this was stored, so 0 means "unknown". */
+  recorded: boolean
 }
 
-export interface VariableChanges {
-  variable: string
-  headline: string
-  before: number
-  after: number
-  added: ChangeGroup[]
-  removed: ChangeGroup[]
-}
-
-export interface ComboChanges {
-  run_id: string
-  compared_to: { run_id: string; started_at: string | null } | null
-  variables: VariableChanges[]
+export interface RunOutcomes {
+  tiles: OutcomeTile[]
+  column: OutcomeColumn
 }
 
 export interface RunFinding {
@@ -335,6 +332,31 @@ export function startedText(startedAt: string | null): string {
 /** `startedText` to the minute, for a Runs card. */
 export function startedMinute(startedAt: string | null): string {
   return startedAt ? startedText(startedAt).slice(0, 16) : ''
+}
+
+/** The Diff's title: the newest run, or the picked one by its time. */
+export function diffTitle(startedAt: string | null, latest: boolean): string {
+  return latest ? 'The Diff: Latest Run' : `The Diff: Run of ${startedMinute(startedAt)}`
+}
+
+/** One line of the run's settings, and whether it is worth a line: what was
+ *  left at its default shares one. `non_default` (scidb) decides. */
+export function settingLines(s: RunSettings): { shown: string[]; atDefault: string[] } {
+  const shown: string[] = []
+  if (s.locations) shown.push(`locations = ${locationsText(s.locations)}`)
+  if (s.where) shown.push(`where = ${s.where}`)
+  const said = new Set(['locations', 'where', 'level', ...Object.keys(s.constants)])
+  for (const line of s.non_default) {
+    const [name, ...rest] = line.split('=')
+    if (!said.has(name)) shown.push(`${name} = ${rest.join('=')}`)
+  }
+  const changed = new Set(s.non_default.map(l => l.split('=')[0]))
+  const atDefault = [
+    s.locations ? '' : 'locations = every location',
+    s.where ? '' : 'where = none',
+    ...(['on_error', 'skip_computed', 'save'] as const).map(k => (changed.has(k) || s[k] == null ? '' : `${k} = ${s[k]}`)),
+  ].filter(Boolean)
+  return { shown, atDefault }
 }
 
 /** The `locations=` selection in words. */

@@ -68,7 +68,6 @@ ALLOWED: dict[str, str] = {
     "scidb/src/scidb/inspect/api.py": "status totals (labelled), structure, audit",
     "scidb/src/scidb/inspect/report.py": HISTORY,
     "scidb/src/scidb/project/verify.py": HISTORY,
-    "scidb/src/scidb/provenance/combo_changes.py": HISTORY,
     "scidb/src/scidb/provenance/findings.py": HISTORY,
     "scidb/src/scidb/provenance/run_report.py": HISTORY,
     "scistack-gui/scistack_gui/services/variable_service.py": (

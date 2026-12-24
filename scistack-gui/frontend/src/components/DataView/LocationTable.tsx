@@ -4,8 +4,10 @@
  * view both draw it, from the same reply shape (scidb.provenance.data_view);
  * which cell a row shows is `dataView.ts`.
  *
- * `useLocationRows` holds what the user did to it: the ticked states and the
- * opened rows. `StateFilter` is the legend, which is also the filter row.
+ * `useLocationRows` holds what the user did to it: the states switched on and
+ * the opened rows. `StateFilter` is the legend, whose tiles are the filter.
+ * Beside a run (the step view), the first column says what the run did at each
+ * location, and its outcomes filter the rows too.
  */
 
 import { useEffect, useMemo, useState } from 'react'
@@ -15,81 +17,109 @@ import {
   buildRows,
   cellFor,
   columnHeader,
-  defaultStates,
   filterRows,
   footerTitle,
   inheritedFrom,
-  isDefaultFilter,
   isRollUp,
   legendEntries,
-  type CellState,
+  outcomeFor,
+  runOnlyLocations,
+  stateCounts,
   type Column,
   type DataViewReply,
+  type OutcomeColumn,
   type Row,
   type Step,
 } from './dataView'
 import { stepsText, type Selected } from './CellPane'
 import { styles } from './dataViewStyles'
 import { STATE_COLOR } from './ValuesTable'
+import { OUTCOME_COLOR } from './outcomeColors'
+import Tiles from '../Tiles'
 
 export interface LocationRows {
   rows: Row[]
-  /** The rows the ticked states keep. */
+  /** The rows the switched-on tiles keep. */
   shown: Row[]
   ticked: string[]
-  toggle: (state: CellState) => void
-  /** Show exactly these states; null = the opening filter. */
+  /** Show exactly these states; null = all of them. */
   setStates: React.Dispatch<React.SetStateAction<string[] | null>>
   expanded: Set<string>
   setExpanded: React.Dispatch<React.SetStateAction<Set<string>>>
 }
 
-/** *opening* names the first ticked states; none = the opening filter (every
- *  state but excluded, dataView.defaultStates), known once the legend is. */
+/** The run beside the table: its outcome per location, and those switched on. */
+export interface RunBeside {
+  column: OutcomeColumn
+  on: ReadonlySet<string>
+  /** Whether any outcome is switched off. */
+  filtered: boolean
+}
+
+/** *opening* names the states switched on at first; none = all of them. */
 export function useLocationRows(
   who: string,
   reply: DataViewReply | null,
   columns: Column[],
   opening?: string[],
+  run?: RunBeside | null,
 ): LocationRows {
   const [states, setStates] = useState<string[] | null>(opening?.length ? opening : null)
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
+  const runColumn = run?.column ?? null
   const rows = useMemo(() => (reply ? buildRows(
-    reply.locations,
+    runColumn ? [...reply.locations, ...runOnlyLocations(runColumn, reply.locations, reply.within)] : reply.locations,
     reply.schema_keys,
     i => reply.orders?.[reply.location_orders?.[i] ?? 0],
-  ) : []), [reply])
+  ) : []), [reply, runColumn])
   const allStates = useMemo(() => (reply ? legendEntries(reply).map(e => e.state) : []), [reply])
-  const ticked = useMemo(() => states ?? defaultStates(allStates), [states, allStates])
-  const shown = useMemo(() => filterRows(rows, columns, ticked), [rows, columns, ticked])
-  const changedFilter = ticked.length > 0 && !isDefaultFilter(ticked, allStates)
+  const ticked = useMemo(() => states ?? allStates, [states, allStates])
+  const outcomesOn = run?.on
+  const shown = useMemo(
+    () => filterRows(rows, columns, ticked, runColumn && outcomesOn ? { column: runColumn, on: outcomesOn } : null),
+    [rows, columns, ticked, runColumn, outcomesOn],
+  )
+  const changedFilter = ticked.length < allStates.length || Boolean(run?.filtered)
   // A filter the user (or a chip) chose opens every row it kept, so the bad
-  // locations are in view. The opening filter leaves rows as they are.
+  // locations are in view. With everything on, rows stay as they are.
   useEffect(() => { if (changedFilter) setExpanded(new Set(allRowIds(shown))) }, [changedFilter, shown])
   useEffect(() => {
-    if (reply) console.info(`[${who}] filter: ${ticked.join(', ') || '(none: every row)'}${states === null ? ' (opening default)' : ''}; ${allRowIds(shown).length} of ${allRowIds(rows).length} row(s) shown`)
-  }, [who, reply, ticked, states, shown, rows])
-  const toggle = (state: CellState) => setStates(prev => {
-    const cur = prev ?? defaultStates(allStates)
-    return cur.includes(state) ? cur.filter(s => s !== state) : [...cur, state]
-  })
-  return { rows, shown, ticked, toggle, setStates, expanded, setExpanded }
+    if (reply) console.info(`[${who}] filter: ${ticked.length === allStates.length ? 'every state' : ticked.join(', ') || 'no state'}; ${allRowIds(shown).length} of ${allRowIds(rows).length} row(s) shown`)
+  }, [who, reply, ticked, allStates, shown, rows])
+  return { rows, shown, ticked, setStates, expanded, setExpanded }
 }
 
-/** The legend is the filter row: every state, its meaning on hover. */
-export function StateFilter({ reply, table }: { reply: DataViewReply; table: LocationRows }) {
+/** Every state as a tile: how many locations are in it, its meaning on hover. */
+export function StateFilter({ reply, table, who }: { reply: DataViewReply; table: LocationRows; who: string }) {
+  const counts = useMemo(() => stateCounts(table.rows, reply.columns), [table.rows, reply])
   return (
-    <>
-      {legendEntries(reply).map(e => (
-        <button
-          key={e.state}
-          type="button"
-          style={{ ...styles.filter, ...(table.ticked.includes(e.state) ? styles.filterOn : {}) }}
-          onClick={() => table.toggle(e.state)}
-          title={`${e.meaning} Click to show or hide these.`}
-        ><span style={{ color: STATE_COLOR[e.state] }}>{e.glyph}</span> {e.label}</button>
-      ))}
-    </>
+    <Tiles
+      who={who}
+      testid="state-tiles"
+      tiles={legendEntries(reply).map(e => ({ ...e, id: e.state, count: counts[e.state] ?? 0, color: STATE_COLOR[e.state] }))}
+      on={new Set(table.ticked)}
+      onChange={on => table.setStates([...on])}
+    />
+  )
+}
+
+/** What the run did at one row's location. Dimmed when it is the outcome of a
+ *  coarser place, or the worst of what is under the row. */
+function OutcomeCellView({ run, row }: { run: OutcomeColumn; row: Row }) {
+  const cell = outcomeFor(run, row.path)
+  const own = run.keys.length === row.path.length
+  return (
+    <td style={styles.outcomeCell} title={cell?.detail ?? 'This run was not asked to cover this location.'}
+      data-outcome={cell?.state ?? 'not_in_run'}>
+      {cell
+        ? (
+          <span style={own ? undefined : styles.rollUp}>
+            <span style={{ color: OUTCOME_COLOR[cell.tone], fontWeight: 700 }}>{cell.glyph}</span> {cell.label}
+            {cell.note && <span style={styles.keyName}> · {cell.note}</span>}
+          </span>
+        )
+        : <span style={styles.none}>·</span>}
+    </td>
   )
 }
 
@@ -104,6 +134,8 @@ interface Props {
   /** Which headers can be clicked; absent = all, when `onHeader` is given. */
   canClick?: (column: Column) => boolean
   headerHint?: string
+  /** The run beside it: a first column with its outcome at each location. */
+  run?: OutcomeColumn | null
   /** One variable focused: its header is written in full. */
   only?: boolean
   /** The present / expected row. The step view leaves it out: its status
@@ -112,7 +144,7 @@ interface Props {
 }
 
 export default function LocationTable({
-  columns, table, selected, onSelect, onMenu, onHeader, canClick, headerHint = '', only = false, footer = false,
+  columns, table, selected, onSelect, onMenu, onHeader, canClick, headerHint = '', only = false, footer = false, run = null,
 }: Props) {
   const renderRow = (row: Row): JSX.Element[] => {
     const open = table.expanded.has(row.id)
@@ -129,6 +161,7 @@ export default function LocationTable({
           ) : <span style={styles.twistySpace} />}
           <span style={styles.keyName}>{row.key}</span> {row.value}
         </td>
+        {run && <OutcomeCellView run={run} row={row} />}
         {columns.map(col => {
           const cell = cellFor(col, row.path)
           // A coarser variable on a finer row (subject-level on a trial):
@@ -176,6 +209,7 @@ export default function LocationTable({
         <thead>
           <tr>
             <th style={styles.locHead}>Location</th>
+            {run && <th style={{ ...styles.locHead, minWidth: 120 }} title="What the run shown above did here. The other columns say how things stand now.">This run</th>}
             {columns.map(col => {
               const canFocus = Boolean(onHeader) && (canClick?.(col) ?? true)
               return (

@@ -82,8 +82,7 @@ counts, `data_kind` from `sciduckdb.describe_data_kind`, and `variants`: the
 variant cards holding this run's records, each with its V-number `label` from
 `variant_cards.card_label` and the `selection` the Data popup filters by),
 exclusions, marks, attention items that need no data, `not_produced` (failed
-and no-data locations by reason, at most 20 each), `combo_changes` (`scidb.provenance.combo_changes`, see
-`pipeline-status.md`), the stored findings, and `verdict_legend`.
+and no-data locations by reason, at most 20 each), `outcomes` ("The Diff", below), the stored findings, and `verdict_legend`.
 
 **Run verdict** (`RunSummary.verdict`: ok / partial / failed / nothing_ran /
 stopped / cancelled): its glyph, label and one-line meaning are
@@ -143,16 +142,51 @@ per (invocation, type, location) the report takes the record with the newest
 therefore keeps describing its own records. Both timestamps are local-clock
 ISO strings from the same process.
 
+## The Diff: one outcome per combination (`scidb.provenance.run_outcomes`)
+
+*2026-12-23, `.claude/plan-the-diff.md`. Tests: `scidb/tests/test_run_outcomes.py`.*
+
+`run_outcomes.KINDS` owns the 13 outcomes: order, group (Worked / Didn't run /
+Went wrong), label, glyph, tone (the GUI's colour family) and meaning. The
+report's `outcomes` is `{tiles, column}`; `column` is keyed by location like a
+Data popup column, so the same row rules apply.
+
+| Outcome | Read from |
+|---|---|
+| New result, Same result, Worked but look | the run's records in the graph; a stored finding makes it "look" |
+| Your code, Returned value, Setup, SciStack error | `failed` rows; `blame` of the run's failure notes |
+| Not saved | `not_saved` rows (and every result of a draft) |
+| Up to date, Missing data, Excluded, Not reached | `up_to_date`, `no_data` + `missing_input`, `excluded`, `not_reached` rows |
+| Not in this run | nothing stored: the GUI counts the table's rows without an outcome |
+
+* **What never reached the loop is stored** (`outcomes.LEFT_OUT`):
+  `foreach_prepare` hands the combinations it dropped, with the exclusion's
+  reason or the input's name, to `Narrowing.leave_out`; `RunRecorder.finish`
+  writes them in one insert. An exclusion finer than the step is an
+  `excluded_row`: a mark on the combination that did run ("1 excluded").
+* **These rows are history.** `outcomes.latest_outcomes` reads only `failed`,
+  `no_data` and `not_saved`; were `excluded` read as status, an exclusion
+  lifted since would hide the failure under it.
+* **Counts are combinations** and add up to `RunSummary.total`, plus Missing
+  data found before the loop and Excluded, which never started. A mismatch is
+  a WARN (`[run_outcomes]`), and the summary's count wins.
+* **Runs from before** lack `notes["left_out_recorded"]`: those tiles have
+  `recorded: false` and show "?".
+* **Exclusions the run did not apply** are not shown as applied: when the call
+  names every key's values itself, exclusions are not consulted, and the
+  combination has the outcome it really had.
+
+It replaced "Changed since the previous run" (`combo_changes`, deleted) and
+"Inclusions and exclusions".
+
 ## Limits
 
-* Already-up-to-date combinations are counted, not listed: the run did not
-  touch them. The report says so in `notes`.
-* Excluded and not-selected combinations are not rows; exclusions are listed
-  with reasons, without a per-exclusion count.
+* `run_report_data` has no rows for up-to-date, excluded or not-selected
+  combinations: the run did not touch them. `outcomes` has all but the last.
 * A run that saved nothing has no inputs or outputs to describe.
 * A combination whose inputs have no record is left out before the loop
-  (prepare), so it is not in `total` and is not a "no data" row. "No data"
-  counts only combinations the loop reached and found nothing for.
+  (prepare), so it is not in `total` and is not a "no data" row. The Diff's
+  "Missing data" counts both.
 * Exclusion times are stored as local wall time (an aware datetime bound to a
   TIMESTAMP column); `_override_time_utc` converts them to compare with the
   run's UTC start.
@@ -177,12 +211,12 @@ ISO strings from the same process.
 ### The step view (2026-12-23, `.claude/plan-step-view.md`)
 
 A panel below the canvas (`components/StepView/`), one step at a time. It
-replaced the run report window and the Failures window. Two boxes, never mixed:
+replaced the run report window and the Failures window. Two boxes:
 
 | Box | Shows | Source |
 |---|---|---|
-| **Last run** (`LastRun.tsx`) | what one stored run did: its verdict and counts, failures and missing input data by reason (`not_produced`), what looks odd, what changed since the previous run, its inputs, outputs and settings; a picker for older runs | `run_report` parts `list`, `summary`, `data` |
-| **Now** (`StepNow.tsx`) | the database at this moment: the step's verdict, then its inputs and outputs side by side at every location the tab covers | `data_view` part `step` (`scidb.provenance.data_view.step_view`) |
+| **The Diff: Latest Run** (`LastRun.tsx`; an older run: "Run of <time>") | what one stored run did: its verdict and counts, one tile per possible outcome, failures and missing input data by reason (`not_produced`), what looks odd, its inputs, outputs and settings; a picker for older runs | `run_report` parts `list`, `summary`, `data` |
+| **Now** (`StepNow.tsx`) | the database at this moment: the step's verdict, then its inputs and outputs side by side at every location the tab covers; the first column, "This run", is The Diff's | `data_view` part `step` (`scidb.provenance.data_view.step_view`) |
 
 * **The report never says how the step stands today.** Until 2026-12-23 it
   carried `status.run_verdict`, so editing a function made an old run's report
@@ -193,9 +227,20 @@ replaced the run report window and the Failures window. Two boxes, never mixed:
   answers both. Which call sites are a node's own is only known to a build.
   A step that is not on the open canvas is judged over every use of the
   function, and the box says so.
-* **Order and producers:** `pipelineTreeCore.stepsInOrder` (arrows and Steps
-  tab) and `inputSource` (a click on an input's heading) follow variables,
-  glue, merge and submodule nodes.
+* **Order and producers:** the arrows walk `pipelineTreeCore.pathThrough`: the
+  clicked step's ancestors, itself and its descendants, in the order of
+  `stepsInOrder` (which the Steps tab uses for the whole canvas): a branch is
+  finished before the next starts, ties by canvas position. Only a click (on a
+  node, a card, the menu) starts a path (`StepViewContext.pathNode`); the
+  arrows and an input's heading (`inputSource`) move along it. A step reached
+  outside the path starts its own. Both follow variables, glue, merge and
+  submodule nodes.
+* **Tiles** (`components/Tiles.tsx`: The Diff, Now, and the Data popup). Dull
+  at 0, filled = on, dashed = off, everything on at first, one button for
+  Hide all / Show all. A row shows when one of its outcomes in the run AND one
+  of its states today are on (`dataView.filterRows`); nothing on shows no row.
+  A row has a state per column, so switching one state off hides only the rows
+  that have no other. To see one kind: Hide all, then its tile.
 * **Tracebacks are in memory only** (`NodeFailuresContext`), so they show for
   a node's latest run while the page is open; an older run shows its stored
   reasons and locations.

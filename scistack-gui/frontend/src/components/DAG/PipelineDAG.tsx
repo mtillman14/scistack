@@ -146,7 +146,7 @@ export default function PipelineDAG() {
   const { setSelectedItem: setSidebarSelectedItem } = useSidebarSelection()
   const { currentScope, breadcrumb, descend, graphVersion, bumpGraph, getDirtyPatch } = useScope()
   const { requestPlan } = usePlanRun()
-  const { openStep } = useStepView()
+  const { openStep, view: stepView } = useStepView()
   const { clipboard, setClipboard } = useClipboard()
   const isFirstLoad = useRef(true)
   // Last mouse position over the canvas (screen coords) — Cmd/Ctrl+V has
@@ -524,6 +524,11 @@ export default function PipelineDAG() {
     if (opensSidebarPanel(node.type)) {
       setSelectedNode(node)
       setSidebarSelectedItem(null)
+      // While the step view is open it follows every click on a step, also on
+      // the one it already shows: its path starts again from there.
+      if (stepView === 'step' && node.type === 'functionNode') {
+        openStep({ nodeId: node.id, functionName: String((node.data as { label?: unknown }).label ?? '') }, 'canvas')
+      }
     } else {
       // Not a bug by itself (port nodes have no panel), but a node kind that
       // was meant to have one and is missing from SIDEBAR_NODE_TYPES shows up
@@ -531,7 +536,7 @@ export default function PipelineDAG() {
       console.debug(`[sidebar] ${node.type ?? '(no type)'} node ${node.id} has no settings panel; selection cleared`)
       setSelectedNode(null)
     }
-  }, [setSelectedNode, setSidebarSelectedItem])
+  }, [setSelectedNode, setSidebarSelectedItem, stepView, openStep])
 
   const onPaneClick = useCallback(() => {
     setSelectedNode(null)

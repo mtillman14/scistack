@@ -59,6 +59,20 @@ NO_DATA = "no_data"
 #: :func:`record_not_saved`. Read as "failed" by the step status.
 NOT_SAVED = "not_saved"
 OUTCOMES = (FAILED, NO_DATA, NOT_SAVED)
+#: Combinations a run left out before its loop, or never got to (2026-12-23).
+#: What ONE run did, read by its report (``scidb.provenance.run_outcomes``)
+#: and never by a step's status: an exclusion lifted since, or an input saved
+#: since, would otherwise explain a location with yesterday's reason.
+EXCLUDED = "excluded"
+MISSING_INPUT = "missing_input"
+NOT_REACHED = "not_reached"
+#: A row left out of a combination that did run (an excluded trial of a step
+#: that runs per subject). At the row's own, finer location.
+EXCLUDED_ROW = "excluded_row"
+#: Already up to date, so not run. The graph cannot say which locations: a
+#: step that reads files is one call covering all of them.
+UP_TO_DATE = "up_to_date"
+LEFT_OUT = (EXCLUDED, MISSING_INPUT, NOT_REACHED, EXCLUDED_ROW, UP_TO_DATE)
 #: An anomaly finding on a saved record (``scidb.provenance.findings``, the
 #: owner of those rows). Not an outcome of a missing location: every reader
 #: here leaves them out.
@@ -178,15 +192,7 @@ def record_outcomes(
     if not rows:
         Log.debug(f"[outcomes] {function_name}: {len(events)} event(s), none at a schema location")
         return 0
-    cols = ["function_name", "output_types", *schema_keys, "outcome", "blame", "probable", "reason", "recorded_at", "run_id"]
-    col_sql = ", ".join('"' + c.replace('"', '""') + '"' for c in cols)
-    one = "(" + ", ".join("?" for _ in cols) + ")"
-    for i in range(0, len(rows), _CHUNK):
-        chunk = rows[i:i + _CHUNK]
-        db._duck.execute(
-            f"INSERT INTO {TABLE} ({col_sql}) VALUES " + ", ".join(one for _ in chunk),
-            [v for row in chunk for v in row],
-        )
+    _insert(db, schema_keys, rows)
     n_failed = sum(1 for r in rows if r[len(schema_keys) + 2] == FAILED)
     Log.info(
         f"[outcomes] {function_name} -> {output_types}: stored {len(rows)} location(s) "
@@ -225,6 +231,55 @@ def record_not_saved(
         ])
     if not rows:
         return 0
+    _insert(db, schema_keys, rows)
+    Log.info(
+        f"[outcomes] {function_name}: stored {len(rows)} not-saved location(s) "
+        f"in {(time.perf_counter() - t0) * 1000:.1f} ms"
+    )
+    return len(rows)
+
+
+def record_left_out(
+    db: "DatabaseManager",
+    function_name: str,
+    output_types: list[str],
+    left_out: "list[tuple[str, dict, str]]",
+    run_id: str | None = None,
+) -> int:
+    """Store what one run left out: ``(outcome, location, reason)`` each, the
+    outcome one of :data:`LEFT_OUT`. Returns the rows written."""
+    from collections import Counter
+
+    if not left_out:
+        return 0
+    if getattr(db, "read_only", False):
+        Log.debug(f"[outcomes] {function_name}: read-only database; {len(left_out)} left-out row(s) not stored")
+        return 0
+    t0 = time.perf_counter()
+    schema_keys = list(db.dataset_schema_keys)
+    at = datetime.now(timezone.utc).replace(tzinfo=None)
+    rows = []
+    for outcome, location, reason in left_out:
+        keys = {k: schema_str(location[k]) for k in schema_keys if location.get(k) is not None}
+        if keys:
+            rows.append([
+                function_name, list(output_types), *[keys.get(k) for k in schema_keys],
+                outcome, None, None, str(reason or "")[:2000], at, run_id,
+            ])
+    _insert(db, schema_keys, rows)
+    by_outcome = dict(Counter(outcome for outcome, _loc, _r in left_out))
+    by_reason = Counter(r for outcome, _loc, r in left_out if outcome == MISSING_INPUT).most_common(5)
+    Log.info(
+        f"[outcomes] {function_name}: stored {len(rows)} left-out location(s) {by_outcome}"
+        + (f", missing input: {dict(by_reason)}" if by_reason else "")
+        + f" in {(time.perf_counter() - t0) * 1000:.1f} ms"
+    )
+    return len(rows)
+
+
+def _insert(db: "DatabaseManager", schema_keys: list[str], rows: list[list]) -> None:
+    """Rows of ``function_name, output_types, *keys, outcome, blame, probable,
+    reason, recorded_at, run_id``."""
     cols = ["function_name", "output_types", *schema_keys, "outcome", "blame", "probable", "reason", "recorded_at", "run_id"]
     col_sql = ", ".join('"' + c.replace('"', '""') + '"' for c in cols)
     one = "(" + ", ".join("?" for _ in cols) + ")"
@@ -234,11 +289,6 @@ def record_not_saved(
             f"INSERT INTO {TABLE} ({col_sql}) VALUES " + ", ".join(one for _ in chunk),
             [v for row in chunk for v in row],
         )
-    Log.info(
-        f"[outcomes] {function_name}: stored {len(rows)} not-saved location(s) "
-        f"in {(time.perf_counter() - t0) * 1000:.1f} ms"
-    )
-    return len(rows)
 
 
 def other_site_runs(duck, function_name: str, call_ids, input_types: "dict | None") -> list[str]:
@@ -293,7 +343,7 @@ def latest_outcomes(
                 ORDER BY recorded_at DESC, rowid DESC
             ) AS rn
             FROM {TABLE}
-            WHERE list_contains(output_types, ?) AND outcome <> '{FINDING}'
+            WHERE list_contains(output_types, ?) AND outcome IN {OUTCOMES}
               AND recorded_at > ? AND NOT coalesce(list_contains(?, run_id), false)
         ) WHERE rn = 1
         """,

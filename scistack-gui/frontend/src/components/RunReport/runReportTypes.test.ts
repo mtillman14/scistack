@@ -17,8 +17,7 @@ import {
   startedMinute,
   type RunReport,
   type RunReportData,
-  type RunSummary,
-} from './runReportTypes.js'
+  type RunSummary, diffTitle, settingLines } from './runReportTypes.js'
 
 function summary(over: Partial<RunSummary> = {}): RunSummary {
   return {
@@ -170,4 +169,21 @@ test("a run's start, stored in UTC, shows in the viewer's time", () => {
     if (tz === undefined) delete process.env.TZ
     else process.env.TZ = tz
   }
+})
+
+test('settings at their default share a line; the rest get their own', () => {
+  const settings = {
+    function_versions: [], run_options: [], constants: { cutoff: ['20'] }, declared_names: {}, path_inputs: {}, selectors: {},
+    where: null, locations: null, on_error: 'stop', skip_computed: true, save: true,
+    non_default: ['on_error=stop', 'cutoff=20'],
+  }
+  assert.deepEqual(settingLines(settings), {
+    shown: ['on_error = stop'],
+    atDefault: ['locations = every location', 'where = none', 'skip_computed = true', 'save = true'],
+  })
+})
+
+test('the diff is titled by its run', () => {
+  assert.equal(diffTitle('2026-12-21T14:05:00Z', true), 'The Diff: Latest Run')
+  assert.match(diffTitle('2026-12-21T14:05:00Z', false), /^The Diff: Run of 2026-12-2\d \d\d:05$/)
 })

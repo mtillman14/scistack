@@ -110,6 +110,10 @@ def _json_cell(value: Any) -> Any:
 def column_previews(db, variable: str, frame: pd.DataFrame, data_columns: list[str]) -> list[ColumnPreview]:
     """Each data column's stored type, loaded types and samples over *frame*."""
     stored = _stored_types(db, variable)
+    # The loader names the column of a single value after its variable; it is
+    # stored as "value".
+    if "value" in stored:
+        stored.setdefault(variable, stored["value"])
     return [_column_preview(c, frame[c], stored.get(c, "(not stored)")) for c in data_columns]
 
 

@@ -17,11 +17,10 @@ The canvas colour follows this verdict too: `function-node-colour.md`.
 | Question | Surface | Owner |
 |---|---|---|
 | Did that step / run work? | node reason chip and coverage bar, the step view's "Now", Activity Bar Steps tab | `scidb.provenance.status.step_status` |
-| What did one run do? | the step view's "Last run", the run summary (`run-report.md`) | `scidb.provenance.run_report` |
+| What did one run do, at each combination? | the step view's "The Diff", the run summary (`run-report.md`) | `scidb.provenance.run_report`, `run_outcomes` |
 | Why not, and where? | a reason → the data view filtered to those states | same |
 | What data do I have? | the data view (▦ Data), one column per variable; footer `present/expected` (expected = planned locations minus excluded); the rows are the locations the shown columns have cells at, in every view (`data_view._row_locations`, one rule): the full view lists every variable's planned locations at any depth, so "Expand all" shows every key's status as a focused view does, and focused on one variable it lists only that variable's locations (until 2026-12-08 the full view listed only `_schema` rows non-NULL at every key, so session-level data had no row: `.claude/plan-data-view-full-rows.md`). Variables in different planning groups: a variable whose keys have no values in a group plans nothing there (`·`); one planned in a group it is not part of reads ○ / ↓ there, rolled up on the group's row, where **Exclude <var> only…** marks the whole group ⊘ and uncounted (no new rule: the footer and step verdict read the same planned locations); a coarser variable on a finer row (subject-level on a trial row) shows its own cell DIMMED (`dataView.inheritedFrom`, the one owner; the tooltip and pane say where it is saved), since the data view has no iteration and the value is not saved per trial (2026-12-08); a column is listed at the keys its records are SAVED at (`status.saved_keys`: the step's level, or deeper for `distribute`, e.g. run per session, a row per trial); status plans those saved locations by THE rule (`status._at_saved_keys`, under each run location the step saved at), so a trial other data has but the output lacks is ∅ missing; its footer counts those cells (10 saved trials, trial 11 in RawEMG -> 10/11; excluded -> 10/10) and heads its column "status", with a "Data type:" line (`sciduckdb.describe_data_kind`, e.g. "dict of vectors") and a variant picker (`data_view._variant_choice`: the asked variant, else the one current variant, else all pooled; "Run report ▸" opens that variant's newest run) — see [data-view-variant-picker.md](data-view-variant-picker.md) | `scidb.provenance.data_view.data_view` |
 | What is the value here / what made it? | data view cell → right pane | `inspect.preview` + `data_view.cell_detail` |
-| What did this run add or remove, and why? | the step view, "Changed since the previous run" | `scidb.provenance.combo_changes` |
 | Does anything look wrong? | ⚠ warning state, the step view, "What looks odd?" | `scidb.provenance.findings` |
 | What is left out, why, since when? | ⊘ cells, tree "Exclusions (N)" | `scidb.store.exclusions` |
 | Is any of my data from old code? | variable chip "N outdated variants", Clean up outdated… | `inspect.variant_cards.variant_outdated` / `outdated_cleanup` |
@@ -240,26 +239,6 @@ rows (`latest_outcomes`, the run report's outcome rows). A record's findings
 are those of the newest run that wrote any for it. Direct saves get none and
 read "not checked".
 
-## Changed schema key combinations (`scidb.provenance.combo_changes`)
-
-Replaced "What's new?" (`whats_new`, deleted) on 2026-12-02 (user decision:
-neutral, added AND removed, with why). Each run is compared with the
-**previous recorded run of the same function** (`previous_run`; the report's
-run picker reaches older ones). Per output, a run *covers* the locations
-where the function has a record whose first `_record_save` is at or before
-the run's end (start + duration + 1 s, UTC converted to the save clock's
-local time), minus those excluded when it started. So a run that skipped
-up-to-date locations still covers them.
-
-- Added: `new_data`, or `included_again` (excluded when the previous run
-  started, not now).
-- Removed: `excluded` (grouped by the exclusion's reason), else `gone`.
-
-Exclusions as of a run's start: `exclusions.governing_exclusions(as_of=)`
-(the matching rules' owner; the overrides table is append-only), with the
-step's variables as scopes. Locations are written compactly by
-`inventory.describe_locations`, so ten trials read `trial=11–20`.
-
 ## Try (`scidb.run.try_step`)
 
 `for_each(save=False)` inside `run_summary.recording_suppressed()`: no
@@ -319,17 +298,17 @@ The data view is limited to the asking tab's key scope (`tab-scope.md`).
   Player e2e journey J1 broke on both (2026-12-08;
   `test_best_player_journeys.games_missed_per_player`).
 - UI simplification (2026-11-21, `.claude/plan-ui-simplification.md`):
-  - The filter row IS the legend: every state from the reply's `states`,
+  - The filter row IS the legend (`Tiles`, `run-report.md`, 2026-12-23):
+    every state from the reply's `states` with its number of locations,
     tooltip `meanings` (`status.MEANINGS`, the one owner;
     `dataView.legendEntries`). ＋ new stays its own state (the node chip and
     its click-through use it).
-  - The view opens with every state ticked **except excluded** (user
-    decision 2026-12-08; `dataView.defaultStates`, `HIDDEN_BY_DEFAULT`), so
-    excluded locations stay out of sight until ticked. Clicking a state
-    toggles it. A chip's click-through still opens with only its own
-    states; a request with no states (`[]`) gets the opening filter. Only a
-    filter that differs from the opening one auto-expands every kept row.
-    A leaf row is kept when any column's cell there has a ticked state.
+  - The view opens with every state on, excluded too (user decision
+    2026-12-23; from 2026-12-08 excluded started hidden). A chip's
+    click-through still opens with only its own states; a request with no
+    states (`[]`) opens with all. Only a filter that leaves something out
+    auto-expands every kept row. A leaf row is kept when any column's cell
+    there has a state that is on; nothing on keeps no row.
   - One word in the cell pane: Exclude here… / Exclude V only… (Include
     again… / Include V again… on ⊘). "Mark missing / present as expected"
     are API presets (Python, MATLAB), not GUI buttons.
@@ -358,7 +337,8 @@ The data view is limited to the asking tab's key scope (`tab-scope.md`).
 | scidb | `[status] <fn> call_id=…: ✅ Succeeded · … (needs_running=…)` and `[timing] step_status(<fn>)` |
 | scidb | `[scidb] schema exclusions: removed N excluded combo(s) …; by scope {…}` |
 | scidb | `[findings] N saved record(s): M finding(s) {…}`, `[findings] <fn>: stored N finding(s) for run …` |
-| scidb | `[combo_changes] run=… vs run=…: <headline> added={…} removed={…}` |
+| scidb | `[run_outcomes] run=… fn=…: new_result=12 … total=16 in … ms`; `[outcomes] <fn>: stored N left-out location(s) {…}, missing input: {…}` |
+| browser | `[StepView] path through …`, `[StepView diff] tiles on: …`, `[StepView] filter: …; N of M row(s) shown` |
 | scidb | `[outdated] <var>: N of M variant(s) outdated` |
 | GUI | `[step_status] N verdict(s), F failed, in … ms (slowest …)` |
 | GUI | `[data_view] part=… in … ms`; `[run_thread] Try: save off, nothing recorded` |

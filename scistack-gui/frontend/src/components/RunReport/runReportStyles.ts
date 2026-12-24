@@ -1,4 +1,4 @@
-/** The look of the step view's "Last run" and run summary (dark, like the canvas). */
+/** The look of the step view's "The Diff" and run summary (dark, like the canvas). */
 
 import type { CSSProperties } from 'react'
 import { styles as shared } from '../Expectation/expectationStyles'
@@ -27,18 +27,11 @@ export const styles: Record<string, CSSProperties> = {
   bannerGlyph: { fontSize: 18, lineHeight: 1, fontWeight: 700 },
   bannerLabel: { fontSize: 14, fontWeight: 700 },
   bannerInfo: { fontSize: 12, opacity: 0.7 },
-  // "Changed schema key combinations".
-  changeHeadline: { fontSize: 13, fontWeight: 700, color: '#7dd3fc' },
-  added: { color: '#8ef0a8', margin: '2px 0', wordBreak: 'break-word' },
-  removed: { color: '#ffb38a', margin: '2px 0', wordBreak: 'break-word' },
-  // Inputs and outputs.
-  kindBadge: {
-    display: 'inline-block', fontSize: 10, padding: '0 6px', borderRadius: 8,
-    background: '#2a2a4a', color: '#bbb', textTransform: 'uppercase', letterSpacing: 0.4,
-  },
-  outName: { fontFamily: 'monospace', fontSize: 13 },
-  shapeLine: { color: '#aaa', fontSize: 11, fontFamily: 'monospace', marginLeft: 4 },
-  variantRow: { display: 'flex', alignItems: 'center', gap: 8, marginTop: 3 },
+  diffTitle: { fontWeight: 700, fontSize: 13, color: '#9aa0ff' },
+  // Inputs, outputs and settings: one aligned line per item.
+  details: { borderCollapse: 'collapse', marginTop: 4, fontSize: 12 },
+  cell: { padding: '3px 14px 3px 0', verticalAlign: 'top', borderBottom: '1px solid #2a2a4a' },
+  mono: { fontFamily: 'monospace', wordBreak: 'break-word' },
   variantId: { fontFamily: 'monospace', fontSize: 12, color: '#c4b5fd' },
   section: { marginTop: 12 },
   sectionTitle: {
@@ -54,14 +47,7 @@ export const styles: Record<string, CSSProperties> = {
   // pre-line: the zero-combinations item is a headline and one bullet per line.
   attnProblem: { color: '#f0c040', margin: '2px 0', wordBreak: 'break-word', whiteSpace: 'pre-line' },
   attnNote: { color: '#bbb', margin: '2px 0', wordBreak: 'break-word' },
-  ok: { color: '#6be16b' },
-  warnText: { color: '#f0c040' },
-  kv: { display: 'grid', gridTemplateColumns: '190px 1fr', gap: 8, margin: '2px 0' },
-  k: { color: '#aaa' },
-  v: { wordBreak: 'break-word' },
-  card: { margin: '4px 0', padding: '4px 8px', borderLeft: '2px solid #3a3a5a' },
   variant: { color: '#aaa', fontSize: 11, fontFamily: 'monospace', wordBreak: 'break-word' },
-  profile: { marginTop: 2, fontSize: 11 },
   varLink: {
     background: 'transparent',
     border: 'none',
@@ -92,5 +78,4 @@ export const styles: Record<string, CSSProperties> = {
     fontSize: 11,
     whiteSpace: 'pre',
   },
-  empty: { margin: '16px 0', color: '#ccc' },
 }

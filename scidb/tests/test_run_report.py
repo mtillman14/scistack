@@ -223,7 +223,7 @@ class TestSummaryPart:
         edited.__name__ = "rep_scale"
         for_each(edited, {"signal": RepRaw, "gain": RepGain, "factor": 3}, [RepOut], **_grid())
         after = run_report(db, run_id).to_dict()
-        for part in ("summary", "not_produced", "combo_changes", "findings", "inputs", "settings"):
+        for part in ("summary", "not_produced", "outcomes", "findings", "inputs", "settings"):
             assert after[part] == before[part], part
         assert "verdict" not in after
 

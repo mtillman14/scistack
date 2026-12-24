@@ -54,6 +54,14 @@ def test_types_counts_and_samples(db):
     assert score.loaded_types == {"float": 2}
 
 
+def test_a_single_value_has_the_type_it_is_stored_as(db):
+    """Regression (2026-12-23): its column is named after the variable and
+    stored as "value", so its type read "(not stored)"."""
+    Scalar.save(np.arange(3.0), db=db, subject="A", bout=1)
+    (only,) = Inspector(db).preview(Scalar).columns
+    assert (only.name, only.stored_type) == ("Scalar", "DOUBLE[]")
+
+
 def test_a_column_with_no_values_says_so(db):
     blank = _column(Inspector(db).preview(Sheet), "blank")
     assert blank.stored_type == "(all blank)"

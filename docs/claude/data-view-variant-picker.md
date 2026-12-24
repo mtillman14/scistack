@@ -31,7 +31,7 @@ A variant picker appears only when the view is **focused on one variable**
 The GUI's state (`DataViewPopup`'s `variant`) mirrors that:
 `undefined` = let scidb pick (rule 2/3), `{}` = pooled, else a card's
 `selection`. Entry points that pass a variant:
-The step view's Last run (an output's variant button) passes the run's selection.
+The step view's The Diff (an output's "Open ▸") passes the run's selection.
 Every other entry passes none. Focusing another variable (a column header,
 "◂ All variables") resets it to `undefined`.
 

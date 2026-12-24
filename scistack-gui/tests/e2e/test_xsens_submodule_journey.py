@@ -160,7 +160,7 @@ def preview_knee(page, server, variable: str, subject: str, trial: str) -> list[
     rows = page.get_by_test_id("data-preview-rows")
     rows.wait_for()
     table = rows.evaluate(
-        """t => ({head: [...t.querySelectorAll('thead th')].map(th => th.innerText.trim()),
+        """t => ({head: [...t.querySelectorAll('thead th')].map(th => th.dataset.column),
                   body: [...t.querySelectorAll('tbody tr')].map(tr =>
                           [...tr.querySelectorAll('td')].map(td => td.innerText.trim()))})"""
     )

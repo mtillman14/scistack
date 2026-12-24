@@ -113,6 +113,8 @@ export interface DataViewReply {
   /** The tab's key scope the view was limited to, in words ("task = 6MWT");
    *  '' = every location. Written by scidb (`store.key_scope.describe`). */
   within_text?: string
+  /** The same as values per key. */
+  within?: Record<string, string[]> | null
   /** Focused on one variable: its variants and the one shown. */
   variant?: VariantChoice | null
   /** Focused on one variable: its values with each row's state. */
@@ -295,37 +297,89 @@ export function isRollUp(column: Column, path: Step[]): boolean {
   return cellFor(column, path) !== null
 }
 
-/** States the filter row leaves unticked when the view opens: an excluded
- *  location is one the user chose to leave out, so it stays out of sight
- *  until asked for (user decision 2026-12-08). */
-export const HIDDEN_BY_DEFAULT: readonly CellState[] = ['excluded']
-
-/** The states ticked when the view opens with no filter of its own: every
- *  state the reply knows (its legend), less {@link HIDDEN_BY_DEFAULT}. */
-export function defaultStates(all: readonly CellState[]): CellState[] {
-  return all.filter(s => !HIDDEN_BY_DEFAULT.includes(s))
+/** What the run did at each location: scidb `run_outcomes`, one run's column.
+ *  `outcomes` lists all of a location's, the worst one first (`state`). */
+export interface OutcomeCell {
+  state: string
+  glyph: string
+  label: string
+  tone: string
+  detail: string
+  /** "1 excluded": rows left out of a combination that did run. */
+  note: string
+  rank: number
+  outcomes: string[]
 }
 
-/** Whether *states* is the opening filter (same states, any order). A
- *  filter the user changed opens every row it kept; the opening one does not. */
-export function isDefaultFilter(states: readonly string[], all: readonly CellState[]): boolean {
-  const d = new Set<string>(defaultStates(all))
-  return states.length === d.size && states.every(s => d.has(s))
+export interface OutcomeColumn {
+  keys: string[]
+  cells: Record<string, OutcomeCell>
 }
 
-/** Rows (and their parents) where any of *columns* has one of *states*;
- *  every row when *states* is empty. */
-export function filterRows(rows: Row[], columns: Column[], states: string[]): Row[] {
-  if (states.length === 0) return rows
+/** The outcome of a location the run was not asked to cover. */
+export const NOT_IN_RUN = 'not_in_run'
+
+/** The outcome a row shows: its own, the coarser location's it lies under, or
+ *  the worst of what is under it (`cellFor`'s three cases). */
+export function outcomeFor(run: OutcomeColumn, path: Step[]): OutcomeCell | null {
+  const loc = Object.fromEntries(path)
+  if (run.keys.every(k => k in loc)) return run.cells[locationKey(loc, run.keys)] ?? null
+  const prefix = path.filter(([k]) => run.keys.includes(k))
+  if (prefix.length === 0 && path.length > 0) return null
+  let worst: OutcomeCell | null = null
+  for (const [key, cell] of Object.entries(run.cells)) {
+    const at = parseKey(key)
+    if (prefix.every(([k, v]) => at[k] === v) && (worst === null || cell.rank > worst.rank)) worst = cell
+  }
+  return worst
+}
+
+/** The run's locations that *locations* lacks, inside the tab's key scope: a
+ *  run made in another tab may have covered more. */
+export function runOnlyLocations(run: OutcomeColumn, locations: string[], within?: Record<string, string[]> | null): string[] {
+  const known = new Set(locations.map(l => locationKey(parseKey(l), run.keys)))
+  return Object.keys(run.cells).filter(key => {
+    const at = parseKey(key)
+    return key !== '' && !known.has(key) && Object.entries(within ?? {}).every(([k, values]) => at[k] === undefined || values.includes(at[k]))
+  })
+}
+
+function leaves(rows: Row[]): Row[] {
+  return rows.flatMap(r => (r.children.length ? leaves(r.children) : [r]))
+}
+
+/** Per state, how many of the lowest rows have a cell in it. */
+export function stateCounts(rows: Row[], columns: Column[]): Record<string, number> {
+  const out: Record<string, number> = {}
+  for (const row of leaves(rows)) {
+    for (const s of new Set(columns.map(c => cellFor(c, row.path)?.state))) if (s) out[s] = (out[s] ?? 0) + 1
+  }
+  return out
+}
+
+/** How many of the lowest rows the run did not cover. */
+export function notInRun(rows: Row[], run: OutcomeColumn): number {
+  return leaves(rows).filter(r => outcomeFor(run, r.path) === null).length
+}
+
+/** Rows (and their parents) where any of *columns* has one of *states*, and,
+ *  beside a run, whose outcome there is one of *run.on*. Nothing switched on
+ *  keeps no row. */
+export function filterRows(
+  rows: Row[], columns: Column[], states: readonly string[],
+  run?: { column: OutcomeColumn; on: ReadonlySet<string> } | null,
+): Row[] {
   const wanted = new Set(states)
+  const passes = (row: Row): boolean => {
+    const cells = columns.map(c => cellFor(c, row.path)).filter(c => c !== null)
+    // A place only the run knows has no state of its own.
+    if (cells.length ? !cells.some(c => wanted.has(c!.state)) : wanted.size === 0) return false
+    return !run || (outcomeFor(run.column, row.path)?.outcomes ?? [NOT_IN_RUN]).some(o => run.on.has(o))
+  }
   const keep = (row: Row): Row | null => {
+    if (row.children.length === 0) return passes(row) ? row : null
     const children = row.children.map(keep).filter((r): r is Row => r !== null)
-    const own = columns.some(c => {
-      const cell = cellFor(c, row.path)
-      return cell !== null && wanted.has(cell.state) && row.children.length === 0
-    })
-    if (!own && children.length === 0) return null
-    return { ...row, children }
+    return children.length ? { ...row, children } : null
   }
   return rows.map(keep).filter((r): r is Row => r !== null)
 }

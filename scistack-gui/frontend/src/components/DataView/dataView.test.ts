@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildRows, deletePlanText, cellFor, defaultStates, isDefaultFilter, inheritedFrom, isRollUp, plotAtCell, plotAtLabel, columnHeader, dataKindText, dataKindTitle, filterRows, footerTitle, legendEntries, locationKey, parseKey, sortTableRows, searchTableRows, filterTableRows, tableCellText, type Column, type TableRow } from './dataView.js'
+import { buildRows, deletePlanText, cellFor, inheritedFrom, isRollUp, plotAtCell, plotAtLabel, columnHeader, dataKindText, dataKindTitle, filterRows, notInRun, outcomeFor, runOnlyLocations, stateCounts, footerTitle, legendEntries, locationKey, parseKey, sortTableRows, searchTableRows, filterTableRows, tableCellText, type Column, type OutcomeCell, type OutcomeColumn, type TableRow } from './dataView.js'
 
 const KEYS = ['subject', 'trial']
 
@@ -42,24 +42,57 @@ test('filtering keeps the bad leaves and their parents', () => {
   const kept = filterRows(rows, [c], ['failed'])
   assert.deepEqual(kept.map(r => r.value), ['1'])
   assert.deepEqual(kept[0].children.map(r => r.value), ['2'])
-  assert.equal(filterRows(rows, [c], []).length, 2)
+  // Regression: nothing switched on used to show every row; "Hide all" hides them.
+  assert.deepEqual(filterRows(rows, [c], []), [])
 })
 
-test('the view opens with every state ticked but excluded, so excluded rows are hidden', () => {
-  const all = ['present', 'warning', 'outdated', 'failed', 'missing', 'excluded'] as const
-  const ticked = defaultStates([...all])
-  assert.deepEqual(ticked, ['present', 'warning', 'outdated', 'failed', 'missing'])
-  assert.equal(isDefaultFilter([...ticked].reverse(), [...all]), true)
-  assert.equal(isDefaultFilter(['failed'], [...all]), false)
-  assert.equal(isDefaultFilter([...ticked, 'excluded'], [...all]), false)
+const RANK: Record<string, number> = { new_result: 4, up_to_date: 2, user_code: 20 }
+function ran(keys: string[], cells: Record<string, string[]>): OutcomeColumn {
+  return {
+    keys,
+    cells: Object.fromEntries(Object.entries(cells).map(([k, outcomes]) => [k, {
+      state: outcomes[0], glyph: '', label: '', tone: '', detail: '', note: '', rank: RANK[outcomes[0]] ?? 1, outcomes,
+    } as OutcomeCell])),
+  }
+}
 
+test('a row shows when an outcome of the run AND a state of today are both on', () => {
   const rows = buildRows(['subject=1|trial=1', 'subject=1|trial=2', 'subject=2|trial=1'], KEYS)
   const c = column('Filt', KEYS, {
-    'subject=1|trial=1': 'present', 'subject=1|trial=2': 'excluded', 'subject=2|trial=1': 'excluded',
+    'subject=1|trial=1': 'present', 'subject=1|trial=2': 'failed', 'subject=2|trial=1': 'present',
   })
-  const kept = filterRows(rows, [c], ticked)
-  assert.deepEqual(kept.map(r => r.value), ['1'])
-  assert.deepEqual(kept[0].children.map(r => r.value), ['1'])
+  const run = ran(KEYS, { 'subject=1|trial=1': ['new_result'], 'subject=1|trial=2': ['user_code', 'new_result'] })
+  const kept = (on: string[], states: string[]) =>
+    filterRows(rows, [c], states, { column: run, on: new Set(on) }).flatMap(r => r.children.map(l => l.id)).length
+  assert.equal(kept(['new_result', 'user_code', 'not_in_run'], ['present', 'failed']), 3)
+  assert.equal(kept(['user_code'], ['present', 'failed']), 1)
+  assert.equal(kept(['user_code'], ['present']), 0)
+  assert.equal(kept(['new_result'], ['failed']), 1, 'a location with two outcomes answers to both')
+  assert.equal(kept(['not_in_run'], ['present', 'failed']), 1)
+  assert.equal(kept([], ['present', 'failed']), 0)
+  assert.equal(notInRun(rows, run), 1)
+})
+
+test('the run column follows the row: its own, a coarser one, or the worst below', () => {
+  const run = ran(KEYS, { 'subject=1|trial=1': ['new_result'], 'subject=1|trial=2': ['user_code'] })
+  assert.equal(outcomeFor(run, [['subject', '1'], ['trial', '1']])?.state, 'new_result')
+  assert.equal(outcomeFor(run, [['subject', '1']])?.state, 'user_code')
+  assert.equal(outcomeFor(run, [['subject', '2']]), null)
+  assert.equal(outcomeFor(ran(['subject'], { 'subject=1': ['up_to_date'] }), [['subject', '1'], ['trial', '7']])?.state, 'up_to_date')
+})
+
+test('places only the run knows are added, inside the tab scope', () => {
+  const run = ran(KEYS, { 'subject=1|trial=1': ['new_result'], 'subject=1|trial=9': ['new_result'], 'subject=3|trial=1': ['new_result'] })
+  assert.deepEqual(runOnlyLocations(run, ['subject=1|trial=1'], { subject: ['1'] }), ['subject=1|trial=9'])
+  // A step per subject over rows per trial: the subject is already there.
+  assert.deepEqual(runOnlyLocations(ran(['subject'], { 'subject=1': ['new_result'] }), ['subject=1|trial=1']), [])
+})
+
+test('a state counts the locations that have it in any column', () => {
+  const rows = buildRows(['subject=1|trial=1', 'subject=1|trial=2'], KEYS)
+  const a = column('A', KEYS, { 'subject=1|trial=1': 'present', 'subject=1|trial=2': 'present' })
+  const b = column('B', KEYS, { 'subject=1|trial=1': 'failed', 'subject=1|trial=2': 'present' })
+  assert.deepEqual(stateCounts(rows, [a, b]), { present: 2, failed: 1 })
 })
 
 test('focused on one variable the column says "status"; otherwise its variable', () => {

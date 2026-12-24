@@ -2,7 +2,7 @@
  * What failed in a run, one card per reason: the exception, how many combos,
  * which ones, and the traceback with the user's frames shown and
  * SciStack/library frames collapsed. Clicking a frame opens the file at that
- * line (VS Code) or shows the path. Drawn in the step view's "Last run"; the
+ * line (VS Code) or shows the path. Drawn in the step view's "The Diff"; the
  * tracebacks are only in memory (NodeFailuresContext), so an older run shows
  * its reasons from the database instead. See docs/claude/error-surfacing.md.
  */

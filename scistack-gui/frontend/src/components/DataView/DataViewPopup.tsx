@@ -194,7 +194,7 @@ export default function DataViewPopup({ request, onClose }: { request: DataViewR
           )}
           <span style={styles.title}>▦ {title}</span>
           <div style={styles.filters}>
-            {reply && <StateFilter reply={reply} table={locations} />}
+            {reply && <StateFilter reply={reply} table={locations} who="DataView" />}
           </div>
           {!table && (
             <>

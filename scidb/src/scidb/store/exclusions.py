@@ -641,20 +641,21 @@ def below_level(exclusion: Exclusion, level) -> bool:
     return not set(exclusion.override.keys) <= set(level)
 
 
-def excluded_below_level(db, variable: str, locations: list[dict], level) -> list[bool]:
-    """Per location of *variable*: does a step running per *level* leave its
-    row out? The run (:func:`drop_rows_below_level`) and the prediction of what
+def excluded_below_level(db, variable: str, locations: list[dict], level) -> list[Exclusion | None]:
+    """Per location of *variable*: the exclusion that makes a step running per
+    *level* leave its row out, or None. The run (:func:`drop_rows_below_level`) and the prediction of what
     a run would read (``provenance.query``) both ask this."""
     found = governing_exclusions(
         locations, list(db.dataset_schema_keys), db, outputs=[variable]
     )
-    return [e is not None and below_level(e, level) for e in found]
+    return [e if e is not None and below_level(e, level) else None for e in found]
 
 
-def drop_rows_below_level(db, frame, variable: str, level, *, context: str = ""):
+def drop_rows_below_level(db, frame, variable: str, level, *, context: str = "", left_out: "list | None" = None):
     """*frame* (records of *variable*, a column per schema key) without the rows
     whose location is excluded below *level* (:func:`below_level`). Asked once
-    per distinct location."""
+    per distinct location. *left_out* collects ``(location, Exclusion)`` for
+    each location dropped."""
     from scidb.model.log import Log
     from scidb.store.schema_values import schema_str
 
@@ -667,12 +668,11 @@ def drop_rows_below_level(db, frame, variable: str, level, *, context: str = "")
         for row in frame[keys].itertuples(index=False, name=None)
     ]
     distinct = list(dict.fromkeys(places))
-    left_out = excluded_below_level(
-        db, variable,
-        [{k: v for k, v in zip(keys, p, strict=True) if v is not None} for p in distinct],
-        level,
-    )
-    out = {p for p, gone in zip(distinct, left_out, strict=True) if gone}
+    places_of = [{k: v for k, v in zip(keys, p, strict=True) if v is not None} for p in distinct]
+    found = excluded_below_level(db, variable, places_of, level)
+    out = {p for p, e in zip(distinct, found, strict=True) if e is not None}
+    if left_out is not None:
+        left_out += [(at, e) for at, e in zip(places_of, found, strict=True) if e is not None]
     if not out:
         return frame
     keep = [p not in out for p in places]
@@ -770,6 +770,7 @@ def filter_excluded_combos(
     *,
     outputs=(),
     inputs=None,
+    left_out: "list | None" = None,
 ) -> list[dict]:
     """Remove excluded combos from the list (``for_each``'s consumer of
     :func:`exclusion_status`, which owns the matching rules).
@@ -782,12 +783,15 @@ def filter_excluded_combos(
         db: DatabaseManager.
         outputs, inputs: The variables the step writes and reads
             (:func:`governing_exclusions`).
+        left_out: Collects ``(combo, Exclusion)`` for each one removed.
 
     Returns:
         Filtered list with excluded combos removed.
     """
     found = governing_exclusions(combos, schema_keys_order, db, outputs=outputs, inputs=inputs)
     result = [c for c, ex in zip(combos, found) if ex is None]
+    if left_out is not None:
+        left_out += [(c, ex) for c, ex in zip(combos, found) if ex is not None]
 
     removed = len(combos) - len(result)
     if removed > 0:

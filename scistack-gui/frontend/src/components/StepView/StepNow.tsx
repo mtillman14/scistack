@@ -16,8 +16,8 @@ import { inputSource, type GraphPayload } from '../../sidePanel/pipelineTreeCore
 import { LatestOnly } from '../DAG/latestOnly'
 import { statesForReason, type StepVerdict } from '../DAG/stepVerdict'
 import CellPane, { type Selected } from '../DataView/CellPane'
-import LocationTable, { StateFilter, useLocationRows } from '../DataView/LocationTable'
-import type { Column, DataViewReply } from '../DataView/dataView'
+import LocationTable, { StateFilter, useLocationRows, type RunBeside } from '../DataView/LocationTable'
+import { notInRun, type Column, type DataViewReply } from '../DataView/dataView'
 import { styles } from '../DataView/dataViewStyles'
 import { openDataView } from '../DataView/openDataView'
 
@@ -29,17 +29,24 @@ interface Props {
   node: Node | null
   graph: GraphPayload
   onGoTo: (nodeId: string) => void
+  /** The run The Diff shows: a column here, whose outcomes filter the rows. */
+  run: RunBeside | null
+  /** How many of the table's locations that run did not cover. */
+  onNotInRun: (n: number | null) => void
 }
 
 /** Mounted once per step (its parent keys it). */
-export default function StepNow({ functionName, node, graph, onGoTo }: Props) {
+export default function StepNow({ functionName, node, graph, onGoTo, run, onNotInRun }: Props) {
   const data = node?.data as { verdict?: StepVerdict; judged_as?: Record<string, unknown> } | undefined
   const [reply, setReply] = useState<StepReply | null>(null)
   const [error, setError] = useState('')
   const [selected, setSelected] = useState<Selected | null>(null)
   const [source, setSource] = useState('')
   const columns = useMemo(() => reply?.columns ?? [], [reply])
-  const table = useLocationRows('StepView', reply, columns)
+  const table = useLocationRows('StepView', reply, columns, undefined, run)
+  const runColumn = run?.column
+  const missed = useMemo(() => (reply && runColumn ? notInRun(table.rows, runColumn) : null), [reply, table.rows, runColumn])
+  useEffect(() => { onNotInRun(missed) }, [missed, onNotInRun])
 
   // A canvas refresh re-sends the node; only a changed question asks again.
   const question = JSON.stringify([functionName, node?.id ?? null, data?.judged_as ?? null])
@@ -103,7 +110,10 @@ export default function StepNow({ functionName, node, graph, onGoTo }: Props) {
             <div key={i}>
               <button type="button" style={styles.linkBtn} data-testid="step-now-reason"
                 title="Show only these locations below"
-                onClick={() => table.setStates(statesForReason(r.kind))}
+                onClick={() => {
+                  const states = statesForReason(r.kind)
+                  table.setStates(states.length ? states : null)
+                }}
               >{r.text}</button>
             </div>
           ))}
@@ -113,7 +123,7 @@ export default function StepNow({ functionName, node, graph, onGoTo }: Props) {
         {reply && reply.within_text && (
           <span data-testid="step-within">Within: <b>{reply.within_text}</b></span>
         )}
-        {reply && <StateFilter reply={reply} table={table} />}
+        {reply && <StateFilter reply={reply} table={table} who="StepView now" />}
         {reply && (
           <button type="button" style={styles.linkBtn}
             title="Open the Data view on these variables at every location, whatever this tab is limited to"
@@ -130,6 +140,7 @@ export default function StepNow({ functionName, node, graph, onGoTo }: Props) {
             <LocationTable
               columns={columns}
               table={table}
+              run={runColumn}
               selected={selected}
               onSelect={setSelected}
               onHeader={openHeader}

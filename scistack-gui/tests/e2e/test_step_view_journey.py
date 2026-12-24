@@ -2,8 +2,8 @@
 
 Two steps: ``sv_double`` (SvRaw -> SvMid) and ``sv_check`` (SvMid -> SvOut),
 which raises at subject 3. The user opens a step, reads what its last run did
-and how it stands now, walks to its neighbours, and sees the view open by
-itself after a run.
+(The Diff) and how it stands now, filters the table by both, walks the path
+through the step they clicked, and sees the view open by itself after a run.
 """
 
 from __future__ import annotations
@@ -95,6 +95,60 @@ def _cells(page, variable: str) -> list[str]:
     return [cells.nth(i).get_attribute("data-state") for i in range(cells.count())]
 
 
+def _outcomes(page) -> list[str]:
+    cells = page.locator('[data-testid="step-now"] td[data-outcome]')
+    return [cells.nth(i).get_attribute("data-outcome") for i in range(cells.count())]
+
+
+def _tile(page, which: str, tile: str):
+    return page.get_by_test_id(which).locator(f'[data-tile="{tile}"]')
+
+
+def test_the_diff_tiles_filter_the_table(page, server):
+    open_canvas(page, server)
+    _open(page, "sv_check")
+    assert _cells(page, "SvOut") == ["present", "present", "failed"]
+    assert page.get_by_test_id("diff-title").inner_text() == "The Diff: Latest Run"
+    # Every outcome has its tile, 0 or not, and all start on.
+    tiles = page.get_by_test_id("diff-tiles").locator("[data-tile]")
+    counts = {tiles.nth(i).get_attribute("data-tile"): tiles.nth(i).get_attribute("data-count") for i in range(tiles.count())}
+    assert len(counts) == 13 and counts["new_result"] == "2" and counts["user_code"] == "1", counts
+    assert {v for k, v in counts.items() if k not in ("new_result", "user_code")} == {"0"}, counts
+    assert all(tiles.nth(i).get_attribute("aria-pressed") == "true" for i in range(tiles.count()))
+    assert _outcomes(page) == ["new_result", "new_result", "user_code"]
+    # Only the failure: hide all, then its tile.
+    page.get_by_test_id("diff-tiles-all").click()
+    page.get_by_text("No location matches the filter.").wait_for(timeout=STEP_TIMEOUT_MS)
+    assert _outcomes(page) == []
+    _tile(page, "diff-tiles", "user_code").click()
+    assert _outcomes(page) == ["user_code"]
+    screenshot(page, server, "step_view_only_failures")
+    # Today's states filter the same rows: a row needs one of its own on.
+    page.get_by_test_id("state-tiles-all").click()
+    assert _outcomes(page) == []
+    _tile(page, "state-tiles", "failed").click()
+    assert _outcomes(page) == ["user_code"]
+    page.get_by_test_id("state-tiles-all").click()
+    page.get_by_test_id("state-tiles-all").click()
+    page.get_by_test_id("diff-tiles-all").click()  # some are on: hides all
+    page.get_by_test_id("diff-tiles-all").click()
+    assert len(_outcomes(page)) == 3
+    # What it read, wrote and was set to: one aligned line each.
+    page.get_by_text("Inputs, outputs and settings of this run").click()
+    assert "SvMid" in page.get_by_test_id("run-report-input").inner_text()
+    assert "SvOut" in page.get_by_test_id("run-report-output").inner_text()
+    assert "at default" in page.get_by_test_id("run-report-defaults").inner_text()
+    page.get_by_test_id("run-report-defaults").scroll_into_view_if_needed()
+    screenshot(page, server, "step_view_details")
+    # An input's name opens its data: one table, named and typed columns.
+    page.get_by_test_id("run-report-input").get_by_role("button", name="SvMid").click()
+    head = page.locator('th[data-column="SvMid"]')
+    head.wait_for(timeout=STEP_TIMEOUT_MS)
+    assert head.inner_text().split("\n") == ["SvMid", "DOUBLE[]"]
+    screenshot(page, server, "data_preview_one_table")
+    assert page.smoke_errors == [], page.smoke_errors
+
+
 def test_last_run_and_now_side_by_side_and_walking_the_pipeline(page, server):
     open_canvas(page, server)
     _open(page, "sv_check")
@@ -116,13 +170,16 @@ def test_last_run_and_now_side_by_side_and_walking_the_pipeline(page, server):
     # An input no step made says so.
     page.get_by_test_id("step-now").locator("th", has_text="SvRaw").click()
     assert "saved by hand" in page.get_by_test_id("step-input-source").inner_text()
-    # The arrow goes on in pipeline order, and a click on the canvas is followed.
+    # The arrows walk the path of the step that was opened; a click on the
+    # canvas starts the path through the clicked one.
+    assert page.get_by_test_id("step-path").inner_text() == "1 of 2 in the path through sv_check"
     assert page.get_by_test_id("step-prev").is_disabled()
     page.get_by_test_id("step-next").click()
     _name(page, "sv_check")
     fit_view(page)  # the arrow centred sv_check; the other node may be out of sight
     node(page, "function", "sv_double").click()
     _name(page, "sv_double")
+    assert page.get_by_test_id("step-path").inner_text() == "1 of 2 in the path through sv_double"
     assert page.smoke_errors == [], page.smoke_errors
 
 

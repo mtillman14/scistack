@@ -61,6 +61,7 @@ from scifor import output_column_name as _output_column_name
 from scifor import schema_types as _scifor_schema_types
 from scifor.distribute import distribute_option, distribute_target_name, row_order_warning
 from scifor.foreach import bind_path_inputs
+from scifor.locations import LocationFilter
 from scifor.foreach import resolve_distribute_target as _scifor_resolve_distribute_target
 from scifor.foreach import resolve_pathinput_discovery as _scifor_resolve_pathinput_discovery
 from scifor.project.root import project_root as current_project_root
@@ -114,6 +115,7 @@ from scidb.provenance.save import constant_bindings
 from scidb.provenance.save import pathinput_edge_rid
 from scidb.provenance.graph import compute_pathinput_record_id
 from scidb.store.database import get_database
+from scidb.provenance.outcomes import EXCLUDED, EXCLUDED_ROW, MISSING_INPUT
 from scidb.store.exclusions import filter_excluded_combos
 _PLACEHOLDER_RE = re.compile(r"\{([^{}]+)\}")
 _VARIANT_TOKEN = "variant"
@@ -1058,6 +1060,7 @@ def _existing_combos(
     discovered_combos: "list | None" = None,
     disk_filled_keys: "frozenset | set" = frozenset(),
     narrowing: "_narrowing.Narrowing",
+    locations: "LocationFilter | None" = None,
 ) -> "list[dict] | None":
     """Prepare stage: the combos to run, restricted to schema combinations that
     exist in the database and not excluded — or None when the iterables were
@@ -1154,13 +1157,18 @@ def _existing_combos(
         if all_combos is not None:
             _before = len(all_combos)
             _examples = all_combos[: _narrowing.SHOWN_MAX]
+            _excluded: list = []
             all_combos = filter_excluded_combos(
                 all_combos,
                 _exclusion_db.dataset_schema_keys,
                 _exclusion_db,
                 outputs=_output_variables(outputs),
                 inputs=_input_variables(_with_merged_tables(inputs)),
+                left_out=_excluded,
             )
+            for _combo, _why in _excluded:
+                if locations is None or locations.matches(_combo):
+                    narrowing.leave_out(EXCLUDED, _combo, _why.reason)
             _after = len(all_combos)
             narrowing.step(_narrowing.EXCLUSIONS, _before, _after, combos=_examples)
             if _before != _after:
@@ -1245,7 +1253,7 @@ def _with_merged_tables(inputs: "dict | None") -> dict:
     return out
 
 
-def _drop_excluded_rows(fn_name: str, inputs: dict, loaded: dict, db, level) -> dict:
+def _drop_excluded_rows(fn_name: str, inputs: dict, loaded: dict, db, level, left_out: "list | None" = None) -> dict:
     """*loaded* without the rows excluded below the run's level (a trial, for a
     step that runs per subject). What is excluded AT the level is the combo
     filter's (Step 9.5). A ``Fixed`` input is left alone, as in
@@ -1276,7 +1284,7 @@ def _drop_excluded_rows(fn_name: str, inputs: dict, loaded: dict, db, level) -> 
         name = type_name(spec) if isinstance(value, pd.DataFrame) else None
         if name is None:
             return value
-        return drop_rows_below_level(db, value, name, level, context=f"{fn_name} {label}")
+        return drop_rows_below_level(db, value, name, level, context=f"{fn_name} {label}", left_out=left_out)
 
     return {
         param: narrowed(inputs.get(param), value, f"input '{param}'")
@@ -1433,6 +1441,7 @@ def _load_all_inputs(
     locations=None,
     level=(),
     schema_keys=(),
+    narrowing=None,
 ):
     """Prepare stage: bulk-load every input into a DataFrame (with
     ``__record_id`` / ``__branch_params``), narrow them to ``locations``, resolve
@@ -1442,9 +1451,15 @@ def _load_all_inputs(
     """
     # Step 10: Load all inputs into DataFrames (with __record_id and __branch_params)
     Log.debug(f"loading {len(inputs)} input(s) into DataFrames")
+    excluded_rows: list = []
     unnarrowed = _drop_excluded_rows(
-        fn_name, inputs, _convert_inputs(inputs, db, where), db, level
+        fn_name, inputs, _convert_inputs(inputs, db, where), db, level, excluded_rows
     )
+    if narrowing is not None:
+        # Two inputs saved at one excluded trial leave it out once.
+        rows = {tuple(sorted(at.items())): e.reason for at, e in excluded_rows}
+        for at, why in rows.items():
+            narrowing.leave_out(EXCLUDED_ROW, dict(at), why)
     # Before anything reads the record ids: every call's Selection, its lineage
     # and the skip gate all derive from these rows, so the three cannot disagree
     # about what a selection left out. schema_str because a date key loads with
@@ -2753,6 +2768,68 @@ def _expand_combos(
     )
 
 
+def _leave_out_missing_inputs(
+    narrowing, inputs: dict, loaded: dict, level, full_combos: list, base_combos: "list | None",
+    metadata_iterables: dict, db, locations: "LocationFilter", where,
+) -> None:
+    """Note each combination that was asked for and has no call because an
+    input has no data there, naming the input (the run report's "Missing
+    data"). *base_combos* None: every key's values came from the call, whose
+    product also holds places that do not exist; only existing ones count."""
+    level = list(level)
+    if not level or db is None:
+        return
+
+    def at(combo) -> tuple:
+        return tuple(location_text(combo.get(k)) for k in level)
+
+    ran = {at(c) for c in full_combos}
+    if base_combos is None:
+        asked = {k: {location_text(v) for v in metadata_iterables.get(k) or ()} for k in level}
+        base_combos = [
+            dict(zip(level, place)) for place in db.distinct_schema_combinations(level)
+            if all(v in asked[k] for k, v in zip(level, place))
+        ]
+    missing = {at(c): c for c in base_combos if at(c) not in ran and locations.matches(c)}
+    if not missing:
+        return
+    have: list = []  # (variable, its keys among the level, the places it has)
+    for param, spec in inputs.items():
+        for name, frame in _loaded_tables(spec, loaded.get(param)):
+            keys = [k for k in level if k in frame.columns and frame[k].notna().any()]
+            places = {
+                tuple(location_text(v) for v in row)
+                for row in frame[keys].drop_duplicates().itertuples(index=False, name=None)
+            } if len(frame) else set()
+            have.append((name, keys, places))
+    rule = " that passes the data filter" if where is not None else ""
+    for combo in missing.values():
+        lacking = [
+            name for name, keys, places in have
+            if tuple(location_text(combo.get(k)) for k in keys) not in places
+        ]
+        narrowing.leave_out(
+            MISSING_INPUT, {k: combo.get(k) for k in level},
+            f"No {' or '.join(dict.fromkeys(lacking)) or 'input data'} here{rule}",
+        )
+
+
+def _loaded_tables(spec, value) -> "list[tuple[str, Any]]":
+    """``(variable, frame)`` for each table of one loaded input that varies by
+    location (a ``Fixed`` input reads the one place it names)."""
+    import pandas as pd
+
+    from scidb.model.input_spec import type_name
+
+    if isinstance(value, _scifor.Merge) and isinstance(getattr(spec, "tables", None), tuple):
+        return [t for s, v in zip(spec.tables, value.tables) for t in _loaded_tables(s, v)]
+    if isinstance(value, _scifor.ColumnSelection):
+        value = value.data
+    if not isinstance(value, pd.DataFrame):
+        return []
+    return [(type_name(spec) or "input data", value)]
+
+
 def _for_each_prepare(
     *,
     fn: Callable,
@@ -2966,6 +3043,7 @@ def _for_each_prepare(
         discovered_combos=_discovered_combos,
         disk_filled_keys=_disk_filled,
         narrowing=narrowing,
+        locations=LocationFilter.of(selection.locations),
     )
 
     # Bulk-load every input (+ glue fusion on the loaded tables).
@@ -2978,6 +3056,7 @@ def _for_each_prepare(
         selection.locations,
         level=level,
         schema_keys=dataset_schema_keys_of(resolved_db or db),
+        narrowing=narrowing,
     )
     per_combo_glue = glue_fusion.per_combo
 
@@ -3010,6 +3089,12 @@ def _for_each_prepare(
         selection_axes=selection_axes,
     )
 
+    _leave_out_missing_inputs(
+        narrowing, to_load, loaded_inputs, level, full_combos,
+        all_combos if all_combos is not None else _discovered_combos,
+        metadata_iterables, resolved_db or db or database_or_none(),
+        LocationFilter.of(selection.locations), where,
+    )
     if not full_combos:
         base_combos = all_combos if all_combos is not None else _discovered_combos
         if base_combos is None:
