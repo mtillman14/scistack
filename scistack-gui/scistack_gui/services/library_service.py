@@ -465,14 +465,22 @@ def declare_requirements(db, pipeline_id: str, names: "list[str] | None" = None)
     """Write the library's defaults for the Parameters / PathInputs the
     project lacks (all of them, or just *names*) into the PROJECT's own
     entities file, through the same services the sidebar's "+" uses. A
-    PathInput gets the library's template(s) and no root folder: where the
-    raw files are is the project's to say."""
+    PathInput gets the library's template(s) and a data folder by NAME only
+    (one for all of them, ``{load_alice_data}``): where the raw files are is
+    the project's to say, and until it does a run refuses."""
+    from scifor.project.machine import machine_config, new_root_name
+
+    from scistack_gui.stores import pipeline_store as ps
     from scistack_gui.services.parameter_service import create_parameter
     from scistack_gui.services.path_input_service import create_path_input
 
     check = placement_check(db, pipeline_id)
     wanted = None if names is None else set(names)
     declared, failed = [], []
+    # A name this computer has not mapped: another project's folder for the
+    # same library is not this one's.
+    library = (ps.library_owner(db, pipeline_id) or {}).get("library") or "library"
+    root = "{%s}" % new_root_name(f"{library}_data", machine_config().roots)
     for p in check["missing_parameters"]:
         if wanted is not None and p["name"] not in wanted:
             continue
@@ -485,8 +493,8 @@ def declare_requirements(db, pipeline_id: str, names: "list[str] | None" = None)
             continue
         templates = list(p["default"]) or [""]
         result = create_path_input(
-            p["name"], templates[0], None,
-            [{"template": t, "root_folder": None} for t in templates[1:]] or None,
+            p["name"], templates[0], root,
+            [{"template": t, "root_folder": root} for t in templates[1:]] or None,
         )
         (declared if result.get("ok", True) else failed).append(
             p["name"] if result.get("ok", True) else {"name": p["name"], "error": result.get("error")}
@@ -507,7 +515,7 @@ def declare_requirements(db, pipeline_id: str, names: "list[str] | None" = None)
 def on_placed(db, child_pipeline_id: str) -> dict:
     """Placing a library pipeline declares what the project lacks, by itself
     (E7): Parameters with the library's defaults, PathInputs with its
-    templates and no root. A name the project has is left as it is (D1).
+    templates and a data folder that is only a name yet. A name the project has is left as it is (D1).
     ``{}`` for a pipeline no library owns."""
     from scistack_gui.stores import pipeline_store as ps
 
@@ -614,6 +622,7 @@ def tunables(db, use_id: str) -> dict:
     from scistack_gui.stores import pipeline_store as ps
     from scistack_gui.project import registry
     from scistack_gui.domain.graph_builder import path_input_display
+    from scistack_gui.services.path_input_service import unset_folders
 
     use = _use(db, use_id)
     child = use["child_pipeline_id"]
@@ -642,7 +651,7 @@ def tunables(db, use_id: str) -> dict:
         d = path_input_display(obj) if obj is not None else {"template": None, "root_folder": None}
         root = d.get("root_folder") or None
         path_inputs.append({"name": name, "template": d.get("template"), "root_folder": root,
-                            "needs_root": root is None})
+                            "needs_root": obj is not None and bool(unset_folders(obj))})
     step_values = []
     for sv in _own_step_values(db, child):
         key = f"{sv['label']}.{sv['input']}"
@@ -773,11 +782,11 @@ def resolved_binding_params(params: "dict | None") -> dict:
 
 def missing_roots(db, pipeline_id: str) -> list[str]:
     """D2: the PathInputs a library pipeline in *pipeline_id*'s closure
-    reads that have no root folder here yet (a library carries templates,
+    reads whose data folder is not set here yet (a library carries templates,
     never where one project's files are)."""
     from scistack_gui.stores import pipeline_store as ps
     from scistack_gui.project import registry
-    from scistack_gui.domain.graph_builder import path_input_display
+    from scistack_gui.services.path_input_service import unset_folders
 
     pis = registry.get_path_inputs_registry()
     out = set()
@@ -788,6 +797,6 @@ def missing_roots(db, pipeline_id: str) -> list[str]:
             if meta.get("type") != "pathInputNode":
                 continue
             obj = pis.get(meta.get("label"))
-            if obj is not None and not path_input_display(obj).get("root_folder"):
+            if obj is not None and unset_folders(obj):
                 out.add(meta["label"])
     return sorted(out)

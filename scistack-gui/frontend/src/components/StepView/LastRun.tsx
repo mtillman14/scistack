@@ -431,7 +431,12 @@ function InputRow({ card, data }: { card: InputCard; data: RunReportData | undef
     return (
       <DetailRow side="IN" kind={card.kind} kindLabel={card.kind_label} name={card.param} testid="run-report-input"
         title={values.join('\n')}
-        value={`${values.slice(0, 8).join(', ')}${values.length > 8 ? `, … (+${values.length - 8})` : ''}`}
+        value={card.folders?.length
+          ? <>
+              <div data-testid="run-report-read-from">read from {card.folders.join(', ')}</div>
+              {values.slice(0, 8).join(', ')}
+            </>
+          : `${values.slice(0, 8).join(', ')}${values.length > 8 ? `, … (+${values.length - 8})` : ''}`}
         shape={card.name && card.name !== card.param ? card.name : ''}
       />
     )

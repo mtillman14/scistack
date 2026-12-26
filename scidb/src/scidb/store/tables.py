@@ -896,6 +896,23 @@ _core(
     bundle=BUNDLE_HISTORY, kept="part of the run log: the step name a run was given (for_each(step=...))",
 )
 
+# The real folder each PathInput was read from in a run, as this machine
+# resolved it (``PathInput.data_folder``): the recorded spec holds only the
+# root's name (``{lab_data}``). For the run report; never identity, and nothing
+# judges or skips a run by it. Data in the project folder has no row.
+_core(
+    "_run_path_folder",
+    """
+    CREATE TABLE IF NOT EXISTS _run_path_folder (
+        run_id     VARCHAR NOT NULL,
+        path_input VARCHAR NOT NULL,
+        folder     VARCHAR NOT NULL,
+        PRIMARY KEY (run_id, path_input, folder)
+    )
+    """,
+    bundle=BUNDLE_HISTORY, kept="part of the run log: the folder a run read each PathInput from",
+)
+
 # The key scope a run was in (``scidb.store.key_scope``: a tab stated
 # ``task = ROM``), one row per scoped key; a run in no scope has none. A run
 # replaces older results only inside it (``scidb.provenance.query``,

@@ -410,6 +410,8 @@ async function callFetch(method: string, rawParams: Record<string, unknown>): Pr
     rename_path_input:      { path: (p) => `/api/path-inputs/${encodeURIComponent(p.name as string)}/rename`, method: 'POST', body: true },
     delete_path_input:      { path: (p) => `/api/path-inputs/${encodeURIComponent(p.name as string)}`, method: 'DELETE', body: true },
     deep_copy_path_input:   { path: (p) => `/api/path-inputs/${encodeURIComponent(p.node_id as string)}/deep-copy`, method: 'POST' },
+    get_path_input_folder:  { path: (p) => `/api/path-inputs/${encodeURIComponent(p.name as string)}/folder` },
+    set_path_input_folder:  { path: (p) => `/api/path-inputs/${encodeURIComponent(p.name as string)}/folder`, method: 'PUT', body: true },
     path_input_locations:   { path: (p) => `/api/path-inputs/${encodeURIComponent(p.name as string)}/locations`, method: 'POST', body: true },
     get_entity_editability: { path: (p) => `/api/entities/${encodeURIComponent(p.kind as string)}/${encodeURIComponent(p.name as string)}/editability` },
     delete_entity_plan:     { path: '/api/entities/delete-plan', method: 'POST', body: true },

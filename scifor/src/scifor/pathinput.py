@@ -12,7 +12,7 @@ from typing import Any
 
 from scistacklog import Log
 
-from .project.machine import expand_roots, unresolvable_here
+from .project.machine import expand_roots, path_below, root_name, unresolvable_here
 from .project.root import project_root
 
 #: ``{directory: (mtime_ns, sorted entries)}`` — directory listings shared by
@@ -214,6 +214,28 @@ def split_template_location(template: str) -> "tuple[str, str]":
     cut = next((i for i, s in enumerate(segments) if "{" in s), max(len(segments) - 1, 0))
     location = "/".join([anchor.rstrip("/"), *segments[:cut]]) or "/"
     return location, "/".join(segments[cut:])
+
+
+def place_template(
+    template: str, root_folder: "str | None", project: "Path | str | None"
+) -> "tuple[str, str | None]":
+    """``(template, folder)`` with the location in one place: *folder* is where
+    the files are, or None when that is inside *project*, whose sub-folder then
+    starts the template (``data/{subject}.csv``). An absolute template gives up
+    its leading folders; a ``{name}/...`` root is kept as it is.
+
+    A comparison of text, so an exporter's folders can be placed on another
+    system."""
+    location, rest = split_template_location(template)
+    folder = location or root_folder
+    if not folder:
+        return template, None
+    if root_name(folder) is not None or project is None:
+        return rest, folder
+    inside = path_below(folder, project)
+    if inside is None:
+        return rest, folder
+    return (f"{inside}/{rest}" if inside else rest), None
 
 
 def _expects_file(segment: str) -> bool:
@@ -459,23 +481,6 @@ class PathInput:
         """Where a relative template resolves: the bound root, else
         ``scifor.project.root.project_root()``."""
         return self._project_root if self._project_root is not None else project_root()
-
-    def without_location(self) -> "PathInput":
-        """A copy that keeps WHICH files (name, template shape, aliases,
-        key_regex) and loses WHERE they are on this machine: no
-        ``root_folder``, and an absolute template without its leading
-        placeholder-free folders (:func:`split_template_location`). Identity is
-        the name alone, so nothing it hashes changes. Used by the bundle
-        export's "hide locations" option."""
-        _, rest = split_template_location(self.path_template)
-        return PathInput(
-            rest,
-            name=self.name,
-            root_folder=None,
-            aliases=self.aliases,
-            key_regex=self.key_regex,
-            regex=self.regex,
-        )
 
     def to_key(self) -> str:
         """The IDENTITY of this PathInput: its name, as a JSON string.
@@ -774,6 +779,37 @@ class PathInput:
             )
         return Path(expanded)
 
+    def data_folder(self) -> "str | None":
+        """The folder on this machine the files are looked for in, or None
+        when that is the project folder (or a folder inside it): the usual
+        case, which has no location to state."""
+        located = split_template_location(self.path_template)[0]
+        root_dir = self._root_dir()
+        if located:
+            folder = located
+        elif root_dir is not None:
+            folder = str(root_dir)
+        else:
+            return None
+        if unresolvable_here(folder) is None:
+            path = Path(folder)
+            if path.is_absolute() and path.is_relative_to(self._base_root()):
+                return None
+        return folder
+
+    def folder_text(self) -> str:
+        """Where the files are, as a log line or a message says it: the name
+        and the real folder, ``{lab_data} -> /Volumes/lab/data``."""
+        folder = self.data_folder()
+        if folder is None:
+            return "in the project folder"
+        written = str(self.root_folder) if self.root_folder is not None else ""
+        if root_name(written) is None:
+            return folder
+        if unresolvable_here(written) is not None:
+            return f"{written} -> not set on this computer"
+        return f"{written} -> {folder}"
+
     def _absolutize(self, resolved_path: Path) -> Path:
         """Anchor a substituted template path exactly like the historical
         non-regex resolution: root_folder, else project root, else as-is."""
@@ -1044,6 +1080,35 @@ class PathInput:
                 seen.add(field_name)
                 keys.append(field_name)
         return keys
+
+    def never_matches(self, location: "dict[str, Any]") -> "str | None":
+        """Why no file of this input can be at *location*, whatever is on disk
+        (``"GRpath_6MWT only covers task=6MWT"``), or None when one could be.
+
+        Answered from ``key_regex`` alone, so it holds with the drive
+        unplugged. Careful to say None when unsure: a number is tried with
+        leading zeros too (trial ``1`` is saved from ``001.xlsx``), and an
+        aliased value by each of its spellings.
+        """
+        for key in self.placeholder_keys():
+            value = location.get(key)
+            pattern = self.key_regex.get(key)
+            if value is None or pattern is None:
+                continue
+            text = str(value)
+            spellings = [text, *(
+                s for s, canonical in self._alias_reverse.get(key, {}).items() if canonical == text
+            )]
+            if text.isdigit():
+                spellings += [text.zfill(n) for n in range(len(text) + 1, len(text) + 10)]
+            elif re.fullmatch(r"[-+]?\d*\.\d*", text):
+                continue  # 1.5 may be written 1.50 on disk
+            whole = re.compile(self._key_pattern(key))
+            if any(whole.fullmatch(s) for s in spellings):
+                continue
+            covers = f"{key}={pattern}" if re.fullmatch(r"[\w -]+", pattern) else f"{key} matching {pattern}"
+            return f"{self.name} only covers {covers}"
+        return None
 
     def apply_discovery(
         self,

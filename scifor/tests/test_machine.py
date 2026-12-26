@@ -208,3 +208,75 @@ def test_pathinput_unmapped_root_finds_nothing_and_says_why(machine_file, caplog
            and "not mapped" in r.getMessage()]
     assert len(why) == 1, caplog.text  # said once per PathInput, not per walk
     assert "Raw" in why[0] and str(machine_file) in why[0]
+
+
+def test_set_root_keeps_comments_and_other_roots(machine_file):
+    machine_file.parent.mkdir(parents=True)
+    machine_file.write_text(
+        '# mine\nmachine_id = "abc"\n[roots]\n# the share\nrto = "/mnt/rto"\n\n[other]\nx = 1\n', encoding="utf-8"
+    )
+    machine.set_root("study_data", "/mnt/study/")
+    text = machine_file.read_text(encoding="utf-8")
+    assert "# mine" in text and "# the share" in text and "[other]\nx = 1" in text
+    config = machine.machine_config()
+    assert config.roots == {"rto": "/mnt/rto", "study_data": "/mnt/study"}
+    assert config.machine_id == "abc"
+
+
+def test_set_root_refuses_a_name_another_folder_has(machine_file):
+    _write(machine_file, {"lab": "/mnt/a"})
+    machine.set_root("lab", "/mnt/a/")  # the same folder: nothing to say
+    with pytest.raises(machine.RootTaken, match="/mnt/a"):
+        machine.set_root("lab", "/mnt/b")
+    machine.set_root("lab", "/mnt/b", replace=True)
+    assert machine.machine_config().roots == {"lab": "/mnt/b"}
+
+
+def test_set_root_creates_the_file_and_the_table(machine_file):
+    machine.set_root("lab", "/mnt/a")
+    assert machine.machine_config().roots == {"lab": "/mnt/a"}
+    machine_file.write_text('machine_id = "abc"\n', encoding="utf-8")
+    machine._cache.clear()
+    machine.set_root("lab", "/mnt/b")
+    assert machine.machine_config().roots == {"lab": "/mnt/b"}
+
+
+def test_set_root_leaves_a_broken_file_alone(machine_file):
+    machine_file.parent.mkdir(parents=True)
+    machine_file.write_text("[roots]\nlab = /oops\n", encoding="utf-8")
+    with pytest.raises(ValueError):
+        machine.set_root("study", "/mnt/b")
+    assert machine_file.read_text(encoding="utf-8") == "[roots]\nlab = /oops\n"
+
+
+@pytest.mark.parametrize("folder", ["relative/data", "{lab}/data"])
+def test_set_root_wants_a_full_path(machine_file, folder):
+    _write(machine_file, {"lab": "/mnt/a"})
+    with pytest.raises(ValueError, match="full path"):
+        machine.set_root("study", folder)
+
+
+def test_a_windows_folder_is_written_with_forward_slashes(machine_file):
+    assert machine._written("Y:\\Lab\\Participants\\") == "Y:/Lab/Participants"
+    assert machine._written("Y:\\") == "Y:/"
+    assert machine._written("/") == "/"
+
+
+def test_root_for_names_the_project_and_reuses_a_root(machine_file):
+    _write(machine_file, {"aging_participants": "/mnt/other", "mine": "/mnt/share/Participants"})
+    assert machine.root_for("/mnt/share/Participants/", "Aging") == "mine"
+    assert machine.root_for("/mnt/new/Participants", "Aging") == "aging_participants_2"
+    assert machine.root_for("Y:\\Lab X\\Raw Data", "aging-well") == "aging_well_raw_data"
+
+
+def test_folder_text_names_the_root_and_the_folder(lab_share, tmp_path):
+    from scifor import PathInput
+
+    def text(template="{subject}.csv", root=None):
+        return PathInput(template, name="Raw", root_folder=root).bound_to(tmp_path / "proj").folder_text()
+
+    assert text(root="{lab}/raw") == f"{{lab}}/raw -> {lab_share.as_posix()}/raw"
+    assert text(root="{nas}/raw") == "{nas}/raw -> not set on this computer"
+    assert text() == "in the project folder"
+    assert text(root=str(tmp_path / "proj" / "data")) == "in the project folder"
+    assert text(template="/mnt/x/{subject}.csv") == "/mnt/x"

@@ -13,6 +13,7 @@ import {
   asksAboutValueRules,
   buildImportArgs,
   buildInfoArgs,
+  dataFolderHint,
   formatImportReport,
   keysNeedingAChoice,
   parseCliJson,
@@ -38,6 +39,13 @@ test('import args carry every choice as a CLI flag', () => {
   assert.ok(args.includes('--no-history'));
 });
 
+test('a data folder is described with what is known about it', () => {
+  const root = { name: 'lab', path_inputs: ['A', 'B'], templates: ['a.csv'], was: null, here: null };
+  assert.strictEqual(dataFolderHint(root), 'Used by A, B; the files are not in the bundle.');
+  const known = dataFolderHint({ ...root, was: 'Y:/raw', here: '/mine' });
+  assert.ok(known.includes("exporter's folder: Y:/raw") && known.includes('Already set here: /mine'));
+});
+
 test('a kept schema passes no --schema and history defaults explicitly', () => {
   const args = buildImportArgs({ bundle: 'b', into: 'i', importHistory: true });
   assert.ok(!args.includes('--schema'));
@@ -55,7 +63,7 @@ test('value rules: a flag only when the dialog asked', () => {
 test('same-or-other data is asked only when a value rule would apply', () => {
   const info = {
     path: 'b', package: 'p', schema_keys: ['subject', 'session'], database: null, options: {},
-    sections: {}, has_history: true, has_data: false, path_inputs: [], environment: null,
+    sections: {}, has_history: true, has_data: false, path_inputs: [], roots: [], environment: null,
     value_rule_rows: { _expectation_mark: 2 } as Record<string, number> | null,
   };
   const keys = ['subject', 'session'];

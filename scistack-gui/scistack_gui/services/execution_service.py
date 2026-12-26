@@ -3302,13 +3302,13 @@ def run_pipeline(
 
     from scistack_gui.services.library_service import missing_roots
 
-    # D2: a library's PathInputs carry templates, never a root folder; say
-    # which one needs the recipient's root instead of reading nothing.
+    # D2: a library's PathInputs carry templates, never where the files are;
+    # say which one needs the recipient's folder instead of reading nothing.
     roots = missing_roots(db, pipeline_id)
     if roots:
         raise ValueError(
-            f"PathInput(s) {', '.join(roots)} have no root folder in this project: set "
-            "where the files are (sidebar → PathInputs → root folder) before running"
+            f"PathInput(s) {', '.join(roots)} have no data folder on this computer yet: "
+            "select each on the canvas and choose it under Data location, then run"
         )
     refuse_unrunnable_steps(db, pipeline_id)
     built: dict = {}

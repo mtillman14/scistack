@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING, Callable, NamedTuple
 
 from scidb import BaseVariable, EachOf, Parameter, PathInput, set_figure_hook_lookup
 from scidb.project.discover import is_parameter, is_path_input
-from scidb.project.entities import use_declared_parameters
+from scidb.project.entities import use_declared_parameters, use_declared_path_inputs
 from scifor.project.entities_file import DEFAULT_ENTITIES_FILENAME
 from scifor.project.discovery import (
     PathInsert,
@@ -1275,6 +1275,11 @@ def _register_path_input(name: str, pi: "PathInput | EachOf", *, source: str) ->
 def get_path_inputs_registry() -> dict[str, "PathInput | EachOf"]:
     """Return all discovered top-level PathInput objects, keyed by name."""
     return dict(_path_inputs)
+
+
+# scidb looks for a loader's files with these: the entities file alone misses
+# PathInputs declared in a Python module or a MATLAB file.
+use_declared_path_inputs(get_path_inputs_registry)
 
 
 def get_path_input(name: str) -> "PathInput | EachOf | None":

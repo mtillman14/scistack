@@ -24,11 +24,13 @@ Design: ``.claude/plan-machine-paths.md``; format: docs/claude/config-file-forma
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
 import sys
 import uuid
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
@@ -134,6 +136,79 @@ def machine_config() -> MachineConfig:
     return config
 
 
+class RootTaken(ValueError):
+    """The name already means another folder on this machine."""
+
+
+def set_root(name: str, folder: "Path | str", *, replace: bool = False) -> None:
+    """Record that ``{name}`` is *folder* on this machine.
+
+    THE writer of ``[roots]``. Only that line changes: comments, the other
+    roots and ``machine_id`` stay as they are. Roots are shared by every
+    project on the machine, so a name that already means another folder raises
+    :class:`RootTaken` unless *replace*.
+    """
+    if root_name(f"{{{name}}}") != name:
+        raise ValueError(f"{name!r} cannot name a root: use letters, digits, '_' and '-'")
+    value = _written(folder)
+    if unresolvable_here(value) is not None or not _is_absolute(value):
+        raise ValueError(f"{str(folder)!r} is not a full path on this computer")
+    config = machine_config()
+    old = config.roots.get(name)
+    if old is not None and _comparable(old) == _comparable(value):
+        return
+    if old is not None and not replace:
+        raise RootTaken(f"{{{name}}} already means {old} on this computer")
+    lines = config.path.read_text(encoding="utf-8").splitlines() if config.path.exists() else []
+    line = f"{name} = {json.dumps(value, ensure_ascii=False)}"
+    header = next((i for i, x in enumerate(lines) if re.match(r"\s*\[roots\]\s*(#.*)?$", x)), None)
+    if header is None:
+        lines += ["", "[roots]", line]
+    else:
+        end = next((i for i in range(header + 1, len(lines)) if lines[i].lstrip().startswith("[")), len(lines))
+        key = re.compile(rf"\s*(\"{re.escape(name)}\"|'{re.escape(name)}'|{re.escape(name)})\s*=")
+        at = next((i for i in range(header + 1, end) if key.match(lines[i])), None)
+        if at is None:
+            lines.insert(header + 1, line)
+        else:
+            lines[at] = line
+    text = "\n".join(lines) + "\n"
+    # A file already broken by hand is refused here, before it is touched.
+    if (tomllib.loads(text).get("roots") or {}).get(name) != value:
+        raise ValueError(f"{config.path} could not be updated; edit it by hand")
+    config.path.parent.mkdir(parents=True, exist_ok=True)
+    config.path.write_text(text, encoding="utf-8")
+    _cache.clear()
+    logger.info("[machine] root {%s}: %s -> %s (in %s)", name, old or "(not set)", value, config.path)
+
+
+def root_for(folder: "Path | str", project: str) -> str:
+    """The name to record *folder* under: the root that already is exactly this
+    folder, else a new name from the *project* and the folder
+    (``aging_well_participants``), which no other project will have taken."""
+    value = _comparable(_written(folder))
+    roots = machine_config().roots
+    for name, base in sorted(roots.items()):
+        if _comparable(base) == value:
+            return name
+    last = [p for p in _written(folder).replace(":", "").split("/") if p][-1:]
+    return new_root_name("_".join([project, *last]), roots)
+
+
+def _written(folder: "Path | str") -> str:
+    """*folder* as ``machine.toml`` spells it: no trailing slash, and a Windows
+    path with forward slashes (a backslash is an escape in TOML)."""
+    raw = str(folder).strip()
+    if os.sep == "\\" or _is_windows_absolute(raw):
+        raw = raw.replace("\\", "/")
+    bare = raw.rstrip("/")
+    return bare + "/" if not bare or bare.endswith(":") else bare
+
+
+def _is_absolute(raw: str) -> bool:
+    return raw.startswith("/") or _is_windows_absolute(raw)
+
+
 def root_name(raw: str) -> str | None:
     """The ``name`` of a ``{name}/...`` value, else None."""
     match = _ROOT_RE.match(raw)
@@ -189,20 +264,40 @@ def portable_form(path: "Path | str") -> str | None:
     """``{name}/rest`` for an absolute *path* under one of this machine's
     roots (the longest matching root wins), else None. What config writers
     record, so the value works on every machine that maps ``name``."""
-    target = _comparable(str(path))
-    best: tuple[int, str, str] | None = None
-    for name, base in machine_config().roots.items():
-        root = _comparable(base)
-        if target == root or target.startswith(root.rstrip("/") + "/"):
-            if best is None or len(root) > best[0]:
-                best = (len(root), name, target[len(root.rstrip("/")):].lstrip("/"))
-    if best is None:
+    under = [
+        (len(_comparable(base)), name, rest)
+        for name, base in machine_config().roots.items()
+        if (rest := path_below(path, base)) is not None
+    ]
+    if not under:
         return None
-    _, name, rest = best
-    # The original spelling of the remainder, not the case-folded one.
-    original = str(path).replace("\\", "/").rstrip("/")
-    rest = original[len(original) - len(rest):] if rest else ""
+    _, name, rest = max(under, key=lambda u: u[0])
     return f"{{{name}}}/{rest}" if rest else f"{{{name}}}"
+
+
+def path_below(path: "Path | str", base: "Path | str") -> "str | None":
+    """*path* relative to *base* with ``/`` separators (``""`` when they are
+    the same folder), or None when it is not inside it."""
+    target, root = _comparable(str(path)), _comparable(str(base))
+    if target == root:
+        return ""
+    prefix = root.rstrip("/") + "/"
+    if not target.startswith(prefix):
+        return None
+    # The original spelling, not the case-folded one.
+    original = str(path).replace("\\", "/").rstrip("/")
+    return original[len(original) - (len(target) - len(prefix)):]
+
+
+def new_root_name(stem: str, taken: "Iterable[str]") -> str:
+    """*stem* as a root name (``{name}``'s grammar) that is not in *taken*."""
+    slug = re.sub(r"[^a-z0-9]+", "_", stem.lower()).strip("_") or "data"
+    slug = slug if slug[0].isalpha() else f"data_{slug}"
+    name, n = slug, 2
+    taken = set(taken)
+    while name in taken:
+        name, n = f"{slug}_{n}", n + 1
+    return name
 
 
 def _comparable(raw: str) -> str:

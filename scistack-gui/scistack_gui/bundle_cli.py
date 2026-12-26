@@ -42,9 +42,9 @@ EXPORT_FLAGS = {
         "logs",
         "Logs: the last lines of scistack.log and scistack-debug.log (helps debugging)",
     ),
-    "hide_path_locations": (
-        "hide-path-locations",
-        "Hide PathInput folders (for a public release)",
+    "include_path_locations": (
+        "include-path-locations",
+        "Data folder locations: where your raw files are on this computer (for reference)",
     ),
 }
 
@@ -143,8 +143,9 @@ def add_bundle_subparsers(sub: argparse._SubParsersAction) -> None:
         "--path-root",
         action="append",
         default=[],
-        metavar="NAME=FOLDER",
-        help="Your copy of a PathInput's raw files, repeatable (never copied).",
+        metavar="ROOT=FOLDER",
+        help="Your copy of a data folder, by its root's name in bundle-info; repeatable "
+             "(never copied). Saved for this computer in ~/.scistack/machine.toml.",
     )
     history_default = _import_default("import_history")
     imp.add_argument(
@@ -279,7 +280,7 @@ def _cmd_export(args: argparse.Namespace) -> dict:
         print(f" options {', '.join(f'{f}={getattr(options, f)}' for f in EXPORT_FLAGS)}")
         if report.redaction is not None:
             hidden = sorted({name for _, name in report.redaction["hidden"]})
-            print(f"  hidden PathInput folders: {', '.join(hidden) or '(none declared a folder)'}")
+            print(f"  data folders left out: {', '.join(hidden) or '(none declared a folder)'}")
         for w in report.warnings:
             print(f"  note: {w}")
     return {**report.to_dict(), "path": str(path), "options": options.to_dict()}
@@ -456,8 +457,12 @@ def _cmd_info(args: argparse.Namespace) -> dict:
         for name, s in info["sections"].items():
             print(f"  {name}: {s['files']} file(s), {s['bytes']:,} bytes")
         for p in info["path_inputs"]:
-            roots = ", ".join(p["root_folders"]) or "(none)"
+            roots = ", ".join(p["root_folders"]) or "(the project folder)"
             print(f"  PathInput {p['name']}: {' | '.join(p['templates'])}  root {roots}")
+        for r in info["roots"]:
+            was = f"  exporter's folder {r['was']}" if r["was"] else ""
+            here = f"  here {r['here']}" if r["here"] else ""
+            print(f"  data folder {r['name']} ({', '.join(r['path_inputs'])}){was}{here}")
         env = info.get("environment") or {}
         if env.get("install"):
             print(f"  install: {env['install']}")

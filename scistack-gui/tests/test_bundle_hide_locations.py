@@ -50,7 +50,7 @@ def _export(client, root, *, hide, data=False, name="out"):
     out = root / f"{name}.sciproject"
     r = client.post("/api/bundles/export", json={
         "out_path": str(out),
-        "options": {"hide_path_locations": hide, "include_data": data},
+        "options": {"include_path_locations": not hide, "include_data": data},
     })
     return out, r
 
@@ -81,7 +81,7 @@ def test_hide_removes_the_folder_from_the_canvas_declaration_and_the_response(cl
     assert r.status_code == 200, r.text
 
     shown = _gui_path_input(out, "RAW")
-    assert shown["root_folder"] is None
+    assert shown["root_folder"].endswith("_data}")  # its name, not where it is
     assert shown["template"] == "{subject}/{session}.csv"
     assert shown["aliases"] == {"session": {"BL": ["Baseline"]}}
 
@@ -104,7 +104,9 @@ def test_hide_with_data_rewrites_the_path_input_history_table(client, raw_on_can
     rows = duckdb.connect().execute(
         "SELECT name, template, root_folder FROM read_parquet(?)", [parquet.as_posix()]
     ).fetchall()
-    assert rows == [("RAW", "{subject}/{session}.csv", "")]
+    ((name, template, root),) = rows
+    assert (name, template) == ("RAW", "{subject}/{session}.csv")
+    assert root.startswith("{") and OLD_ROOT not in root
     # The older folder is gone from every text member as well.
     assert OLD_ROOT not in _text_members(out)
     # Saved data is exported as it is, and the export says so.
@@ -152,3 +154,32 @@ def test_hide_rewrites_folders_quoted_in_the_logs(client, raw_on_canvas):
     # Tokens are PathRedaction._token(label); a PathInput's label is "PathInput <name>".
     assert "<PathInput RAW>" in line and "<project>" in line
     assert any(k.startswith("logs/") for k in r.json()["redaction"]["replaced"])
+
+
+def test_the_undo_log_travels_without_its_copies_of_project_files(client, raw_on_canvas):
+    """Undo keeps the old bytes of every file it changed, in base64: a folder
+    in the entities file before an edit was in the bundle, and unfindable."""
+    import base64
+
+    from scistack_gui.stores import history
+
+    declared = raw_on_canvas / "declared.toml"
+    declared.write_text(f'root_folder = "{RAW_ROOT}"')
+    with history.recording("edit-1", label="edit path input", method="update_path_input"):
+        history.note_write(declared)
+        declared.write_text("root_folder = '{lab}'")
+    stored = get_db()._duck.fetchall(f'SELECT record_json FROM "{history.AUDIT_TABLE}__log"')
+    assert any('"before": "' in r for (r,) in stored)
+
+    out, r = _export(client, raw_on_canvas, hide=True, data=True)
+    assert r.status_code == 200, r.text
+    with zipfile.ZipFile(out) as zf:
+        (member,) = [n for n in zf.namelist() if n.endswith(f"{history.AUDIT_TABLE}__log.parquet")]
+        parquet = raw_on_canvas / "undo.parquet"
+        parquet.write_bytes(zf.read(member))
+    rows = duckdb.connect().execute(
+        "SELECT change_ref, record_json FROM read_parquet(?)", [parquet.as_posix()]
+    ).fetchall()
+    text = dict(rows)["edit-1"]
+    assert base64.b64encode(declared.read_bytes()).decode() not in text and '"before"' not in text
+    assert history.record_from_json("edit-1", "", "", "applied", 0.0, text).empty

@@ -141,11 +141,12 @@ def check_windows_config_paths(config) -> "StartupError | None":
 
 
 def check_config_paths(config) -> None:
-    """Every scistack.toml path check, in one call -- the one thing both
+    """Every scistack.toml and data folder check, in one call -- the one thing both
     startup routes (bootstrap.open_or_create_project and server.main, which
     duplicates it inline) call, so a new check cannot reach only one."""
     check_windows_config_paths(config)
     check_machine_config_paths(config)
+    check_path_input_folders()
 
 
 def check_machine_config_paths(config) -> "StartupError | None":
@@ -196,6 +197,42 @@ def check_machine_config_paths(config) -> "StartupError | None":
             f"this machine. They are skipped."
         ),
         details=details,
+        blocking=False,
+    )
+    _record(err)
+    logger.warning("[startup] %s\n%s", err.message, err.details)
+    return err
+
+
+def check_path_input_folders() -> "StartupError | None":
+    """Report the PathInputs whose data folder names nothing on THIS computer:
+    a root without a folder in ``machine.toml``, or another system's path.
+
+    Only what can be told without the disk: a folder that is merely not
+    mounted now is refused at a run (``scifor.pathinput.refuse_missing_roots``)
+    with its own message. Data in the project folder is never reported.
+    """
+    from scifor.project.machine import machine_config
+
+    from scistack_gui.project import registry
+    from scistack_gui.services.path_input_service import unset_folders
+
+    by_folder: dict[str, set[str]] = {}
+    for name, declared in registry.get_path_inputs_registry().items():
+        for written in unset_folders(declared):
+            by_folder.setdefault(written, set()).add(name)
+    logger.info("[startup] data folders not set on this computer: %s", {f: sorted(n) for f, n in by_folder.items()})
+    if not by_folder:
+        return None
+    err = StartupError(
+        kind="path_input_folders",
+        message=(
+            f"{len(by_folder)} data folder(s) are not set on this computer. Select one of the "
+            f"path inputs below on the canvas and choose its folder."
+        ),
+        details="\n".join(
+            f"  {folder}\n    -> used by {', '.join(sorted(names))}" for folder, names in sorted(by_folder.items())
+        ) + f"\n\nFolders are saved for this computer only, in {machine_config().path}.",
         blocking=False,
     )
     _record(err)

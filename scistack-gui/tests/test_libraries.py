@@ -457,5 +457,5 @@ def test_placing_lists_missing_requirements_and_declares_them_from_defaults(libr
     out = library_service.declare_requirements(db, pid)
     assert out == {"ok": True, "declared": ["LIB_ONLY_T10", "LibRaw_T10"], "failed": []}
     assert ("param", "LIB_ONLY_T10", [3, 4]) in calls
-    assert ("pi", "LibRaw_T10", "{subject}/a.csv", None,
-            [{"template": "{subject}/b.csv", "root_folder": None}]) in calls
+    assert ("pi", "LibRaw_T10", "{subject}/a.csv", "{gaitlib_t10_data}",
+            [{"template": "{subject}/b.csv", "root_folder": "{gaitlib_t10_data}"}]) in calls

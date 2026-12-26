@@ -26,6 +26,7 @@ feature is possible at study scale.
 
 from __future__ import annotations
 
+import itertools
 import time
 from dataclasses import dataclass, field, replace
 from typing import Literal
@@ -636,6 +637,9 @@ def pathinput_configs(
     """``[(inputs, constants)]`` reconstructed from the stored ``__pathinput__``
     specs of ``fn_name`` — one entry per distinct (spec set, constants) config.
 
+    Each PathInput is the one DECLARED now under the recorded name
+    (:func:`_as_declared_now`).
+
     ``inputs`` is shaped for :func:`scidb.provenance.state.check_pathinput_node_state`: the
     constants plus a live :class:`scifor.PathInput` per PathInput parameter. The
     spec is stored, so this works standalone — but ``discover()`` walks the
@@ -685,9 +689,13 @@ def pathinput_configs(
         )
         configs.setdefault(key, (specs, constants))
 
+    from scidb.project.entities import declared_path_inputs
+
+    declared = declared_path_inputs()
     out: list[tuple[dict, dict]] = []
+    seen: set = set()
     for specs, constants in configs.values():
-        inputs: dict = dict(constants)
+        choices: dict[str, list] = {}
         for param, spec in specs.items():
             info = parse_path_input(spec)
             if info is None or not info.get("template") or not info.get("name"):
@@ -696,9 +704,41 @@ def pathinput_configs(
                 )
             # The stored spec is PathInput.to_spec(); its one reader keeps
             # regex/aliases/key_regex, which a field copy here dropped.
-            inputs[param] = PathInput.from_spec(spec)
-        out.append((inputs, constants))
+            choices[param] = _as_declared_now(PathInput.from_spec(spec), declared, fn_name)
+        for combo in itertools.product(*choices.values()):
+            inputs = {**constants, **dict(zip(choices, combo, strict=True))}
+            # Two recorded specs of one PathInput (its folder moved) are one now.
+            key = (
+                tuple((p, pi.to_spec()) for p, pi in sorted(zip(choices, combo, strict=True))),
+                constants_identity_key(constants),
+            )
+            if key not in seen:
+                seen.add(key)
+                out.append((inputs, constants))
     return out
+
+
+def _as_declared_now(recorded, declared: dict, fn_name: str) -> list:
+    """The PathInput(s) to look for files with: the one declared now under
+    *recorded*'s name (its identity), so a moved folder or a new
+    ``machine.toml`` root counts without a re-run. Of alternate templates, the
+    one that was recorded, or all of them when none is it. An input declared
+    nowhere (written in a script's own ``for_each`` call) has only its record."""
+    now = declared.get(recorded.name)
+    if now is None:
+        Log.debug(
+            f"pathinput_configs({fn_name}): {recorded.name} is not declared; "
+            f"using the one recorded: {recorded.folder_text()}"
+        )
+        return [recorded]
+    arms = list(getattr(now, "alternatives", None) or [now])
+    same = [a for a in arms if a.path_template == recorded.path_template]
+    used = same or arms
+    Log.debug(
+        f"pathinput_configs({fn_name}): {recorded.name} as declared now: "
+        f"{', '.join(dict.fromkeys(a.folder_text() for a in used))}"
+    )
+    return used
 
 
 # ---------------------------------------------------------------------------

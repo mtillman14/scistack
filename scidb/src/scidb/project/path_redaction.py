@@ -1,15 +1,15 @@
 """
 Hiding PathInput locations in an exported bundle (issue #16).
 
-``ExportOptions.hide_path_locations`` asks for a bundle that keeps WHICH files a
-PathInput names (its name, template shape, aliases, key_regex) and loses WHERE
-they are on the exporter's machine (``root_folder``, an absolute template's
+Unless ``ExportOptions.include_path_locations`` is on, a bundle keeps WHICH files
+a PathInput names (its name, template shape, aliases, key_regex, the name of its
+root) and loses WHERE they are on the exporter's machine (``root_folder``, an absolute template's
 leading folders, the exporter's project folder, and any such folder quoted in
 history text). PathInput identity is the name alone, so no record, invocation
 or call id changes.
 
 **One owner.** :class:`PathRedaction` is built by ``export_project`` when the
-option is on (``ExportContext.redaction`` is ``None`` otherwise). Each section
+option is off (``ExportContext.redaction`` is ``None`` otherwise). Each section
 applies it to its own data -- the same shape as ``schema_map.KeyMap`` on
 import -- and the folders it removes are remembered as *needles*, so one text
 pass can replace them wherever else they were quoted. A needle is reported by
@@ -71,7 +71,12 @@ class RedactionReport:
 
 
 class PathRedaction:
-    def __init__(self, project_root: "Path | str | None" = None) -> None:
+    def __init__(self, project_root: "Path | str | None" = None, package: "str | None" = None) -> None:
+        self._project_root = project_root
+        #: Starts the name of a root made here: never the folder's own name.
+        self._package = package or "project"
+        #: ``{real folder: root name}``: one folder is one root everywhere.
+        self._root_names: dict[str, str] = {}
         #: ``{spelling: label}``
         self._needles: dict[str, str] = {}
         #: ``{table: rule(duck, redaction)}`` -- a table whose rows hold a
@@ -109,35 +114,49 @@ class PathRedaction:
 
     # -- declarations -------------------------------------------------------
 
-    def template(self, name: str, template: str, root_folder: "str | None" = None) -> str:
-        """*template* without its location; notes what was removed."""
-        from scifor.pathinput import split_template_location
+    def place(self, name: str, template: str, root_folder: "str | None" = None) -> "tuple[str, str | None]":
+        """``(template, root_folder)`` without the location, noting every folder
+        removed. Data inside the project keeps its sub-folder in the template.
+        Data elsewhere is a root's NAME, ``{gait_data}``: the exporter's own
+        when it is one, else a new one per folder, so the recipient is asked
+        for each folder once and never mistakes it for the project folder."""
+        from scifor.pathinput import place_template
+        from scifor.project.machine import (
+            expand_roots, machine_config, new_root_name, path_below, root_name,
+        )
 
         label = f"PathInput {name}"
-        self.note(root_folder, label)
-        location, rest = split_template_location(template)
-        if location:
-            self.note(location, label)
-        return rest
+        rest, folder = place_template(template, root_folder, self._project_root)
+        if folder is None:
+            return rest, None
+        real = expand_roots(folder)
+        bare = root_name(folder)
+        if bare is None or real != folder:
+            self.note(real, label)
+        if folder == f"{{{bare}}}":
+            self._root_names.setdefault(real, bare)
+            return rest, folder
+        if bare is not None:
+            self.note(folder, label)
+        root = next((n for f, n in self._root_names.items() if path_below(real, f) == ""), None)
+        if root is None:
+            taken = {*self._root_names.values(), *machine_config().roots}
+            root = self._root_names[real] = new_root_name(f"{self._package}_data", taken)
+        return rest, f"{{{root}}}"
 
     def arm(self, name: str, arm: dict, where: str = "") -> dict:
         """One declared arm (``template``, ``root_folder``, ``aliases``,
         ``key_regex``) without its location."""
-        out = dict(arm)
-        out["template"] = self.template(name, arm.get("template", ""), arm.get("root_folder"))
-        if arm.get("root_folder") is not None or out["template"] != arm.get("template"):
+        template, root = self.place(name, arm.get("template", ""), arm.get("root_folder"))
+        if (template, root) != (arm.get("template", ""), arm.get("root_folder")):
             self.report.hidden.append((where or "declaration", name))
-        out["root_folder"] = None
-        return out
+        return {**arm, "template": template, "root_folder": root}
 
     def display(self, name: str, shown: dict, where: str = "gui") -> dict:
         """A ``graph_builder.path_input_display`` dict without its locations."""
-        out = dict(shown)
-        primary = self.arm(name, shown, where)
-        out["template"], out["root_folder"] = primary["template"], None
+        out = self.arm(name, shown, where)
         out["alternate_templates"] = [
-            {**alt, **{k: v for k, v in self.arm(name, alt, where).items() if k in ("template", "root_folder")}}
-            for alt in shown.get("alternate_templates") or []
+            self.arm(name, alt, where) for alt in shown.get("alternate_templates") or []
         ]
         return out
 
@@ -150,9 +169,9 @@ class PathRedaction:
             return text
         if not isinstance(payload, dict) or payload.get("__type") != "PathInput":
             return text
-        name = str(payload.get("name") or "?")
-        payload["template"] = self.template(name, payload.get("template", ""), payload.get("root_folder"))
-        payload["root_folder"] = None
+        payload["template"], payload["root_folder"] = self.place(
+            str(payload.get("name") or "?"), payload.get("template", ""), payload.get("root_folder")
+        )
         return json.dumps(payload)
 
     # -- text ---------------------------------------------------------------
@@ -166,6 +185,21 @@ class PathRedaction:
                 s = s.replace(needle, self._token(label))
         if n and where:
             self.report.replaced[where] = self.report.replaced.get(where, 0) + n
+        return s
+
+    def log_text(self, s: str, where: str = "") -> str:
+        """:meth:`text` for a log, which also lists every root this computer
+        has (``[machine]``), other projects' included. Those are looked for in
+        logs only: in the project's own files they mean nothing, and a short
+        one (``/data``) would refuse an export for no reason."""
+        from scifor.project.machine import machine_config
+
+        s = self.text(s, where)
+        roots = machine_config().roots
+        for name, folder in sorted(roots.items(), key=lambda kv: -len(kv[1])):
+            if len(folder.strip("/\\")) >= _MIN_NEEDLE:
+                for spelling in _spellings(folder):
+                    s = s.replace(spelling, f"<{name}>")
         return s
 
     def sql_replace(self, column_sql: str) -> str:
@@ -246,11 +280,20 @@ def _pathinput_spec_rule(duck, redaction: PathRedaction) -> str:
     return _spec_select(duck, redaction, "_pathinput_spec__log", "seq", "TRUE")
 
 
+def _run_path_folder_rule(duck, redaction: PathRedaction) -> str:
+    """``_run_path_folder`` is nothing but folders: noted, so text quoting them
+    is rewritten too, and left out."""
+    for name, folder in duck.fetchall("SELECT DISTINCT path_input, folder FROM _run_path_folder"):
+        redaction.note(folder, f"PathInput {name}")
+    return "SELECT * FROM _run_path_folder WHERE FALSE"
+
+
 #: Tables scidb itself knows hold PathInput specs (the GUI adds its own with
 #: :meth:`PathRedaction.add_table_rule`). Keyed by the dumped table's name.
 _SCIDB_RULES: dict[str, Callable] = {
     "_constant": _constant_rule,
     "_pathinput_spec__log": _pathinput_spec_rule,
+    "_run_path_folder": _run_path_folder_rule,
 }
 
 
@@ -348,12 +391,12 @@ def leftovers(sections: "dict[str, dict[str, bytes]]", redaction: PathRedaction,
 def refusal(found: list) -> str:
     """The message of the export refused for *found* (``leftovers``)."""
     lines = [
-        "the export hides PathInput locations, but these folders are still in the "
-        "bundle (SciStack does not edit your code to remove them):"
+        "the export leaves out where your data folders are, but these are still in "
+        "the project's files (SciStack does not edit your code to remove them):"
     ]
     lines += [f"  {label}: {n} time(s) in {where}" for where, label, n in found]
     lines.append(
-        "Declare the PathInput in the entities file without a root_folder (or remove the "
-        "path from the code), or export without hiding locations."
+        "Remove the folder from the file, or export with \"Data folder locations\" ticked "
+        "(--include-path-locations)."
     )
     return "\n".join(lines)

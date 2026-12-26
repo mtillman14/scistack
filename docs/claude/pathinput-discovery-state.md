@@ -34,6 +34,22 @@ The location picker (`provenance/locations.py` `_discovery_expected`) asks the
 same discovery question through the same function,
 `check_pathinput_node_state`, so the picker and the canvas badge always agree.
 
+## Today's declaration decides the folder (2026-12-26)
+
+A run stores the PathInput as it was. The status looks for files where the
+PathInput is declared NOW: `pathinput_configs` swaps in the declared PathInput
+of the same name (`locations._as_declared_now`). The GUI hands its registry to
+`scidb.project.entities.use_declared_path_inputs`; a script that declares none
+falls back to the stored one. Before this, a project moved from Windows to a
+Mac kept looking in `Y:\...` until the next run, whatever its settings said.
+
+A location the PathInput can never cover is not "can't tell":
+`PathInput.never_matches(location)` answers from the template, `key_regex` and
+aliases, with no disk. With `key_regex = {task = "6MWT"}`, task=ROM reads "not
+loaded by this step: GRpath_6MWT only covers task=6MWT", also when the folder
+is away. It answers only when sure, so a template that spells the task out in
+its file name (`{subject}/sts.csv`) still says "can't tell" for other tasks.
+
 ## Which files are looked for
 
 *2026-12-21. Tests: `scidb/tests/test_loader_files_and_row_order.py`.*

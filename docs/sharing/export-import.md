@@ -78,7 +78,7 @@ scistack export my_study.sciproject --data # also include every saved result
 scistack export --no-history             # code, settings and pipelines only
 scistack export --wheelhouse             # also a wheel of each library the project uses
 scistack export --no-logs                # leave out the end of the logs
-scistack export --hide-path-locations    # leave out where your raw files are (see below)
+scistack export --include-path-locations # also say where your raw files are (see below)
 ```
 
 `--db path/to/study.duckdb` picks the database when it isn't the one in `scistack.toml` or the only `.duckdb` in the folder.
@@ -87,21 +87,19 @@ scistack export --hide-path-locations    # leave out where your raw files are (s
 
 Close any running scripts first, so the export doesn't catch a run halfway through.
 
-### Hide where your raw files are
+### Where your raw files are
 
-Folder names can say more than you mean to publish: a lab member's name, a drive layout, a participant's ID in a folder name. For a public release, tick **Hide PathInput folders (for a public release)** in the export popover, or pass `--hide-path-locations`. It's off by default.
+Folder names can say more than you mean to share: a lab member's name, a drive layout, a participant's ID. So an export leaves out where your data folders are. It keeps:
 
-With it on, no folder of yours appears anywhere in the bundle:
+- each path input's name, and the part of its template that says *which* files to read (`{subject}/{session}.csv`)
+- a name for each data folder outside the project, such as `{gait_data}`, so whoever imports it is asked for that folder once
+- data that lives in your project folder, as the sub-folder it is in
 
-- Each `PathInput` keeps its name and the part of its template that says *which* files to read, but not *where* they are. `D:/study/raw/{subject}/{session}.csv` travels as `{subject}/{session}.csv`, and `root_folder` is dropped. Aliases and `key_regex` travel unchanged.
-- The run history and logs travel with each folder replaced by the name of its `PathInput`, such as `<PathInput RAW>`.
-- The bundle doesn't record your project's own folder either.
+In the history and logs, each folder is replaced by the path input's or the data folder's name. Your own project is not changed. Only the bundle is.
 
-Your own project and database are not changed. Only the bundle is.
+If a folder is still written somewhere SciStack can't rewrite, such as a path in your code or in a note on the canvas, the export stops and saves nothing. The message says which file, but never the folder itself. Remove the path there, or include the locations, and export again.
 
-If a folder is still written somewhere SciStack can't rewrite, such as a path in your code (`DATA = "D:/study/raw"`) or in a canvas note, the export stops and writes nothing. The message names the file and the `PathInput` whose folder it found, but never the folder itself. Remove the path there, or read it through the `PathInput`, and export again.
-
-`scistack bundle-info` on a bundle made this way says its folders were hidden. Whoever imports it gives a folder for each `PathInput` (below).
+To keep a record of where the files were, for example when handing a study over inside your lab, tick **Data folder locations** in the export popover, or pass `--include-path-locations`. They are shown to whoever imports the bundle, and never used on their computer.
 
 ## Import
 
@@ -121,11 +119,11 @@ Run **SciStack: Import Project Bundle…** from the Command Palette (**View → 
 scistack bundle-info my_study.sciproject   # what's inside: schema, PathInputs, sections, environment
 
 scistack import my_study.sciproject --into ~/projects/my_study \
-    --path-root emg_file=/data/my_study/raw \
+    --path-root my_study_data=/data/my_study/raw \
     --trust --check-code
 ```
 
-- `--path-root NAME=FOLDER` gives your copy of one `PathInput`'s raw files. Repeat it for each one. A bundle exported with hidden folders has no folder to fall back on, so give one for every `PathInput`. The import report lists any you left out, and you can set them later in the entities file.
+- `--path-root ROOT=FOLDER` says where your copy of one data folder is, by the name `scistack bundle-info` lists. Repeat it for each one. It's saved for this computer only (`~/.scistack/machine.toml`), not in the project. The import report lists any you left out; set them later in the path input's settings. Data that lives in the project folder needs none.
 - `--schema subject session` uses your own schema keys instead of the exporter's. `--map OLD=NEW` renames one key. If your schema differs, the history is kept as files in `.scistack/imported/run-history/`, not loaded.
 - `--trust` installs what the project lists in `pyproject.toml` and your environment lacks, at the exporter's versions. Add `--no-install` to skip that and run `scistack install` later.
 - `--check-code` loads the project's code after importing and lists any pipeline step whose code wasn't found.

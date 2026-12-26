@@ -150,7 +150,7 @@ def import_project_bundle(
 ):
     """Make a NEW project at *target_root* from a ``.sciproject``, opening it
     WITHOUT discovery (the bundle's code never runs here). *schema_keys*,
-    *key_map* (exporter key -> yours, or None), *path_roots* (PathInput
+    *key_map* (exporter key -> yours, or None), *path_roots* (root
     name -> your folder), *import_history* and *value_rules* as in
     ``scidb.project.bundle.import_project``."""
     from scidb.project.bundle import import_project

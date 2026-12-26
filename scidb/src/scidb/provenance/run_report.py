@@ -390,7 +390,7 @@ def run_report(db: "DatabaseManager", run_id: str) -> RunReport:
     t_graph = time.perf_counter()
 
     settings = _settings(duck, summary, graph)
-    inputs = _input_cards(duck, graph)
+    inputs = _input_cards(duck, graph, summary.run_id)
     outputs = _output_cards(db, summary, graph)
     exclusions = _exclusions_in_force(db, summary)
     marks = _marks(db, summary)
@@ -516,12 +516,32 @@ def _add_distinct(target: dict[str, list[str]], key: str, value: str) -> None:
         values.append(value)
 
 
-def _input_cards(duck, graph: _RunGraph) -> list[dict]:
+def _path_folders(duck, run_id: str) -> dict[str, list[str]]:
+    """``{PathInput name: [the real folders this run read it from]}``; an input
+    in the project folder, or a run from before 2026-12-26, has none."""
+    if not duck.table_exists("_run_path_folder"):
+        return {}
+    out: dict[str, list[str]] = {}
+    for name, folder in duck.fetchall(
+        "SELECT path_input, folder FROM _run_path_folder WHERE run_id = ? ORDER BY ALL", [run_id]
+    ):
+        out.setdefault(name, []).append(folder)
+    return out
+
+
+def _path_input_name(spec) -> "str | None":
+    from scidb.inspect.graph import parse_path_input
+
+    return (parse_path_input(str(spec)) or {}).get("name")
+
+
+def _input_cards(duck, graph: _RunGraph, run_id: str) -> list[dict]:
     """One row per argument of the function, every kind (variables first,
     then parameters / constants, then path inputs; each by name)."""
     by_param: dict[str, dict] = {}
     others: dict[str, dict] = {}
     selectors: dict[str, list[str]] = {}
+    folders = _path_folders(duck, run_id)
     for e in graph.edges.values():
         declared = e.get("declared_names") or {}
         for param, value in (e.get("constants") or {}).items():
@@ -537,6 +557,7 @@ def _input_cards(duck, graph: _RunGraph) -> list[dict]:
                 "param": param, "kind": INPUT_PATH, "name": declared.get(param), "values": [],
             })
             _add_distinct(row, "values", str(spec))
+            row["folders"] = folders.get(_path_input_name(spec), [])
         for param, sel in (e.get("selectors") or {}).items():
             _add_distinct(selectors, param, str(sel))
         for v in e["var_inputs"]:

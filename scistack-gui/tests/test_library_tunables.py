@@ -172,14 +172,17 @@ class TestProjectTrumpsLibrary:
             (data / f"{s}_raw.csv").write_text(",".join(str(x) for x in v) + "\n")
         own = {"op": "http", "method": "POST", "path": "/path-inputs",
                "json": {"name": "EmgFile", "template": "{subject}_raw.csv",
-                        "root_folder": str(data)}}
-        pid = _person(chain, "pia_own", LOAD_A, before=[own])
+                        }}
+        folder = {"op": "http", "method": "PUT", "path": "/path-inputs/EmgFile/folder",
+                  "json": {"folder": str(data)}}
+        pid = _person(chain, "pia_own", LOAD_A, before=[own, folder])
         out = chain.session("pia_own", "run", [
             _place("main", pid), {"op": "run", "pipeline_id": pid}, _load("EmgRaw"),
             _get("/path-inputs"),
         ], installed=[LOAD_A])
         assert out[2] == RAW
-        assert _param(out[3]["body"], "EmgFile")["template"] == "{subject}_raw.csv"
+        # The folder is inside the project, so it starts the template.
+        assert _param(out[3]["body"], "EmgFile")["template"] == "data/{subject}_raw.csv"
 
 
 # ---------------------------------------------------------------------------
@@ -199,10 +202,22 @@ class TestPathInputs:
                                             _get(f"/pipeline-uses/{use_id}/tunables")],
                             installed=[LOAD_A])
         row = _param(out[0]["body"], "EmgFile")
-        assert row.get("template") == "{subject}.csv" and not row.get("root_folder"), row
+        assert row.get("template") == "{subject}.csv" and row.get("root_folder") == "{load_alice_data}", row
         assert out[1]["body"]["path_inputs"] == [
-            {"name": "EmgFile", "template": "{subject}.csv", "root_folder": None,
+            {"name": "EmgFile", "template": "{subject}.csv", "root_folder": "{load_alice_data}",
              "needs_root": True}]
+
+    def test_files_in_the_project_folder_need_only_that_answer(self, chain):
+        pid, _ = self._setup(chain, "pia4")
+        for s, v in RAW.items():
+            (chain.root("pia4") / f"{s}.csv").write_text(",".join(str(x) for x in v) + "\n")
+        out = chain.session("pia4", "run", [
+            {"op": "http", "method": "PUT", "path": "/path-inputs/EmgFile/folder",
+             "json": {"folder": None}},
+            {"op": "run", "pipeline_id": pid},
+            _load("EmgRaw"),
+        ], installed=[LOAD_A])
+        assert out[2] == RAW
 
     def test_a_run_without_a_root_says_which_path_input_needs_one(self, chain):
         pid, _ = self._setup(chain, "pia2")
@@ -212,7 +227,7 @@ class TestPathInputs:
             message = json.dumps(out[0])
         except StageFailed as e:  # refused by raising is fine too, if it says why
             message = str(e)
-        assert "EmgFile" in message and "root" in message.lower(), message[:3000]
+        assert "EmgFile" in message and "Data location" in message, message[:3000]
 
     def test_after_setting_the_root_it_runs(self, chain):
         pid, _ = self._setup(chain, "pia3")
@@ -221,8 +236,8 @@ class TestPathInputs:
         for s, v in RAW.items():
             (data / f"{s}.csv").write_text(",".join(str(x) for x in v) + "\n")
         out = chain.session("pia3", "run", [
-            {"op": "http", "method": "PUT", "path": "/path-inputs/EmgFile",
-             "json": {"name": "EmgFile", "template": "{subject}.csv", "root_folder": str(data)}},
+            {"op": "http", "method": "PUT", "path": "/path-inputs/EmgFile/folder",
+             "json": {"folder": str(data)}},
             {"op": "run", "pipeline_id": pid},
             _load("EmgRaw"),
         ], installed=[LOAD_A])

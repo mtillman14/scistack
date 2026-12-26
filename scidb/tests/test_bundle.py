@@ -93,8 +93,7 @@ class TestExport:
             "schema_keys": SCHEMA,
             # Each key's parent: the schema tree travels with the keys.
             "schema_parents": {"subject": None, "session": "subject"},
-            # Stage 6: lets import make the exporter's absolute config paths relative.
-            "root": project[0].resolve().as_posix(),
+            # No "root": where the exporter keeps things is left out by default.
         }
         assert manifest["options"] == ExportOptions().to_dict()
         # configure_database attached the logs beside the database (issue #20).
@@ -413,7 +412,7 @@ def test_into_another_schema_remaps_config_and_path_inputs(project, tmp_path):
         providers=[EntitiesSection()],
         schema_keys=["participant", "visit"],
         key_map={"subject": "participant", "session": "visit"},
-        path_roots={"RAW": "/mine/raw", "NOPE": "/x"},
+        path_roots={"gait_data": "/mine/raw", "NOPE": "/x"},
     )
 
     config = bundle._toml_loads((target / "scistack.toml").read_text())
@@ -424,7 +423,7 @@ def test_into_another_schema_remaps_config_and_path_inputs(project, tmp_path):
 
     entities = bundle._toml_loads((target / "src/gait/scistack_entities.toml").read_text())
     assert entities["path_inputs"]["RAW"] == {
-        "template": "{participant}/{visit}.csv", "root_folder": "/mine/raw",
+        "template": "{participant}/{visit}.csv", "root_folder": "{gait_data}",
     }
     assert entities["path_inputs"]["NOTES"] == "{participant}.txt"
 
@@ -460,22 +459,24 @@ def test_path_input_aliases_follow_their_placeholder_through_a_key_map(project, 
         providers=[AliasedEntitiesSection()],
         schema_keys=["participant", "visit"],
         key_map={"subject": "participant", "session": "visit"},
-        path_roots={"XSENS": "/mine/raw"},
+        path_roots={"gait_data": "/mine/raw"},
     )
 
     entities = bundle._toml_loads((target / "src/gait/scistack_entities.toml").read_text())
     assert entities["path_inputs"]["XSENS"] == {
         "template": "{visit}/Xsens/{participant}_{visit}.xlsx",
-        "root_folder": "/mine/raw",
+        "root_folder": "{gait_data}",
         "aliases": {"visit": {"BL": ["Baseline"]}},
     }
 
 
-def test_a_kept_root_folder_is_reported(project, tmp_path):
+def test_a_data_folder_not_given_is_reported(project, tmp_path):
     out = _export_with_config(project, tmp_path)
     report = import_project(out, tmp_path / "copy", providers=[EntitiesSection()])
     pi = report.sections["path_inputs"]
-    assert pi["roots_unchanged"] == [{"name": "RAW", "root_folder": ["/exporter/data"]}]
+    assert pi["roots"] == [
+        {"name": "gait_data", "folder": None, "path_inputs": ["RAW"], "status": "not set"}
+    ]
     assert report.sections["schema"]["flagged"]
 
 
@@ -937,7 +938,7 @@ def test_preview_lists_schema_sections_and_path_inputs(project, tmp_path):
     assert "code" in info["sections"] and info["sections"]["code"]["files"] == 1
     by_name = {p["name"]: p for p in info["path_inputs"]}
     assert by_name["RAW"] == {
-        "name": "RAW", "templates": ["{subject}/{session}.csv"], "root_folders": ["/exporter/data"],
+        "name": "RAW", "templates": ["{subject}/{session}.csv"], "root_folders": ["{gait_data}"],
     }
     assert by_name["NOTES"]["root_folders"] == []
     json.dumps(info)  # the CLI prints it as JSON
@@ -963,11 +964,13 @@ def test_preview_without_providers_still_reads_the_manifest(project, tmp_path):
 def test_the_import_report_is_json(project, tmp_path):
     out = _export_with_config(project, tmp_path)
     report = import_project(out, tmp_path / "copy", providers=[EntitiesSection()],
-                            path_roots={"RAW": "/mine/raw"})
+                            path_roots={"gait_data": "/mine/raw"})
     d = report.to_dict()
     assert json.loads(json.dumps(d)) == d
     assert d["root"] == str((tmp_path / "copy").resolve())
-    assert d["sections"]["path_inputs"]["rewritten"] == ["RAW"]
+    # The folder is this computer's (machine.toml): the project file is as exported.
+    assert d["sections"]["path_inputs"]["rewritten"] == []
+    assert d["sections"]["path_inputs"]["roots"][0]["status"] == "set"
     report_db(report).close()
 
 

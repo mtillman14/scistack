@@ -48,3 +48,36 @@ def test_recorded_pathinput_keeps_aliases_and_key_regex(tmp_path):
         assert [(c["subject"], c["session"]) for c in rebuilt.discover()] == [("S01", "BL")]
     finally:
         db.close()
+
+
+def test_the_declared_pathinput_replaces_the_recorded_one(tmp_path, monkeypatch):
+    from scidb import EachOf
+    from scidb.project import entities
+
+    (tmp_path / "a").mkdir()
+    (tmp_path / "a" / "S1.txt").write_text("1.0")
+
+    def pi(folder, template="{subject}.txt"):
+        return PathInput(template, root_folder=str(tmp_path / folder), name="pi_now")
+
+    def used():
+        return [
+            (i["filepath"].path_template, i["filepath"].root_folder.name)
+            for i, _c in pathinput_configs(db._duck, "import_pi_cfg")
+        ]
+
+    db = configure_database(tmp_path / "now.duckdb", ["subject"])
+    try:
+        for_each(import_pi_cfg, {"filepath": pi("a")}, [PiCfgLoaded], subject=[])
+        declared = {}
+        monkeypatch.setattr(entities, "_declared_path_input_source", lambda: declared)
+        assert used() == [("{subject}.txt", "a")]  # declared nowhere: its record
+        declared["pi_now"] = pi("b")
+        assert used() == [("{subject}.txt", "b")]
+        # Alternate templates: the recorded one, or all when it is gone.
+        declared["pi_now"] = EachOf(pi("b"), pi("b", "{subject}.csv"))
+        assert used() == [("{subject}.txt", "b")]
+        declared["pi_now"] = EachOf(pi("b", "{subject}.json"), pi("b", "{subject}.csv"))
+        assert used() == [("{subject}.json", "b"), ("{subject}.csv", "b")]
+    finally:
+        db.close()

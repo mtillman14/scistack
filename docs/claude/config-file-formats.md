@@ -480,14 +480,20 @@ rto = "Y:/"                  # on the Linux box: "/home/mtillman/mnt/rto"
   a mapped root (the longest root wins; case-insensitive for Windows paths).
   Dedup and `remove_path` compare resolved paths, so the `{root}` form and an
   absolute path to the same folder are one entry.
-- **PathInput `root_folder`** (2026-11-21): expanded by `PathInput._root_dir()`,
-  the one place file lookup reads it (`_resolve_regex`, `_absolutize`,
-  `_root_and_segments`). `pi.root_folder` keeps the written `{name}/rest`, so
-  `to_spec()`, the GUI graph and the MATLAB bridge carry the portable form and
-  every machine re-expands it. Unresolvable here: returned as written (the
-  lookup finds nothing, as for any missing folder) plus one WARN per
-  PathInput naming the reason. Tests: `scifor/tests/test_machine.py`
-  (`test_pathinput_*`).
+- **PathInput `root_folder`**: normally absent (data in the project folder),
+  else a root's name, `"{gait_data}"`. The GUI's **Data location** section and a
+  bundle import only ever write the name; the folder goes to this file
+  (`path_input_service.set_data_folder`, `bundle._rewrite_path_inputs`). A full
+  path in `root_folder` still works, and becomes a root the first time a folder
+  is chosen for it. `PathInput._root_dir()` expands it, the one place file
+  lookup reads it; `pi.root_folder` keeps the written form, so `to_spec()`, the
+  GUI graph and the MATLAB bridge carry the name.
+  `pi.folder_text()` is the text for logs (`{lab} -> /Volumes/lab`,
+  `{lab} -> not set on this computer`, `in the project folder`).
+- **Writing a root:** `machine.set_root(name, folder, replace=)` (keeps the
+  file's comments and other roots; `RootTaken` when the name means another
+  folder) and `machine.root_for(folder, project)` for the name. Undo in the GUI
+  does not cover this file: it is a setting of the computer, not the project.
 - **`db`** (2026-11-21): `scidb.inspect.cli._config_db` reads it through
   `resolve_config_path`. Unresolvable here raises `CLIError` (naming the root
   and the machine file) instead of returning None, because None would fall

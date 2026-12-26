@@ -25,6 +25,8 @@ import logging
 from scifor.project.config import CONFIG_FILENAME
 from scifor.project.discovery import own_package_dir
 
+from scistack_gui.stores.history import AUDIT_TABLE
+
 logger = logging.getLogger(__name__)
 
 GUI_FILE = "gui.json"
@@ -74,6 +76,7 @@ class GuiSection:
         if getattr(ctx, "redaction", None) is not None:
             # Its rows hold the folders PathInputs were once run from.
             ctx.redaction.add_table_rule("_pipeline_path_input_history", _hide_path_input_history)
+            ctx.redaction.add_table_rule(f"{AUDIT_TABLE}__log", _hide_undo_files)
         logger.info(
             "[bundle_section] gui export: %d pipeline(s); %d library pipeline(s) by "
             "reference; canvas %s",
@@ -304,14 +307,26 @@ def _verbatim_export(db) -> "dict[str, bytes]":
     return files
 
 
+def _hide_undo_files(duck, redaction) -> str:
+    """The undo log without its copies of project files (a table rule). They
+    are base64, so no text search would find a folder in them, and they are of
+    files at the exporter's paths, which nobody else could undo. The entries
+    stay, as changes with nothing to undo."""
+    return (
+        f"SELECT * REPLACE (CASE WHEN record_json LIKE '%\"files\": {{}}%' "
+        f"THEN record_json ELSE '{{}}' END AS record_json) FROM \"{AUDIT_TABLE}__log\""
+    )
+
+
 def _hide_path_input_history(duck, redaction) -> str:
     """The SELECT giving ``_pipeline_path_input_history`` without its
-    locations (a ``path_redaction`` table rule): no root, no location in the
-    template. ``root_folder`` is part of the primary key, so two rows that
+    locations (a ``path_redaction`` table rule): a root's name at most, no
+    location in the template. ``root_folder`` is part of the primary key, so two rows that
     differed only by root become one. The export writes its Parquet from this
     query; no row of the scratch copy is updated or deleted (plan D1)."""
     rows = duck.fetchall("SELECT name, template, root_folder FROM _pipeline_path_input_history")
-    hidden = sorted({(name, redaction.template(name, template, root or None), "") for name, template, root in rows})
+    placed = {(name, *redaction.place(name, template, root or None)) for name, template, root in rows}
+    hidden = sorted((name, template, root or "") for name, template, root in placed)
     duck.execute(
         "CREATE TEMP TABLE _hidden_path_input_history "
         "(name VARCHAR, template VARCHAR, root_folder VARCHAR)"

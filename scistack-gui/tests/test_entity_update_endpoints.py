@@ -401,7 +401,7 @@ class TestTransportParity:
         )["ok"]
         assert METHODS["update_parameter"]({"name": "W", "values": [3, 4]})["ok"]
         assert METHODS["update_path_input"](
-            {"name": "RAW", "template": "b.csv", "root_folder": None}
+            {"name": "RAW", "template": "b.csv"}
         )["ok"]
 
         text = entities.read_text()

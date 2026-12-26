@@ -164,3 +164,102 @@ def test_a_live_record_with_a_blank_key_is_still_planned(db):
     OfSplit.save(1.0, subject="S1", trial="2", cycle="1")
     planned = st.planned_locations(db, ["subject", "trial", "cycle"], variables=["OfSplit"])
     assert {"subject": "S1", "trial": "1", "cycle": None} in planned
+
+
+def _declare(monkeypatch, *arms):
+    """What the project declares now, as the GUI's registry states it."""
+    from scidb import EachOf
+    from scidb.project import entities
+
+    now = {arms[0].name: arms[0] if len(arms) == 1 else EachOf(*arms)}
+    monkeypatch.setattr(entities, "_declared_path_input_source", lambda: now)
+    clear_discovery_cache()
+
+
+def _details(db):
+    return {
+        (x.location["subject"], x.location.get("trial")): x.detail
+        for x in st.location_status(db, OfRaw).locations if x.state != st.PRESENT
+    }
+
+
+@pytest.mark.parametrize("reachable", [True, False])
+def test_a_location_the_files_never_cover_says_so(db, data, monkeypatch, caplog, reachable):
+    """GRpath_6MWT covers task=6MWT only: at ROM the status said "can't tell",
+    because the data folder was on another computer (2026-12-26)."""
+    _load(data)
+    for s, t in (("P9", "1"), ("S2", "2")):
+        OfOther.save(1.0, subject=s, trial=t)
+    set_ragged_shared(db, True)
+    _declare(monkeypatch, PathInput(
+        "{subject}/{trial}.txt", name="of_path", key_regex={"subject": r"S\d"},
+        root_folder=str(data) if reachable else "Y:\\Lab",
+    ))
+    with caplog.at_level(logging.INFO):
+        details = _details(db)
+    assert details[("P9", "1")] == r"not loaded by this step: of_path only covers subject matching S\d"
+    assert details[("S2", "2")] == (
+        "no file to load here" if reachable
+        else "can't tell if there is a file here: the data folder can't be read"
+    )
+    assert "its files never cover" in caplog.text
+
+
+def test_status_looks_where_the_path_input_points_now(db, data, tmp_path, monkeypatch):
+    """The folder moved: status counts the new files without a re-run."""
+    _load(data)
+    moved = tmp_path / "moved"
+    data.rename(moved)
+    (moved / "S2" / "2.txt").write_text("1.0")
+    assert ("S2", "2") not in {k for k, s in _states(db).items() if s == st.NEW}
+
+    _declare(monkeypatch, PathInput("{subject}/{trial}.txt", name="of_path", root_folder=str(moved)))
+    assert _states(db)[("S2", "2")] == st.NEW
+
+
+def test_status_follows_a_root_mapped_on_this_machine(db, data, tmp_path, monkeypatch):
+    from scifor.project import machine
+
+    monkeypatch.setenv(machine.MACHINE_FILE_ENV, str(tmp_path / "machine.toml"))
+    _load(data)
+    (data / "S2" / "2.txt").write_text("1.0")
+    _declare(monkeypatch, PathInput("{subject}/{trial}.txt", name="of_path", root_folder="{lab}"))
+    assert ("S2", "2") not in {k for k, s in _states(db).items() if s == st.NEW}
+    machine.set_root("lab", data)
+    clear_discovery_cache()
+    assert _states(db)[("S2", "2")] == st.NEW
+
+
+def _run_folders(db):
+    run = run_summaries(db._duck, "of_load", limit=1)[0]
+    (card,) = [c for c in run_report(db, run.run_id).to_dict()["inputs"] if c["kind"] == "path_input"]
+    return card["folders"]
+
+
+def test_a_run_keeps_the_real_folder_it_read(db, data, tmp_path, monkeypatch, caplog):
+    """The recorded spec names the root only; the run says where that was, and
+    keeps saying it after the root moves."""
+    import json
+
+    from scifor.project import machine
+
+    monkeypatch.setenv(machine.MACHINE_FILE_ENV, str(tmp_path / "machine.toml"))
+    machine.set_root("lab", data)
+    with caplog.at_level(logging.INFO):
+        _load("{lab}")
+    assert f"of_path read from: {{lab}} -> {data.as_posix()}" in caplog.text
+    assert _run_folders(db) == [data.as_posix()]
+    ((spec,),) = db._duck.fetchall("SELECT value_repr FROM _constant WHERE value_type = 'PathInput'")
+    assert json.loads(spec)["root_folder"] == "{lab}"
+
+    machine.set_root("lab", tmp_path / "elsewhere", replace=True)
+    assert _run_folders(db) == [data.as_posix()]
+
+
+def test_data_in_the_project_folder_records_no_folder(db, data, tmp_path):
+    clear_discovery_cache()
+    pi = PathInput("data/{subject}/{trial}.txt", name="of_path")
+    for_each(of_load, {"path": pi}, [OfRaw], project_root=tmp_path, subject=[], trial=[])
+    assert db._duck.fetchall("SELECT * FROM _run_path_folder") == []
+    assert len(_states(db)) == 3
+    assert _run_folders(db) == []

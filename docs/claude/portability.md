@@ -74,9 +74,9 @@ Parameters must travel with its functions, or its functions refer to things
 the importer doesn't know about. So the two have opposite needs. Entities stay
 a separate TOML file, but inside the package so they're package data.
 
-PathInput `root_folder` values are machine-specific, so they're the one part
-of the entities file that isn't really "code". Import rewrites them (see
-below); that's enough, and doesn't justify a separate file.
+Where a PathInput's files are is a fact of one machine, so the entities file
+holds a root's NAME (`root_folder = "{gait_data}"`) and `~/.scistack/machine.toml`
+holds the folder. Data in the project folder needs neither.
 
 ## Bundle
 
@@ -133,28 +133,55 @@ With the recipient's own schema, no history comes across. Function nodes start
 as never-run nodes, and the recipient's first run gives them new identities.
 That's correct: it's a different dataset.
 
-## PathInput roots on import
+## Data folders on import
 
-Raw files stay where they are. For each PathInput, import shows the
-exporter's `root_folder` and asks for the recipient's location (CLI:
-`--path-root NAME=/path`). The answer is written to the recipient's entities
-file. PathInput identity is the **name only** (`to_key`); `root_folder` is
-never hashed. So changing the root doesn't fork anything, and the imported
-history (which records the exporter's spec on the `__pathinput__` record, an
-accurate fact of what was read) stays valid.
+Raw files stay where they are. Import asks once per data FOLDER (a root's
+name), however many PathInputs use it, and asks nothing about data in the
+project folder. The answer (`--path-root ROOT=/path`, or the dialog) goes to
+this machine's `machine.toml` through `machine.set_root`, never into the new
+project's files (`bundle._rewrite_path_inputs`).
 
-## Hiding PathInput locations (issue #16)
+- `bundle.preview(...)["roots"]`: `name`, `path_inputs`, `templates`, `was` (the
+  exporter's folder, when the bundle says), `here` (this computer's folder
+  under that name already).
+- A folder the exporter wrote out in full becomes a root on import
+  (`_placed_arms`, shared by preview and import), so it is never taken for a
+  folder of this machine.
+- The name already means another folder here: the answer gets a new name
+  (`study_2`) and the other project is untouched. No answer and the name is
+  mapped: that folder is used. No answer, no mapping: flagged in the report and
+  in the GUI's startup notice.
+- An answer inside the new project starts the template instead; no root.
+- PathInputs declared in Python source cannot be rewritten by an import.
 
-`ExportOptions.hide_path_locations` (CLI `--hide-path-locations`, a checkbox in
-the GUI export dialog; default **off**, for internal transfers) writes a bundle
-that keeps WHICH files a PathInput names (name, template shape, aliases,
-key_regex) but not WHERE they are: `root_folder` is removed, an absolute
-template loses its leading placeholder-free folders
-(`/Volumes/Lab/Study/{subject}/a.csv` -> `{subject}/a.csv`,
-`scifor.pathinput.split_template_location`), and the exporter's project folder
-is left out of the manifest. Identity is the name alone, so no id changes and
-`scistack verify` is unaffected. Not hidden, by design: schema key VALUES
-(anonymizing was dropped 2026-10-08).
+PathInput identity is the **name only** (`to_key`), so none of this forks
+anything, and the imported history (which records the exporter's spec) stays
+valid.
+
+## Leaving out where the data is (issue #16; the default since 2026-12-26)
+
+Unless `ExportOptions.include_path_locations` is on (CLI
+`--include-path-locations`, a checkbox in the export dialog), a bundle keeps
+WHICH files a PathInput names (name, template shape, aliases, key_regex, its
+root's name) but not WHERE they are. `PathRedaction.place` is the rule:
+
+| Declared | In the bundle |
+|---|---|
+| in the project folder | as it is; an absolute path into the project becomes a sub-folder of the template |
+| `root_folder = "{study}"` | `{study}`; its real folder is removed from logs and error messages |
+| a full folder, or `{lab}/deep/raw` | `{<package>_data}`, one name per folder |
+| an absolute template | its leading folders move behind such a name |
+
+Also left out: `_run_path_folder` (emptied), the project's own folder, every
+root of this computer in the logs (`log_text`: the `[machine]` line lists other
+projects' too), and the undo log's copies of project files
+(`bundle_section._hide_undo_files`: they are base64, so no search would find a
+folder in them). With the option on, all of it travels for reference
+(`manifest["data_folders"]`), and an import still never uses it.
+
+Identity is the name alone, so no id changes and `scistack verify` is
+unaffected. Not hidden, by design: schema key VALUES (anonymizing was dropped
+2026-10-08).
 
 One owner: `scidb/project/path_redaction.py`. `ExportContext.redaction` is the
 `PathRedaction` (or `None`); each section applies it to its own data and every
@@ -300,7 +327,7 @@ Status as of 2026-10-08.
 | E15 | Subset of locations | ❌ | Stage 9b: `ExportOptions.locations` (a `LocationFilter`), owner `scidb.subset`. Anonymizing was DROPPED (user, 2026-10-08): subject codes are normally pseudonyms already, real identifiers belong upstream of the raw files, data content would not be covered, and pseudonyms would defeat `verify`. |
 | E16 | Manifest, format version, `.sciproject` archive | ✅ | `scidb/project/bundle.py`: manifest with per-file SHA-256, plain zip, `ExportOptions` as the one owner of defaults (Stage 4). |
 | E17 | Plain-script export | ✅ | `code_export_service.py`. |
-| E18 | Hide PathInput locations | ✅ (pytest unrun, GUI unchecked) | `ExportOptions.hide_path_locations`, `scidb/project/path_redaction.py`; see "Hiding PathInput locations". |
+| E18 | Data folder locations left out | ✅ (GUI unchecked) | default; `ExportOptions.include_path_locations` keeps them. `scidb/project/path_redaction.py`; see "Leaving out where the data is". |
 
 ## Import steps
 
@@ -313,7 +340,7 @@ Status as of 2026-10-08.
 | I4 | Create the project folder (`init`) | ✅ | `scidb.project.init.init_project`, the one owner (Stage 1); `import_project` calls it after writing the bundle's config. |
 | I5 | Install the wheel + dependencies | ✅ | After trust, only what is missing, all or nothing after a full `pip --dry-run` check, rolled back on failure, never into a system Python; libraries from the bundle's wheelhouse first (`scidb.project.environment`, D-2026-10-09-1; Stage 10d). |
 | I6 | MATLAB paths for the installed `.m` files | ✅ | An installed library's `matlab/` folder (`scidb.project.library.matlab_dir`, found without running the package) joins `matlab_sources` and the MATLAB path; `+package` folders are walked and named `pkg.fn` (`matlab_parser.matlab_package_prefix` / `matlab_path_entry`) (Stage 10a). |
-| I7 | PathInput roots | ✅ | `import_project(path_roots={name: folder})` rewrites each PathInput's `root_folder` in the new project's entities TOML; a root left as the exporter's, or given for an unknown name, is reported. PathInputs declared in Python source are not rewritten (Stage 6). |
+| I7 | Data folders | ✅ | `import_project(path_roots={root name: folder})` saves each in `machine.toml`; see "Data folders on import". |
 | I8 | Schema choice + key map | ✅ | `scidb/schema_map.KeyMap` (auto by name + overrides), applied by each section to its own data: config tables, PathInput templates, node levels and location selections, submodule bindings, saved plots; dropped/flagged references reported (Stage 6). |
 | I9 | Recreate pipelines (reuse an identical one, fork one that differs) | ✅ | `_resolve_pipeline`, keyed on `pipeline_id`. |
 | I10 | Mint node IDs | ✅ | `ids.new_manual_node_id` (every Python site; the frontend mints its own). |

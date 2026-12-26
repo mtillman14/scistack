@@ -686,6 +686,21 @@ def _fetch_record_meta(duck, rids: list[str]) -> dict[str, dict]:
 # ---------------------------------------------------------------------------
 # Main entry point
 # ---------------------------------------------------------------------------
+def _path_folders(path_input_specs: "dict[str, str]") -> "list[tuple[str, str]]":
+    """``[(PathInput name, the real folder on this machine)]`` for the inputs
+    read from outside the project folder (``_run_path_folder``)."""
+    from scifor import PathInput
+
+    out = []
+    for spec in path_input_specs.values():
+        pi = PathInput.from_spec(spec)
+        folder = pi.data_folder()
+        logger.info("[run] path input %s read from: %s", pi.name, pi.folder_text())
+        if folder is not None:
+            out.append((pi.name, folder))
+    return out
+
+
 def record_run(
     db,
     graph_records: list[GraphRecord],
@@ -1225,6 +1240,7 @@ def record_run(
         output_params=output_params,
         pooled_rows=pooled_rows,
         path_output_rows=path_output_rows,
+        path_folders=_path_folders(path_input_specs),
     )
     timings["3_commit"] = time.perf_counter() - _t_commit
     timings["total"] = time.perf_counter() - _t_start
@@ -1583,6 +1599,7 @@ def _commit_graph(
     output_params: "list[str] | None" = None,
     pooled_rows: "set[tuple[str, str]] | None" = None,
     path_output_rows: "set[tuple[str, str, str]] | None" = None,
+    path_folders: "list[tuple[str, str]] | None" = None,
 ) -> None:
     """Transactionally insert the assembled graph rows + the append-only run.
 
@@ -1776,6 +1793,12 @@ def _commit_graph(
                 [run_id, step],
             )
             logger.info("run %s of %s recorded as step %r", run_id, function_name, step)
+        for name, folder in path_folders or ():
+            duck.execute(
+                "INSERT INTO _run_path_folder (run_id, path_input, folder) VALUES (?, ?, ?) "
+                "ON CONFLICT DO NOTHING",
+                [run_id, name, folder],
+            )
         # The key scope it ran in: what it may replace (scidb_run_option_stale).
         from scidb.store import key_scope
 

@@ -25,6 +25,7 @@ import {
   buildImportArgs,
   buildInfoArgs,
   buildInstallArgs,
+  dataFolderHint,
   describeInstall,
   formatImportReport,
   asksAboutValueRules,
@@ -55,9 +56,9 @@ function runCli(
 }
 
 const DROP = '(drop it — no counterpart in my schema)';
-const KEEP_ROOT = "Keep the exporter's folder";
+const KEEP_ROOT = 'Use the folder already set on this computer';
 const CHOOSE_ROOT = 'Choose my folder…';
-const LATER_ROOT = 'Decide later (edit the entities file)';
+const LATER_ROOT = 'Decide later (in the PathInput\'s settings)';
 
 export async function importProjectBundle(
   log: vscode.OutputChannel,
@@ -138,13 +139,15 @@ export async function importProjectBundle(
     }
   }
 
-  // PathInput roots: the recipient's own copy of the raw files (never copied).
+  // Data folders outside the project: asked once each, however many PathInputs
+  // use it, and saved for this computer only. Raw files are never copied, and
+  // data that lives in the project folder is not asked about.
   const pathRoots: Record<string, string> = {};
-  for (const p of info.path_inputs) {
-    const was = p.root_folders.length ? p.root_folders.join(', ') : '(project root)';
-    const choice = await vscode.window.showQuickPick([CHOOSE_ROOT, KEEP_ROOT, LATER_ROOT], {
-      title: `PathInput "${p.name}": ${p.templates.join(' | ')}`,
-      placeHolder: `Raw files are not in the bundle. The exporter's folder: ${was}`,
+  for (const root of info.roots) {
+    const choices = root.here ? [KEEP_ROOT, CHOOSE_ROOT] : [CHOOSE_ROOT, LATER_ROOT];
+    const choice = await vscode.window.showQuickPick(choices, {
+      title: `Where is the data folder "${root.name}" on this computer?`,
+      placeHolder: dataFolderHint(root),
     });
     if (choice === undefined) return;
     if (choice !== CHOOSE_ROOT) continue;
@@ -152,9 +155,9 @@ export async function importProjectBundle(
       canSelectFiles: false,
       canSelectFolders: true,
       canSelectMany: false,
-      title: `Your folder for "${p.name}" (${p.templates.join(' | ')})`,
+      title: `Your folder for ${root.path_inputs.join(', ')} (${root.templates.join(' | ')})`,
     });
-    if (folder && folder.length > 0) pathRoots[p.name] = folder[0].fsPath;
+    if (folder && folder.length > 0) pathRoots[root.name] = folder[0].fsPath;
   }
 
   let importHistory = false;

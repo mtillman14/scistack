@@ -37,6 +37,23 @@ function isBranched(schema: string[] | string[][]): schema is string[][] {
 }
 
 /** `bundle-info --json`'s `info` (scidb.project.bundle.preview). */
+/** A data folder to ask for: `was` the exporter's folder (when the bundle says),
+ *  `here` the folder this computer already has under the same name. */
+export interface DataFolderRoot {
+  name: string;
+  path_inputs: string[];
+  templates: string[];
+  was: string | null;
+  here: string | null;
+}
+
+export function dataFolderHint(root: DataFolderRoot): string {
+  const parts = [`Used by ${root.path_inputs.join(', ')}; the files are not in the bundle.`];
+  if (root.was) parts.push(`The exporter's folder: ${root.was}.`);
+  if (root.here) parts.push(`Already set here: ${root.here}.`);
+  return parts.join(' ');
+}
+
 export interface BundleInfo {
   path: string;
   package: string | null;
@@ -51,6 +68,8 @@ export interface BundleInfo {
   /** Rules naming the exporter's values, per table; null for an older bundle. */
   value_rule_rows?: Record<string, number> | null;
   path_inputs: { name: string; templates: string[]; root_folders: string[] }[];
+  /** The data folders outside the project, each once. */
+  roots: DataFolderRoot[];
   environment: {
     python: { exported: string | null; here: string };
     missing: string[];

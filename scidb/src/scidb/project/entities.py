@@ -276,6 +276,32 @@ def declared_parameters() -> "dict[str, Parameter]":
         return {}
 
 
+_declared_path_input_source: "Callable[[], dict[str, Any]] | None" = None
+
+
+def use_declared_path_inputs(source: "Callable[[], dict[str, Any]] | None") -> None:
+    """State where this process reads its declared PathInputs; the counterpart
+    of :func:`use_declared_parameters`."""
+    global _declared_path_input_source
+    _declared_path_input_source = source
+
+
+def declared_path_inputs() -> "dict[str, Any]":
+    """``{name: PathInput, or EachOf of them}``: what is declared NOW. THE one
+    read of it for a rule about files (``provenance.locations.pathinput_configs``).
+    Never raises, like :func:`declared_parameters`."""
+    try:
+        if _declared_path_input_source is not None:
+            return _declared_path_input_source()
+        return load_for_project().path_inputs
+    except Exception as exc:  # noqa: BLE001 - see above
+        Log.warn(
+            f"[path_input] could not read the declared PathInputs "
+            f"({type(exc).__name__}: {exc}); treated as none declared"
+        )
+        return {}
+
+
 def declared_spelling(
     inputs: "dict[str, Any]",
     parameter_names: "dict[str, str] | None",

@@ -1304,7 +1304,7 @@ def variable_status(
 
     t0 = time.perf_counter()
     unfinished = _unfinished_sites(step, keys, ran_at, produced, presences, variant)
-    unloaded, files_known = _unloaded_files(db, step, len(at_loc))
+    unloaded, files_known, never = _unloaded_files(db, step, len(at_loc))
     if unloaded is not None:
         failures = _failures_with_a_file(db, step, failures, mine)
     _tick("states", t0)
@@ -1348,6 +1348,7 @@ def variable_status(
     t0 = time.perf_counter()
     last_run = _as_naive_utc(step.last_run_utc)
     filtered_out: list[dict] = []
+    ruled_out: list[tuple[dict, str]] = []  # (location, why this step's files never cover it)
     excluded_with_data: list[dict] = []
     left_out_before: list[tuple[dict, tuple[str, ...]]] = []  # (location, the earlier steps)
     excluded_with_input: list[tuple[dict, str]] = []  # (location, the input that has data)
@@ -1481,10 +1482,13 @@ def variable_status(
             # The plan is every combination of the key values, and files are
             # rarely that even (S01 has trial 003, S02 does not). Nothing is
             # owed where there is nothing to load.
+            if why := never(loc):
+                ruled_out.append((loc, why))
             vs.locations.append(LocationStatus(
                 location=loc, state=MISSING_INPUT, missing_input="a file",
                 detail=(
-                    "no file to load here" if files_known
+                    f"not loaded by this step: {why}" if why
+                    else "no file to load here" if files_known
                     else "can't tell if there is a file here: the data folder can't be read"
                 ),
             ))
@@ -1501,6 +1505,11 @@ def variable_status(
                     else f"no {variable} here"
                 ),
             ))
+    if ruled_out:
+        Log.info(
+            f"[status] {step.fn_name} -> {variable}: {len(ruled_out)} location(s) its files never "
+            f"cover, e.g. {_location_words(ruled_out[0][0])}: {ruled_out[0][1]}"
+        )
     vs.locations.extend(_new_files(step, keys, unloaded or [], at_loc, planned, location_filter))
     vs.saved_keys = saved_keys(keys, mine, schema_keys)
     if vs.saved_keys != keys:
@@ -1594,27 +1603,43 @@ def _file_sites(db, step: _Step) -> "list[str | None]":
     return sorted(sites or step.call_ids)
 
 
-def _unloaded_files(db, step: _Step, n_loaded: int) -> "tuple[list[dict] | None, bool]":
+def _unloaded_files(
+    db, step: _Step, n_loaded: int
+) -> "tuple[list[dict] | None, bool, Callable[[dict], str | None]]":
     """``(the locations of a loader's files on disk that it has never loaded,
-    whether every file could be looked for)``. The first is None when *step* is
+    whether every file could be looked for, why a location can never have
+    one)``. The third asks the PathInputs, not the disk
+    (``PathInput.never_matches``): a 6MWT loader has nothing to load at ROM.
+
+    The first is None when *step* is
     not a file loader that has run. The second is False when the files cannot be
     reached: "cannot tell" is not "everything is missing", nor "no file".
     ``state._discovery_gate`` owns the walk, its cache and the exclusions."""
+    from scifor import PathInput
+
     from scidb.provenance.locations import pathinput_configs
     from scidb.provenance.state import _discovery_gate
 
     if any(step.site_inputs.values()) or not step.site_of:
-        return None, True
+        return None, True, lambda loc: None
     sites = _file_sites(db, step)
     try:
-        if not any(pathinput_configs(db._duck, step.fn_name, call_id=site) for site in sites):
-            return None, True
+        configs = [c for site in sites for c, _k in pathinput_configs(db._duck, step.fn_name, call_id=site)]
+        if not configs:
+            return None, True, lambda loc: None
     except ValueError:  # an unparseable stored spec: _discovery_gate says so
-        return None, True
+        return None, True, lambda loc: None
     found = [
         _discovery_gate(step.fn_name, db, realized_count=n_loaded, call_id=site) for site in sites
     ]
-    return [combo for combos in found for combo in combos or []], None not in found
+    path_inputs = [[v for v in c.values() if isinstance(v, PathInput)] for c in configs]
+
+    def never(loc: dict) -> "str | None":
+        # A call needs every one of its files, and any call would do.
+        whys = [next((w for pi in pis if (w := pi.never_matches(loc))), None) for pis in path_inputs]
+        return "; ".join(dict.fromkeys(whys)) if whys and all(whys) else None
+
+    return [combo for combos in found for combo in combos or []], None not in found, never
 
 
 def _failures_with_a_file(db, step: _Step, failures: list, records: dict[str, dict]) -> list:

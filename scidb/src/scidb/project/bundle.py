@@ -250,10 +250,11 @@ class ExportOptions:
     #: (issue #20): what whoever receives the bundle needs to debug it. On by
     #: default: small, and the bug reporter's export is the default export.
     include_logs: bool = True
-    #: Keep each PathInput's name and template shape but not WHERE its files
-    #: are (``scidb.project.path_redaction``): for a public release. Off, the
-    #: exporter's folders travel as they are (internal project transfers).
-    hide_path_locations: bool = False
+    #: WHERE each PathInput's files are on the exporter's computer. Off, a
+    #: bundle names a data folder (``{gait_data}``) without saying where it is
+    #: (``scidb.project.path_redaction``). On, the folders travel for
+    #: reference; an import never uses them as they are.
+    include_path_locations: bool = False
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -430,7 +431,7 @@ def _hide_locations(sections: "dict[str, dict[str, bytes]]", redaction) -> list:
     # every needle the tables added is known.
     for rel, data in list(sections.get(LOGS_SECTION, {}).items()):
         where = f"{LOGS_SECTION}/{rel}"
-        sections[LOGS_SECTION][rel] = redaction.text(data.decode("utf-8", errors="replace"), where).encode("utf-8")
+        sections[LOGS_SECTION][rel] = redaction.log_text(data.decode("utf-8", errors="replace"), where).encode("utf-8")
     return left
 
 
@@ -654,7 +655,7 @@ def export_project(
     *out_path* (``.sciproject`` appended when missing). Returns the path; *report*,
     when given, is filled with what else the export did.
 
-    With ``options.hide_path_locations`` the PathInput folders are removed
+    Without ``options.include_path_locations`` the PathInput folders are removed
     from every section (``scidb.project.path_redaction``); a folder that is
     still in a file afterwards -- code is never rewritten -- raises
     ``BundleError`` and writes nothing."""
@@ -676,7 +677,7 @@ def export_project(
         )
     from scidb.project.path_redaction import PathRedaction
 
-    redaction = PathRedaction(root) if options.hide_path_locations else None
+    redaction = None if options.include_path_locations else PathRedaction(root, package)
     ctx = ExportContext(root=root, db=db, options=options, package=package, redaction=redaction)
     sections: dict[str, dict[str, bytes]] = {
         CONFIG_SECTION: _config_section(root, relative_paths=redaction is not None),
@@ -728,6 +729,8 @@ def export_project(
             # (the config's paths were made relative at export instead).
             **({} if redaction is not None else {"root": root.as_posix()}),
         },
+        # {root name: the exporter's folder}, for the import to show.
+        "data_folders": {} if redaction is not None else _named_folders(sections.get("code", {})),
         "options": options.to_dict(),
         #: Dataset-intent rows the exporter held, for the import's warnings.
         "intent_rows": intent_rows,
@@ -954,55 +957,127 @@ def _map_path_inputs(text: str, per_name: "Callable[[str, list[dict]], list[dict
     return text, changed
 
 
+def _named_folders(code: "dict[str, bytes]") -> "dict[str, str]":
+    """``{root name: its folder on this machine}`` for every ``{name}`` the
+    entities files among *code* use."""
+    from scifor.project.machine import machine_config, root_name
+
+    roots = machine_config().roots
+    used = set()
+    for rel, data in code.items():
+        if rel.endswith(".toml"):
+            try:
+                arms = _arms_in(data.decode("utf-8"))
+            except ValueError:
+                continue
+            used |= {root_name(a["root_folder"] or "") for each in arms.values() for a in each}
+    return {name: roots[name] for name in sorted(used - {None}) if name in roots}
+
+
+def _placed_arms(declared: "dict[str, list[dict]]", project: dict) -> "tuple[dict, dict[str, dict]]":
+    """The declared arms with every location behind a root's name, and those
+    roots: ``({name: arms}, {root: {"path_inputs", "was"}})``. A folder an
+    exporter wrote out in full gets a name here, so an import never takes the
+    exporter's folder for this machine's. THE rule import and preview share."""
+    from scifor.pathinput import place_template
+    from scifor.project.machine import machine_config, new_root_name, path_below, root_for, root_name
+
+    placed: dict = {}
+    roots: dict[str, dict] = {}
+    named = {root_name(a["root_folder"] or "") for arms in declared.values() for a in arms} - {None}
+    for name, arms in declared.items():
+        placed[name] = []
+        for arm in arms:
+            template, folder = place_template(arm["template"], arm["root_folder"], project.get("root"))
+            root = root_name(folder or "")
+            was = None
+            if folder is not None and root is None:
+                was = folder
+                root = next((n for n, r in roots.items() if r["was"] and path_below(was, r["was"]) == ""), None)
+            if folder is not None and root is None:
+                # root_for knows this machine's names; the project's own count too.
+                root = root_for(folder, str(project.get("package") or "project"))
+                if root in named or root in roots:
+                    root = new_root_name(root, {*named, *roots, *machine_config().roots})
+            if was is not None:
+                folder = f"{{{root}}}"
+            placed[name].append({**arm, "template": template, "root_folder": folder})
+            if root is not None:
+                entry = roots.setdefault(root, {"path_inputs": [], "was": was})
+                if name not in entry["path_inputs"]:
+                    entry["path_inputs"].append(name)
+    return placed, roots
+
+
 def _rewrite_path_inputs(
-    root: Path, kmap, path_roots: "dict[str, str]", report, locations_hidden: bool = False
+    root: Path, kmap, path_roots: "dict[str, str]", report, manifest: dict
 ) -> dict:
     """The PathInputs the new project's entities TOML declares: template
-    placeholders renamed through *kmap*; ``root_folder`` set from
-    *path_roots* (``{name: folder}``, the recipient's copy of the raw data,
-    which is never touched). A PathInput that keeps the exporter's
-    ``root_folder`` is reported, as is a root given for an unknown name.
-    PathInputs declared in Python source cannot be rewritten here and keep
-    their templates."""
-    out = {"rewritten": [], "roots_unchanged": [], "roots_hidden": [], "unknown_roots": []}
+    placeholders renamed through *kmap*, and no location of the exporter's
+    (:func:`_placed_arms`). *path_roots* (``{root name: folder}``, the
+    recipient's copy of the raw data, which is never touched) goes to this
+    machine's ``machine.toml``, not into the project; a folder inside the new
+    project needs no root and starts the template instead. A root still without
+    a folder is reported, as is a folder given for an unknown name. PathInputs
+    declared in Python source cannot be rewritten here."""
+    from scifor.pathinput import place_template
+    from scifor.project import machine
+
+    out = {"rewritten": [], "roots": [], "unknown_roots": []}
     found = _declared_path_inputs(root)
     if found is None:
         out["unknown_roots"] = sorted(path_roots)
         return out
     path, text, declared = found
+    placed, roots = _placed_arms(declared, manifest.get("project") or {})
+    out["unknown_roots"] = sorted(set(path_roots) - set(roots))
 
-    def remap(name: str, arms: "list[dict]") -> "list[dict]":
-        where = f"PathInput {name}"
-        if name not in path_roots:
-            roots = sorted({a["root_folder"] for a in arms if a["root_folder"]})
-            if roots:
-                out["roots_unchanged"].append({"name": name, "root_folder": roots})
-                report.flagged.append(
-                    (where, f"root_folder is still the exporter's {roots}; give your own")
-                )
-            elif locations_hidden:
-                out["roots_hidden"].append(name)
-                report.flagged.append(
-                    (where, "the exporter hid its folder; give yours with --path-root "
-                     f"{name}=FOLDER, otherwise files are looked for in the project folder")
-                )
-        return [
-            {
-                **kmap.path_input_arm(a, where, report),
-                "root_folder": path_roots.get(name, a["root_folder"]),
-            }
-            for a in arms
-        ]
+    folder_of: dict[str, str] = {}  # what "{name}" becomes in the entities file
+    for name, entry in roots.items():
+        given, here = path_roots.get(name), machine.machine_config().roots.get(name)
+        now, folder = name, given or here
+        if given is not None and machine.path_below(given, root) is not None:
+            folder_of[name] = given
+        elif given is not None:
+            try:
+                machine.set_root(now, given)
+            except machine.RootTaken:
+                # Another project here has the name for another folder.
+                now = machine.new_root_name(name, machine.machine_config().roots)
+                machine.set_root(now, given)
+            except ValueError as e:
+                raise BundleError(f"--path-root {name}: {e}") from e
+        if name not in folder_of:
+            folder_of[name] = f"{{{now}}}"
+        out["roots"].append({
+            "name": now, "folder": folder, "path_inputs": entry["path_inputs"],
+            "status": "set" if given else "already set here" if here else "not set",
+        })
+        if folder is None:
+            report.flagged.append(
+                (f"PathInput {', '.join(entry['path_inputs'])}",
+                 f"its data folder {{{now}}} is not set on this computer; choose it in the PathInput's settings")
+            )
+
+    def remap(name: str, _arms: "list[dict]") -> "list[dict]":
+        arms = []
+        for arm in placed[name]:
+            arm = kmap.path_input_arm(arm, f"PathInput {name}", report)
+            written = arm["root_folder"] or ""
+            base = machine.root_name(written)
+            if base is not None:
+                written = folder_of[base] + written[len(base) + 2:]
+            template, folder = place_template(arm["template"], written or None, root)
+            arms.append({**arm, "template": template, "root_folder": folder})
+        return arms
 
     new_text, out["rewritten"] = _map_path_inputs(text, remap)
-    out["unknown_roots"] = sorted(set(path_roots) - set(declared))
     if out["rewritten"]:
         path.write_text(new_text, encoding="utf-8")
     Log.info(
-        f"[bundle] PathInputs: {len(out['rewritten'])} rewritten, "
-        f"{len(out['roots_unchanged'])} keep the exporter's root, "
-        f"{len(out['roots_hidden'])} hidden by the exporter, "
-        f"{len(out['unknown_roots'])} root(s) given for unknown names"
+        f"[bundle] PathInputs: {len(out['rewritten'])} rewritten; data folders "
+        f"{[(r['name'], r['status'], r['folder']) for r in out['roots']]}; "
+        f"{len(out['unknown_roots'])} given for unknown names"
     )
     return out
 
@@ -1280,8 +1355,7 @@ def import_project(
     _run(PHASE_FILES, ImportContext(root=root, db=None, db_path=db_path, schema_keys=keys,
                                     manifest=manifest, key_map=kmap, map_report=map_report))
     report.sections["path_inputs"] = _rewrite_path_inputs(
-        root, kmap, path_roots or {}, map_report,
-        locations_hidden=bool((manifest.get("options") or {}).get("hide_path_locations")),
+        root, kmap, path_roots or {}, map_report, manifest,
     )
 
     env_files = bundle.sections.get(ENV_SECTION, {})
@@ -1397,8 +1471,6 @@ def preview(
         "database": project.get("database"),
         "exported_root": project.get("root"),
         "options": manifest.get("options") or {},
-        # The exporter hid its PathInput folders: the dialog says so instead of "(none)".
-        "paths_hidden": bool((manifest.get("options") or {}).get("hide_path_locations")),
         "sections": {
             name: {"files": len(files), "bytes": sum(len(d) for d in files.values())}
             for name, files in sorted(bundle.sections.items())
@@ -1409,6 +1481,9 @@ def preview(
         # 2026-11-08 did not count them); the dialog asks "same data?" on them.
         "value_rule_rows": manifest.get("value_rule_rows"),
         "path_inputs": [],
+        # The data folders to ask for, each once: ``was`` the exporter's folder
+        # (when included), ``here`` what this computer already has under the name.
+        "roots": [],
         "environment": None,
     }
     with tempfile.TemporaryDirectory() as tmp:
@@ -1428,6 +1503,22 @@ def preview(
                 provider.import_(ctx, files)
         found = _declared_path_inputs(root)
         if found is not None:
+            from scifor.project.machine import machine_config
+
+            _placed, roots = _placed_arms(found[2], project)
+            folders, here = manifest.get("data_folders") or {}, machine_config().roots
+            out["roots"] = [
+                {
+                    "name": name,
+                    "path_inputs": r["path_inputs"],
+                    "templates": list(dict.fromkeys(
+                        a["template"] for n in r["path_inputs"] for a in _placed[n]
+                    )),
+                    "was": r["was"] or folders.get(name),
+                    "here": here.get(name),
+                }
+                for name, r in roots.items()
+            ]
             out["path_inputs"] = [
                 {
                     "name": name,

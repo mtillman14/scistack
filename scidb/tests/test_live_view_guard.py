@@ -67,6 +67,7 @@ ALLOWED: dict[str, str] = {
     "scidb/src/scidb/inspect/variant_cards.py": ALL,
     "scidb/src/scidb/inspect/api.py": "status totals (labelled), structure, audit",
     "scidb/src/scidb/inspect/report.py": HISTORY,
+    "scidb/src/scidb/project/path_redaction.py": "history: an export removes the folders of every run",
     "scidb/src/scidb/project/verify.py": HISTORY,
     "scidb/src/scidb/provenance/findings.py": HISTORY,
     "scidb/src/scidb/provenance/run_report.py": HISTORY,

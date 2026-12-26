@@ -44,6 +44,7 @@ import {
   type PathInputAliases,
 } from './pathInputAliases'
 import { type PathInputKeyRegex } from './pathInputKeyRegex'
+import PathInputDataFolder from './PathInputDataFolder'
 import PathInputLocations from './PathInputLocations'
 import {
   declaredNote,
@@ -75,7 +76,15 @@ export default function PathInputSettingsPanel({ id, label, template, root_folde
   const { bumpGraph, currentScope } = useScope()
   const [deepCopyError, setDeepCopyError] = useState('')
   const [templateDraft, setTemplateDraft] = useState(template)
-  const [rootDraft, setRootDraft] = useState(root_folder ?? '')
+  // A root's folder can change without the declaration changing at all.
+  const [folderChanges, setFolderChanges] = useState(0)
+  const version = JSON.stringify([template, root_folder, aliases, key_regex, alternate_templates])
+  const folderChanged = useCallback(() => {
+    setFolderChanges(n => n + 1)
+    bumpGraph()
+  }, [bumpGraph])
+  // Choosing a folder can rewrite the template (a sub-folder of the project).
+  useEffect(() => { setTemplateDraft(template) }, [template])
   const [altDraft, setAltDraft] = useState('')
   const [aliasKey, setAliasKey] = useState('')
   const [aliasCanonical, setAliasCanonical] = useState('')
@@ -135,12 +144,11 @@ export default function PathInputSettingsPanel({ id, label, template, root_folde
   const write = (change: Record<string, unknown>) =>
     submit('update_path_input', { name: label, ...change })
 
-  const templateDirty =
-    templateDraft !== template || rootDraft !== (root_folder ?? '')
+  const templateDirty = templateDraft !== template
 
   const saveTemplate = () => {
     if (!templateDirty) return
-    write({ template: templateDraft, root_folder: rootDraft.trim() || null })
+    write({ template: templateDraft })
   }
 
   const addAlternate = async () => {
@@ -251,26 +259,12 @@ export default function PathInputSettingsPanel({ id, label, template, root_folde
         )}
       </section>
 
-      <section style={styles.section}>
-        <div style={styles.sectionTitle}>Root Folder</div>
-        <input
-          style={locked ? styles.inputLocked : styles.input}
-          value={rootDraft}
-          disabled={inputsDisabled}
-          placeholder="(not set)"
-          onChange={e => { setRootDraft(e.target.value); clearError() }}
-          onBlur={saveTemplate}
-          onKeyDown={e => {
-            if (e.key === 'Enter') saveTemplate()
-            if (e.key === 'Escape') { setRootDraft(root_folder ?? ''); clearError() }
-          }}
-        />
-      </section>
+      <PathInputDataFolder name={label} version={version} onChanged={folderChanged} />
 
       <PathInputLocations
         name={label}
         pipelineId={currentScope}
-        version={JSON.stringify([template, root_folder, aliases, key_regex, alternate_templates])}
+        version={`${version}#${folderChanges}`}
       />
 
       <section style={styles.section}>

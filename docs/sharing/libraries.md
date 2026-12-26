@@ -97,7 +97,7 @@ Its Variables are not renamed: a library's `RawEMG` and your project's `RawEMG` 
 A library brings defaults; your project decides.
 
 - **Parameters** (like `CUTOFF`) are project-wide. **Your project's value always wins**: if your entities file declares `CUTOFF`, the library's default is ignored.
-- **Path inputs** never carry a root folder from the library. Set yours in your entities file before running.
+- **Path inputs** never carry a folder from the library. Before running, select each one on the canvas and choose where your files are under **Data location** (the project folder, or another folder on this computer).
 - **Step values** are a function's own default arguments that nothing feeds, like `gain=1.0` in `emg_tools.filter_emg`. When you compose a [pipeline](../api/scidb.md#pipelines) that uses another one, set a step value for that use only with `bind`, by the function's recorded name and the argument:
 
     ```python

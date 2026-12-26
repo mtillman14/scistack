@@ -90,6 +90,9 @@ export interface InputCard {
   // A parameter, constant or path input:
   name?: string | null
   values?: string[]
+  /** A path input: the real folders this run read it from. Absent or empty:
+   *  the project folder, or a run from before they were kept. */
+  folders?: string[]
 }
 
 export interface DataKind {

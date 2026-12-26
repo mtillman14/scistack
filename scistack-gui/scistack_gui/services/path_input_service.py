@@ -327,3 +327,199 @@ def key_regex_error(
     return None
 
 
+
+
+# ---------------------------------------------------------------------------
+# Where a PathInput's files are: the data folder
+# ---------------------------------------------------------------------------
+
+
+def arms_of(declared) -> list:
+    from scifor import PathInput
+
+    return [declared] if isinstance(declared, PathInput) else list(declared.alternatives)
+
+
+def written_folder(arm) -> "str | None":
+    """The data folder *arm* declares, as written: a root (``{lab_data}``), a
+    full path, or None for the project folder."""
+    from scifor.pathinput import place_template
+
+    from scistack_gui.project import registry
+
+    root = str(arm.root_folder) if arm.root_folder is not None else None
+    return place_template(arm.path_template, root, registry.get_project_root())[1]
+
+
+def unset_folders(declared) -> list[str]:
+    """The folders *declared* names that mean nothing on this computer (a root
+    without a folder, another system's path), as written. THE test the startup
+    notice, a library's form and a run's refusal share. The disk is not asked:
+    a folder that is only not mounted now is refused at the run itself."""
+    from scifor.project.machine import unresolvable_here
+
+    written = {written_folder(arm) for arm in arms_of(declared)} - {None}
+    return sorted(w for w in written if unresolvable_here(w) is not None)
+
+
+def _same_folder(a: "str | None", b: "str | None") -> bool:
+    from scifor.project.machine import path_below
+
+    return a is not None and b is not None and path_below(a, b) == ""
+
+
+def _sharing(folder: "str | None") -> list[str]:
+    """The PathInputs whose files are in *folder* (as written). The project
+    folder is shared by nothing: it is not a location to move."""
+    from scistack_gui.project import registry
+
+    return sorted(
+        name for name, declared in registry.get_path_inputs_registry().items()
+        if any(_same_folder(written_folder(a), folder) for a in arms_of(declared))
+    )
+
+
+def data_folder(name: str) -> dict:
+    """Where *name*'s files are on this computer: ``{written, root, folder,
+    missing (why the folder is not here, or None), shared_with, editable}``.
+    ``written`` None is the project folder, which needs no more said. A
+    PathInput declared in code is editable here when it names a root: only
+    this computer's folder changes."""
+    from scifor.project.machine import root_name
+
+    from scistack_gui.project import registry
+    from scistack_gui.services.target_file_service import entity_editability
+
+    declared = registry.get_path_inputs_registry().get(name)
+    if declared is None:
+        raise KeyError(f"PathInput '{name}' is not declared")
+    arm = arms_of(declared)[0]
+    written = written_folder(arm)
+    root = root_name(written or "")
+    missing = arm.missing_root() if written is not None else None
+    out = {
+        "written": written,
+        "root": root,
+        "folder": arm.data_folder() if written is not None else None,
+        "missing": missing,
+        "shared_with": [n for n in _sharing(written) if n != name],
+        "editable": (root is not None and written == f"{{{root}}}")
+        or bool(entity_editability("path_input", name).get("editable")),
+    }
+    if missing and root and arm.folder_text().endswith("not set on this computer"):
+        out["folder"] = None
+    return out
+
+
+def set_data_folder(name: str, folder: "str | None", only_this: bool = False) -> dict:
+    """Say where *name*'s files are on this computer. THE one way the GUI
+    changes it.
+
+    Outside the project the folder goes to ``~/.scistack/machine.toml`` and the
+    declaration holds only its name, so the project never says where anyone's
+    data is. Inside the project no name is needed: a sub-folder starts the
+    template. None is the project folder itself.
+
+    Every PathInput declared in the same folder moves with it unless
+    *only_this*: opening a project on another computer is then one choice."""
+    from pathlib import Path
+
+    from scifor.project import machine
+
+    from scistack_gui.project import registry
+    from scistack_gui.services.target_file_service import entity_editability
+
+    declared = registry.get_path_inputs_registry()
+    if name not in declared:
+        return {"ok": False, "error": f"PathInput '{name}' is not declared"}
+    project = registry.get_project_root()
+    folder = (folder or "").strip() or None
+    if folder is not None:
+        # Asked before is_dir: "/home/me" on Windows is "\home\me" of the drive.
+        why = machine.unresolvable_here(folder)
+        if why is None and not Path(folder).is_absolute():
+            why = "give its full path"
+        if why is None and not Path(folder).is_dir():
+            why = "there is no such folder on this computer"
+        if why is not None:
+            return {"ok": False, "error": f"{folder}: {why}"}
+    inside = folder is None or (project is not None and machine.path_below(folder, project) is not None)
+
+    was = written_folder(arms_of(declared[name])[0])
+    root = machine.root_name(was or "")
+    names = [name] if only_this or was is None else _sharing(was)
+
+    if (
+        not inside and root is not None and was == f"{{{root}}}"
+        and (not only_this or _sharing(was) == [name])
+        and not _in_project_settings(was, project)
+    ):
+        # The declarations already say this root: only this computer changes,
+        # so a PathInput declared in code can be pointed at its folder too.
+        try:
+            machine.set_root(root, folder, replace=True)
+        except (ValueError, OSError) as e:
+            return {"ok": False, "error": str(e)}
+        logger.info("[path_input_service] %s: root {%s} -> %s, shared by %s", name, root, folder, names)
+        return {"ok": True, "moved": names, "locked": []}
+
+    locked = [n for n in names if not entity_editability("path_input", n).get("editable", True)]
+    if name in locked:
+        return {"ok": False, "error": f"'{name}' is declared in code; change its folder there."}
+    written = folder
+    if not inside:
+        written = _new_root(folder, project)
+        if isinstance(written, dict):
+            return written
+    moved = []
+    for n in names:
+        if n in locked:
+            continue
+        result = update_path_input(n, **_with_folder(declared[n], was, written, project))
+        if not result.get("ok"):
+            return {**result, "moved": moved, "locked": locked}
+        moved.append(n)
+    logger.info(
+        "[path_input_service] %s: data folder %s -> %s (%s); moved %s, declared in code %s",
+        name, was or "(project folder)", written or "(project folder)", folder, moved, locked,
+    )
+    return {"ok": True, "moved": moved, "locked": locked}
+
+
+def _in_project_settings(written: str, project) -> bool:
+    """Whether ``scistack.toml`` uses the root *written* too (a library folder,
+    the database): moving it for a PathInput would move those with it."""
+    from scifor.project.config import CONFIG_FILENAME
+
+    path = project / CONFIG_FILENAME if project is not None else None
+    return path is not None and path.is_file() and written in path.read_text(encoding="utf-8")
+
+
+def _new_root(folder: str, project) -> "str | dict":
+    """``{name}`` for *folder*, saved on this computer; or the refusal."""
+    from scifor.project import machine
+
+    root = machine.root_for(folder, project.name if project is not None else "project")
+    try:
+        machine.set_root(root, folder)
+    except (ValueError, OSError) as e:
+        return {"ok": False, "error": str(e)}
+    return f"{{{root}}}"
+
+
+def _with_folder(declared, was: "str | None", written: "str | None", project) -> dict:
+    """:func:`update_path_input`'s arguments for *declared* with every arm that
+    was in the folder *was* now in *written*."""
+    from scifor.pathinput import place_template
+
+    from scistack_gui.domain.graph_builder import path_input_display
+
+    shown = path_input_display(declared)
+    fields = []
+    for arm, now in zip(arms_of(declared), [shown, *shown["alternate_templates"]], strict=True):
+        root = str(arm.root_folder) if arm.root_folder is not None else None
+        template, folder = place_template(arm.path_template, root, project)
+        if folder == was or _same_folder(folder, was):
+            template, folder = place_template(template, written, project)
+        fields.append({**now, "template": template, "root_folder": folder})
+    return {**fields[0], "alternate_templates": fields[1:]}

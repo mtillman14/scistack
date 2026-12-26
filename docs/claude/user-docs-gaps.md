@@ -60,8 +60,9 @@ Still open on this topic:
 
 ### Moving projects between machines and people
 
-**Closed 2026-11-21.** `hide_path_locations` is documented in
-`docs/sharing/export-import.md` and `.ui.md` ("Hide where your raw files are",
+**Closed 2026-11-21, updated 2026-12-26.** Leaving out data folders
+(`include_path_locations`, off) is documented in
+`docs/sharing/export-import.md` and `.ui.md` ("Where your raw files are",
 plus the import's `--path-root` / Choose my folder… note). Machine roots are
 in `docs/getting-started/project-files.md` ("Folders that live somewhere
 different on each computer").

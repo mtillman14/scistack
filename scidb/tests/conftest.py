@@ -171,3 +171,16 @@ def code_labels(db, fn_name: str) -> list[str]:
     from scidb.provenance.query import function_versions
 
     return [v["version"] for v in function_versions(db._duck, [fn_name]).get(fn_name, [])]
+
+
+@pytest.fixture(autouse=True)
+def pin_machine_file(tmp_path_factory, monkeypatch):
+    """A per-test ``machine.toml``: an import and the location rules read and
+    write it, and unpinned that is the developer's own ``~/.scistack``."""
+    from scifor.project import machine
+
+    path = tmp_path_factory.mktemp("machine") / "machine.toml"
+    monkeypatch.setenv(machine.MACHINE_FILE_ENV, str(path))
+    machine._cache.clear()
+    yield path
+    machine._cache.clear()

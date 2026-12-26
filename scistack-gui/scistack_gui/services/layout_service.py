@@ -1051,6 +1051,21 @@ def update_path_input(
     return result
 
 
+def set_path_input_folder(name: str, folder: "str | None", only_this: bool = False) -> dict:
+    """Say where a PathInput's files are on this computer
+    (``path_input_service.set_data_folder``)."""
+    from scidb.provenance.state import clear_discovery_cache
+
+    from scistack_gui.services.path_input_service import set_data_folder
+
+    result = set_data_folder(name, folder, only_this)
+    if result.get("ok"):
+        # Same declaration, other files: the walk of a moment ago is another folder's.
+        clear_discovery_cache()
+        _notify_dag_updated()
+    return result
+
+
 def _auto_declare_schema_key_types(key_regex, alternate_templates) -> dict:
     """A saved digit-only ``key_regex`` declares an undeclared schema key
     numeric (``schema_key_type_service.auto_declare_from_key_regex``). Never

@@ -285,7 +285,7 @@ function AttachStep({ saved }: { saved: ExportResult }) {
         {saved.options.include_history ? ", run history" : ""}
         {saved.options.include_logs ? ", the end of your logs" : ""}
         {saved.options.include_data ? ", saved data" : ", no data"}
-        {saved.options.hide_path_locations ? "; data folder paths hidden" : ""}.
+        {saved.options.include_path_locations ? "; where your data folders are" : "; not where your data folders are"}.
       </div>
       {tooBig && (
         <div style={{ fontSize: 12, color: "#fbbf24", marginTop: 8 }}>

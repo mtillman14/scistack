@@ -215,7 +215,7 @@ def test_redaction_transforms_while_copying_and_flags_leftovers():
     try:
         table_copy.load(c, out)
         value = json.loads(c.fetchone("SELECT value_repr FROM _constant WHERE record_id = 'r1'")[0])
-        assert value["root_folder"] is None and value["template"] == "{subject}.csv"
+        assert value["root_folder"] == "{project_data}" and value["template"] == "{subject}.csv"
         assert c.fetchone("SELECT value_repr FROM _constant WHERE record_id = 'r2'")[0] == "3"
         assert c.fetchall("SELECT k, text, n FROM notes ORDER BY k") == [
             ("a", "ran from <PathInput RAW>/S01", 1), ("b", "clean", 2),

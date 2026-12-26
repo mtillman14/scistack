@@ -144,7 +144,6 @@ class ParameterName(BaseModel):
 class PathInputCreate(BaseModel):
     name: str
     template: str | None = ""
-    root_folder: str | None = None
 
 
 class PathInputAliasChange(BaseModel):
@@ -167,13 +166,26 @@ class PathInputLocations(BaseModel):
     pipeline_id: str | None = None
 
 
+class PathInputFolder(BaseModel):
+    """Where a PathInput's files are on this computer. ``folder`` None is the
+    project folder. ``only_this`` leaves the PathInputs sharing its folder."""
+
+    name: str
+    folder: str | None = None
+    only_this: bool = False
+
+
+class PathInputName(BaseModel):
+    name: str
+
+
 class PathInputUpdate(BaseModel):
     """A field left out keeps its declared value, so a panel sends only what
-    the user changed. ``alias`` / ``pattern`` change ONE entry."""
+    the user changed. ``alias`` / ``pattern`` change ONE entry. The data folder
+    has its own request (:class:`PathInputFolder`)."""
 
     name: str
     template: str | None = None
-    root_folder: str | None = None
     alternate_templates: list[dict] | None = None
     aliases: dict[str, dict[str, list[str]]] | None = None
     key_regex: dict[str, str] | None = None
@@ -327,7 +339,7 @@ def _get_path_inputs() -> list:
 
 
 def _create_path_input(req: PathInputCreate) -> dict:
-    return layout_service.create_path_input(req.name, req.template or "", req.root_folder)
+    return layout_service.create_path_input(req.name, req.template or "")
 
 
 def _path_input_locations(req: PathInputLocations) -> dict:
@@ -335,6 +347,16 @@ def _path_input_locations(req: PathInputLocations) -> dict:
     from scistack_gui.services import path_input_service
 
     return path_input_service.save_locations(req.name, req.pipeline_id)
+
+
+def _get_path_input_folder(req: PathInputName) -> dict:
+    from scistack_gui.services import path_input_service
+
+    return path_input_service.data_folder(req.name)
+
+
+def _set_path_input_folder(req: PathInputFolder) -> dict:
+    return layout_service.set_path_input_folder(req.name, req.folder, req.only_this)
 
 
 def _update_path_input(req: PathInputUpdate) -> dict:
@@ -459,6 +481,8 @@ LAYOUT_HANDLERS: tuple[Handler, ...] = (
     Handler("create_path_input", "/path-inputs", PathInputCreate, _create_path_input, needs_db=False, undoable=True, undo_label="add path input"),
     Handler("update_path_input", "/path-inputs/{name}", PathInputUpdate, _update_path_input, needs_db=False, http_method="PUT", undoable=True, undo_label="edit path input"),
     Handler("path_input_locations", "/path-inputs/{name}/locations", PathInputLocations, _path_input_locations, needs_db=False, holds_db_lock=False, undoable=False, http_errors=_BAD_REQUEST),
+    Handler("get_path_input_folder", "/path-inputs/{name}/folder", PathInputName, _get_path_input_folder, needs_db=False, holds_db_lock=False, http_method="GET", http_errors={KeyError: 404}),
+    Handler("set_path_input_folder", "/path-inputs/{name}/folder", PathInputFolder, _set_path_input_folder, needs_db=False, http_method="PUT", undoable=True, undo_label="choose data folder"),
     Handler("rename_path_input", "/path-inputs/{name}/rename", PathInputRename, _rename_path_input, needs_db=False, undoable=True, undo_label="rename path input"),
     Handler("delete_path_input", "/path-inputs/{name}", NamedInScope, _delete_path_input, needs_db=False, http_method="DELETE", body=True, undoable=True, undo_label="remove path input"),
     Handler("deep_copy_path_input", "/path-inputs/{node_id}/deep-copy", NodeRef, _deep_copy_path_input, needs_db=False, http_errors=_BAD_REQUEST, body=False, undoable=True, undo_label="copy path input"),
