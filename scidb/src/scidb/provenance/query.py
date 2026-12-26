@@ -48,6 +48,7 @@ from scidb.provenance.graph import (
     parse_glue_extra_param,
 )
 from scifor.distribute import distribute_option
+from sciduckdb.read_memo import remember_reads
 
 logger = logging.getLogger(__name__)
 
@@ -1634,13 +1635,19 @@ def saved_at_batch(duck, record_ids) -> dict:
     ids = list(dict.fromkeys(record_ids))
     if not ids:
         return {}
-    rows = _chunked_in(
-        duck,
-        "SELECT record_id, MAX(timestamp) FROM _record_save "
-        "WHERE record_id IN ({ph}) GROUP BY record_id",
-        ids,
-    )
-    return {rid: ts for rid, ts in rows}
+    # Asked per step and per changed input (109 times for 8 steps,
+    # 2026-12-26): inside a current_record_snapshot each record is read once.
+    known = _shared_read(duck, "saved_at", None, dict) if _SNAPSHOT.get() is not None else {}
+    new = [rid for rid in ids if rid not in known]
+    if new:
+        known.update(dict.fromkeys(new))
+        known.update(_chunked_in(
+            duck,
+            "SELECT record_id, MAX(timestamp) FROM _record_save "
+            "WHERE record_id IN ({ph}) GROUP BY record_id",
+            new,
+        ))
+    return {rid: known[rid] for rid in ids if known[rid] is not None}
 
 
 def producing_function_versions_batch(duck, record_ids) -> dict:
@@ -4718,7 +4725,8 @@ def current_record_snapshot(duck):
     thread's readers are never served from it.
 
     The block also shares the other answers every step of a build asks for
-    again (:func:`_shared_read`).
+    again (:func:`_shared_read`), and never sends DuckDB an exact repeat
+    (``sciduckdb.read_memo``).
     """
     if _SNAPSHOT.get() is not None or not isinstance(getattr(duck, "write_count", None), int):
         yield
@@ -4727,7 +4735,8 @@ def current_record_snapshot(duck):
             "read_ms": 0.0, "shared": {}, "shared_at": None, "tally": {}}
     token = _SNAPSHOT.set(snap)
     try:
-        yield
+        with remember_reads(duck):
+            yield
     finally:
         _SNAPSHOT.reset(token)
         logger.debug(

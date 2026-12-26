@@ -2166,8 +2166,11 @@ class TestPlacementRunState:
         graph = chain.get("/api/pipeline").json()
         node = next(n for n in graph["nodes"] if n["id"] == use_id)
         assert node["data"].get("run_state") == "red", node["data"]
-        members = set(node["data"]["run_state_members"])
-        assert members and members <= {"fcn_b", "fcn_d"}, members
+        red = {s["label"] for s in node["data"]["inside"] if s["state"] == "red"}
+        assert red == {"fcn_b", "fcn_d"}, node["data"]["inside"]
+        # Never ran: nothing to count, so no bar, and the line says it.
+        assert node["data"]["group"]["state_counts"] == {}
+        assert node["data"]["why"]["text"].startswith("fcn_b: "), node["data"]["why"]
 
 
 class TestPortFedStepIsConnected:

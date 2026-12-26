@@ -197,7 +197,7 @@ def _include_schema_combo(db, req: InventoryRowChange) -> dict:
 
 
 class DataViewQuery(BaseModel):
-    # "view" | "step" | "outdated" | "cleanup_plan" | "roles" | "cell"
+    # "view" | "step" | "submodule" | "outdated" | "cleanup_plan" | "roles" | "cell"
     # (services/step_status_service.data_view).
     part: str
     variables: list[str] | None = None
@@ -217,6 +217,13 @@ class DataViewQuery(BaseModel):
     #: ({variable, column?, op, value}, a function node's Filters rows) that
     #: the table's rows must pass (scidb.model.filters.filter_report).
     where: list[dict[str, Any]] | None = None
+    #: With "submodule": the submodule, its name, and its steps as its canvas
+    #: node carries them (``data.inside``, submodule_status_service); its end
+    #: results go in ``variables``. *drawn*: the counts and colour of the node.
+    pipeline_id: str | None = None
+    name: str | None = None
+    steps: list[dict[str, Any]] | None = None
+    drawn: dict[str, Any] | None = None
 
 
 def _data_view(db, req: DataViewQuery) -> dict:
@@ -227,6 +234,7 @@ def _data_view(db, req: DataViewQuery) -> dict:
         everything=req.everything, function_name=req.function_name,
         node_id=req.node_id, judged_as=req.judged_as,
         variable=req.variable, record_ids=req.record_ids, where=req.where,
+        pipeline_id=req.pipeline_id, name=req.name, steps=req.steps, drawn=req.drawn,
     )
 
 

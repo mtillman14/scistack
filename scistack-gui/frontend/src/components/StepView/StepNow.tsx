@@ -9,18 +9,16 @@
  * state, count and sentence is scidb's (`scidb.provenance.data_view.step_view`).
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { Node } from '@xyflow/react'
+import { useEffect, useMemo, useState } from 'react'
 import { callBackend, isVSCodeMode, revealInOs } from '../../api'
-import { useBackendMessage } from '../../hooks/useBackendMessage'
-import { inputSource, type GraphPayload } from '../../sidePanel/pipelineTreeCore'
-import { LatestOnly } from '../DAG/latestOnly'
+import type { InputSource } from '../../sidePanel/pipelineTreeCore'
 import type { StandingPart, StepVerdict } from '../DAG/stepVerdict'
 import CellPane, { stepsText, type Selected } from '../DataView/CellPane'
 import LocationTable, { useLocationRows, type LocationRows, type RunBeside } from '../DataView/LocationTable'
 import { judgedColumns, type CellState, type Column, type DataViewReply, type OutcomeCell, type Row } from '../DataView/dataView'
 import { styles } from '../DataView/dataViewStyles'
 import { openDataView } from '../DataView/openDataView'
+import { useStepReply } from './useStepReply'
 
 type StepReply = DataViewReply & {
   verdict: StepVerdict
@@ -37,78 +35,44 @@ export interface ShownRun extends RunBeside {
 
 interface Props {
   functionName: string
-  /** The step's node on the open canvas; null when it is not on it. */
-  node: Node | null
-  graph: GraphPayload
-  onGoTo: (nodeId: string) => void
+  nodeId: string | null
+  /** The question the step's node was judged on (`data.judged_as`). */
+  judgedAs: Record<string, unknown> | null
+  /** Where an input comes from; null when the step is neither on the open
+   *  canvas nor in a submodule on it. */
+  sourceOf: ((variable: string) => InputSource) | null
+  onGoTo: (source: InputSource) => void
   /** The run The Diff shows: a column here, whose outcomes filter the rows. */
   run: ShownRun | null
 }
 
 /** Mounted once per step (its parent keys it). */
-export default function StepNow({ functionName, node, graph, onGoTo, run }: Props) {
-  const data = node?.data as { judged_as?: Record<string, unknown> } | undefined
-  const [reply, setReply] = useState<StepReply | null>(null)
-  const [error, setError] = useState('')
+export default function StepNow({ functionName, nodeId, judgedAs, sourceOf, onGoTo, run }: Props) {
   const [selected, setSelected] = useState<Selected | null>(null)
   const [source, setSource] = useState('')
   const [did, setDid] = useState<{ cell: OutcomeCell; row: Row } | null>(null)
+
+  // A canvas refresh re-sends the node; only a changed question asks again.
+  const { reply, error, load } = useStepReply<StepReply>(
+    functionName, JSON.stringify([functionName, nodeId, judgedAs]),
+    { part: 'step', function_name: functionName, node_id: nodeId, judged_as: judgedAs },
+  )
   const columns = useMemo(() => reply?.columns ?? [], [reply])
   // The sentence is about the step: its counts filter by what it writes.
   const judged = useMemo(() => judgedColumns(columns), [columns])
   const table = useLocationRows('StepView', reply, judged, undefined, run)
   const runColumn = run?.column
 
-  // A canvas refresh re-sends the node; only a changed question asks again.
-  const question = JSON.stringify([functionName, node?.id ?? null, data?.judged_as ?? null])
-  const current = useRef(question)
-  current.current = question
-  const mounted = useRef(true)
-  useEffect(() => {
-    mounted.current = true
-    return () => { mounted.current = false }
-  }, [])
-  const fetchStep = async (trigger: string, coalesced: number) => {
-    if (!mounted.current) return
-    const t0 = performance.now()
-    const left = () => {
-      if (mounted.current && current.current === question) return false
-      console.info(`[StepView] reply for ${functionName} dropped after ${Math.round(performance.now() - t0)} ms: the view moved on`)
-      return true
-    }
-    try {
-      const r = await callBackend('data_view', {
-        part: 'step', function_name: functionName, node_id: node?.id ?? null, judged_as: data?.judged_as ?? null,
-      }) as StepReply
-      if (left()) return
-      setReply(r)
-      setError('')
-      console.info(`[StepView] ${functionName}: ${r.columns.length} column(s), ${r.locations.length} location(s) in ${Math.round(performance.now() - t0)} ms (${trigger}${coalesced ? `, stood in for ${coalesced} more` : ''})`)
-    } catch (err) {
-      if (!left()) setError((err as Error).message)
-    }
-  }
-  const fetchRef = useRef(fetchStep)
-  fetchRef.current = fetchStep
-  const gate = useRef<LatestOnly | null>(null)
-  if (gate.current === null) gate.current = new LatestOnly((t, n) => fetchRef.current(t, n))
-  const load = useCallback((trigger = 'change here') => gate.current!.request(trigger), [])
-  useEffect(() => { load('step') }, [load, question])
-  useBackendMessage(useCallback((msg) => {
-    const kind = (msg.type ?? msg.method) as string | undefined
-    if (kind === 'dag_updated' || kind === 'run_done') load(kind)
-  }, [load]))
-
   const openHeader = (col: Column) => {
-    if (!node) return
-    const from = inputSource(graph, node.id, col.variable)
-    if (from.kind === 'step') onGoTo(from.node.id)
-    else setSource(from.text)
+    if (!sourceOf) return
+    const from = sourceOf(col.variable)
+    if (from.kind === 'elsewhere') setSource(from.text)
+    else onGoTo(from)
   }
 
   return (
     <div>
-      {!node && (
+      {!sourceOf && (
         <div style={styles.muted} data-testid="step-not-on-canvas">
           This step is not on the open canvas (or is on it more than once), so every use of {functionName} is judged together.
         </div>
@@ -145,7 +109,7 @@ export default function StepNow({ functionName, node, graph, onGoTo, run }: Prop
               feeds={run?.feeds}
               onFile={openFigure}
               onHeader={openHeader}
-              canClick={col => col.role === 'input' && node !== null}
+              canClick={col => col.role === 'input' && sourceOf !== null}
               headerHint="An input. Click to go to the step that made it."
             />
           </div>
@@ -174,7 +138,7 @@ function openFigure(path: string) {
 
 /** The step's standing, in scidb's words (`StepVerdict.standing`). A part
  *  about some rows is a link that keeps only them; again shows all. */
-function Standing({ parts, table }: { parts: StandingPart[]; table: LocationRows }) {
+export function Standing({ parts, table }: { parts: StandingPart[]; table: LocationRows }) {
   const [only, setOnly] = useState<string | null>(null)
   const pick = (state: string) => {
     const next = only === state ? null : state

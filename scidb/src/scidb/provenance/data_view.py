@@ -212,6 +212,59 @@ def step_view(
     return {**reply, "figures": figures, "verdict": {**verdict.to_dict(location_limit=0), "outputs": []}}
 
 
+def steps_view(
+    db: "DatabaseManager", name: str, members, *, outputs=None, fn_registry: dict | None = None
+) -> dict:
+    """Several steps read as one (a GUI submodule): what goes in, what comes
+    out and what is made inside, side by side at each location.
+
+    *members*: ``step_group.Member`` in pipeline order, each with its own
+    ``status.step_status`` verdict. *outputs*: the variables that leave the
+    group (``step_group.group_status``). The reply is :func:`data_view`'s
+    shape. Each column has its ``role`` (input / output / inside); a bad cell
+    of a variable made inside shows the worst state behind it and, in
+    ``cause``, the step it starts at. ``group`` holds the counts and the steps
+    to look at.
+    """
+    from scidb.model.figure_identity import is_figure_type
+    from scidb.provenance.step_group import group_status
+
+    t0 = time.perf_counter()
+    members = list(members)
+    schema_keys = list(db.dataset_schema_keys)
+    timings: dict[str, float] = {}
+    group = group_status(name, members, outputs)
+    timings["starts_at"] = time.perf_counter() - t0
+    location_filter = _scope_filter()
+    columns = []
+    for x in dict.fromkeys(x for m in members for x in m.verdict.inputs if x not in group.variables):
+        t1 = time.perf_counter()
+        try:
+            vs = st.location_status(db, x, fn_registry=fn_registry, location_filter=location_filter)
+            columns.append({**_column(vs, schema_keys), "role": "input"})
+        except Exception as e:  # one column must never hide the others
+            Log.warn(f"[steps_view] {x}: {type(e).__name__}: {e}")
+            columns.append({"variable": x, "role": "input", "error": f"{type(e).__name__}: {e}"})
+        timings[x] = time.perf_counter() - t1
+    inside = [v for v in group.variables if v not in group.outputs]
+    for v in [*group.outputs, *inside]:
+        vs = group.variables[v]
+        column = {**_column(vs, schema_keys), "role": "output" if v in group.outputs else "inside"}
+        if is_figure_type(v):  # SciStack's own type, never a variable the user made
+            column["label"] = f"Figure of {vs.function_name}"
+        for key, (loc, _rids) in _record_cells(vs, column["keys"]).items():
+            if cause := group.cause_of(loc):
+                column["cells"][key]["cause"] = cause.to_dict()
+        columns.append(column)
+    reply = _reply(db, columns)
+    Log.info(
+        f"[steps_view] {name}: {len(members)} step(s), {len(group.outputs)} output column(s), "
+        f"{len(inside)} inside, {len(reply['locations'])} row(s); {group.verdict.coverage_text()}"
+    )
+    Log.timings(f"steps_view({name})", timings, total=time.perf_counter() - t0)
+    return {**reply, "group": group.to_dict()}
+
+
 def _figures(db, verdict, outputs: list, columns: list[dict]) -> "dict | None":
     """What only a ``plot_`` step has: ``{"per": keys one figure is drawn per,
     "shared": a warning or ""}``; each cell with a figure gets its ``file``

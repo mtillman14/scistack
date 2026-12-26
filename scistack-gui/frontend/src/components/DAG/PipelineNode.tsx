@@ -7,7 +7,10 @@
  * data comes from GET /api/pipeline:
  *   { label, child_pipeline_id, binding, inputs, outputs, run_state,
  *     open_ports, disconnected_members, disconnected_severity,
- *     port_defaults, defaults_in_use }
+ *     port_defaults, defaults_in_use,
+ *     inside, output_variables, group, why }
+ * The last four are its steps, its bar and the line under it, and what its
+ * Step view opens on (../StepView/submodule.ts).
  * port_defaults / defaults_in_use: input ports' defaults and which of them feed
  * something now (portDefaults.ts words them; a defaulted port is never "open").
  * inputs/outputs are variable-type name lists — the node's connection ports
@@ -26,6 +29,9 @@ import { Handle, Position, useUpdateNodeInternals } from '@xyflow/react'
 import { callBackend, isVSCodeMode } from '../../api'
 import { usePlanRun } from '../../context/PlanRunContext'
 import { useScope, bindingSummary, type BindingSpec } from '../../context/ScopeContext'
+import { useStepView } from '../../context/StepViewContext'
+import type { GroupStatus, InsideSubmodule } from '../StepView/submodule'
+import CoverageBar from './CoverageBar'
 import TunablesPanel from '../Tunables/TunablesPanel'
 import ExportLibraryButton from '../Sidebar/ExportLibraryButton'
 import { STATE_STYLES, type RunState } from './runStateStyles'
@@ -42,8 +48,8 @@ export interface PipelineNodeData extends PlacementBadgeData, PortDefaultsData {
    *  any is red, else pending if any is pending, else green. Absent when
    *  nothing inside has a state (domain/run_state.placement_state). */
   run_state?: RunState
-  /** The steps that decided a red or pending state, for the tooltip. */
-  run_state_members?: string[]
+  group?: GroupStatus | null
+  why?: InsideSubmodule['why']
 }
 
 interface Props {
@@ -54,6 +60,7 @@ interface Props {
 export default function PipelineNode({ id, data }: Props) {
   const { requestPlan } = usePlanRun()
   const { bumpGraph } = useScope()
+  const { openSubmodule } = useStepView()
   const updateNodeInternals = useUpdateNodeInternals()
   const [duplicating, setDuplicating] = useState(false)
   // The placement's tunables (any submodule, 2026-11-18 parity; plan-library-fork-chain E1).
@@ -144,9 +151,6 @@ export default function PipelineNode({ id, data }: Props) {
   // The double border stays (it says "submodule"); its colour and the fill
   // say the steps' state, like a function node's.
   const stateStyle = data.run_state ? STATE_STYLES[data.run_state] : null
-  const stateTitle = data.run_state && data.run_state !== 'green' && data.run_state_members?.length
-    ? `\n${data.run_state}: ${data.run_state_members.join(', ')}`
-    : ''
   return (
     <div
       data-testid="node-submodule"
@@ -156,7 +160,7 @@ export default function PipelineNode({ id, data }: Props) {
         ...styles.container,
         ...(stateStyle ? { border: `2px double ${stateStyle.border}`, background: stateStyle.background } : {}),
       }}
-      title={`Double-click to open this pipeline${stateTitle}`}
+      title="Double-click to open this pipeline. Right-click for its Step view."
     >
       {data.inputs.map((name, i) => (
         <Handle
@@ -171,6 +175,19 @@ export default function PipelineNode({ id, data }: Props) {
 
       <div style={styles.kind}>⧉ pipeline</div>
       <div style={styles.label}>{data.label}</div>
+      <CoverageBar of={data.group} />
+      {data.why && (
+        <button
+          type="button"
+          className="nodrag"
+          data-testid="submodule-why"
+          style={styles.why}
+          title={`${data.why.text}\nClick to see every step and record.`}
+          onClick={e => { e.stopPropagation(); openSubmodule({ ref: id, name: data.label }, 'badge') }}
+        >
+          {data.why.text}{data.why.more ? ` +${data.why.more} more` : ''}
+        </button>
+      )}
       {defaultsInUseLines(data).map(line => (
         <div key={line} style={styles.defaultLine} title="An input port's default, used because nothing is connected to it">
           {line}
@@ -277,6 +294,24 @@ const styles: Record<string, React.CSSProperties> = {
     fontFamily: 'monospace',
     marginBottom: 4,
     textAlign: 'center',
+  },
+  // Two lines at most; the whole sentence on hover.
+  why: {
+    display: '-webkit-box',
+    WebkitLineClamp: 2,
+    WebkitBoxOrient: 'vertical',
+    overflow: 'hidden',
+    overflowWrap: 'anywhere',
+    width: '100%',
+    maxWidth: 260,
+    margin: '2px auto 5px',
+    padding: 0,
+    background: 'none',
+    border: 'none',
+    color: '#374151',
+    fontSize: 10,
+    textAlign: 'center',
+    cursor: 'pointer',
   },
   badge: {
     display: 'block',

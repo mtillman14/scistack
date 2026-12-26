@@ -830,12 +830,13 @@ def _colour_nodes(
     reads: "dict[str, dict]",
     has_data: set[str],
     all_var_types: set[str],
-) -> dict[str, str]:
+) -> "tuple[dict[str, str], dict[str, list[str]]]":
     """``data.run_state`` on every function and variable node in *nodes*, by
     the one rule (``run_state.propagate_run_states``) over the step verdicts
     already attached to *nodes* and *elsewhere* (upstream or inside a
     placement, not drawn here). *reads*: ``{bare node id: {argument:
-    variable(s)}}``. Returns ``{bare function node id: state}``.
+    variable(s)}}``. Returns ``{bare function node id: state}`` and, for the
+    same steps, the variables each reads that are not up to date.
 
     A variable whose maker was not judged gets no colour and a WARN: a bug in
     :func:`_steps_to_check`'s choice, never a reason to guess."""
@@ -868,6 +869,13 @@ def _colour_nodes(
     )
     states = {bare: result[fn_node_id(*key)] for key, bare in bare_of.items()}
 
+    waits = {
+        bare: sorted(
+            v for v in input_types(reads.get(bare, {})) if result.get(var_node_id(v), "green") != "green"
+        )
+        for bare in states
+    }
+
     guessed: set[str] = set()
     for node in nodes:
         data = node["data"]
@@ -876,10 +884,7 @@ def _colour_nodes(
             state = data["run_state"] = states[bare]
             key = ids.parse_fn_node_id(bare) or (data.get("label"), bare)
             if state != "green":
-                from_inputs = sorted(
-                    v for v in input_types(reads.get(bare, {}))
-                    if result.get(var_node_id(v), "green") != "green"
-                )
+                from_inputs = waits[bare]
                 logger.info(
                     "[run_state] %s (%s) is %s: its own runs %s (%s)%s",
                     node["id"], data.get("label"), state, own[key],
@@ -908,7 +913,7 @@ def _colour_nodes(
         sum(1 for n in nodes if "run_state" in n["data"]), len(own), len(elsewhere),
         (time.monotonic() - t0) * 1000,
     )
-    return states
+    return states, waits
 
 
 def matlab_class_handle_functions(
@@ -2092,6 +2097,7 @@ def build_graph(
     # pipeline boxes roll their steps up. scidb's words and answer; the GUI
     # only adds the ✂ chip (step_status_service).
     fn_states: "dict[str, str] | None" = None
+    judged_steps = None
     if with_run_states:
         from scistack_gui.services.step_status_service import attach_step_verdicts
 
@@ -2101,15 +2107,22 @@ def build_graph(
             db, [all_steps[i] for i in sorted(needed - drawn_ids) if i in all_steps], edge_view
         )
         judged = [n for n in nodes if n["type"] == "functionNode"] + elsewhere
-        attach_step_verdicts(
+        verdicts = attach_step_verdicts(
             db,
             judged,
             _own_call_ids(judged, history_agg, agg, stated_wirings, values_of, edge_view),
             facts=facts,
         )
-        fn_states = _colour_nodes(
+        fn_states, waits = _colour_nodes(
             nodes, elsewhere, to_check, reads,
             {v for v, count in record_counts.items() if count > 0}, agg.all_var_types,
+        )
+        from scistack_gui.services.submodule_status_service import JudgedSteps
+
+        judged_steps = JudgedSteps(
+            nodes={str(ids.strip_placement(n["id"])): n for n in judged},
+            verdicts={str(ids.strip_placement(i)): v for i, v in verdicts.items()},
+            waits=waits, hidden=frozenset(hidden_steps),
         )
 
     # Which for_columns groups each output handle carries (its tooltip).
@@ -2179,6 +2192,8 @@ def build_graph(
         fn_disconnected=fn_disconnected,
         inner=inner,
         port_wiring=edge_view.port_wiring,
+        judged=judged_steps,
+        drawn_edges=edge_view.drawn_list,
         unchecked=set() if fn_states is None else set(all_steps) - set(fn_states) - hidden_steps,
     )
     _annotate_port_defaults(db, nodes, manual_nodes, edge_view.port_wiring)

@@ -27,6 +27,9 @@ export interface Cell {
   glyph: string
   detail: string
   record_ids: string[]
+  /** In a submodule's view: the step inside in the worst state among those
+   *  that lead here (scidb `step_group`); `state` is that worst state. */
+  cause?: { ref: string; label: string; state: CellState; glyph: string }
   /** A figure's file (scidb `figure_files.FigureFile`), in a plot step's view. */
   file?: { path: string; name: string; state: string; text: string; exists: boolean; other_files: string[] }
 }
@@ -42,8 +45,9 @@ export interface Column {
   /** Its name on screen, when that is not the variable ("Figure"). */
   label?: string
   function_name?: string | null
-  /** In the step view's reply: which side of the step the variable is on. */
-  role?: 'input' | 'output'
+  /** In the step view's reply: which side of the step the variable is on;
+   *  `inside` = made and used up inside a submodule. */
+  role?: 'input' | 'output' | 'inside'
   keys: string[]
   resolved: boolean
   cells: Record<string, Cell>

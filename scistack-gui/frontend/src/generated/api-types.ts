@@ -211,6 +211,7 @@ export interface ApiParams {
   get_layout: ScopeQuery
   get_merge_columns: MergeColumnsQuery
   get_name_conflicts: NameConflictsQuery
+  get_path_input_folder: PathInputName
   get_pipeline: PipelineQuery
   get_pipeline_interface: PipelineRef
   get_pipeline_plan: PipelinePlanQuery
@@ -315,6 +316,7 @@ export interface ApiParams {
   set_output_folder: PathBody
   set_output_ports: OutputPorts
   set_parameter_group_checked: ParameterGroupChecked
+  set_path_input_folder: PathInputFolder
   set_port_default: PortDefault
   set_schema_key_type: SchemaKeyTypeUpdate
   set_shown_argument: ShownArgument
@@ -482,7 +484,6 @@ export interface ParameterCreate {
  */
 export interface PathInputCreate {
   name: string
-  root_folder?: string | null
   template?: string | null
 }
 /**
@@ -499,12 +500,16 @@ export interface CreateVariableRequest {
  * via the `definition` "DataViewQuery".
  */
 export interface DataViewQuery {
+  drawn?: object | null
   everything?: boolean
   function_name?: string | null
   judged_as?: object | null
+  name?: string | null
   node_id?: string | null
   part: string
+  pipeline_id?: string | null
   record_ids?: string[] | null
+  steps?: object[] | null
   variable?: string | null
   variables?: string[] | null
   variants?: {
@@ -812,6 +817,13 @@ export interface MergeColumnsQuery {
  */
 export interface NameConflictsQuery {
   proposed?: string[]
+}
+/**
+ * This interface was referenced by `ApiParams`'s JSON-Schema
+ * via the `definition` "PathInputName".
+ */
+export interface PathInputName {
+  name: string
 }
 /**
  * This interface was referenced by `ApiParams`'s JSON-Schema
@@ -2035,6 +2047,7 @@ export interface RunReportQuery {
   run_id?: string | null
   run_ids?: string[] | null
   status?: string | null
+  steps?: object[] | null
 }
 /**
  * This interface was referenced by `ApiParams`'s JSON-Schema
@@ -2193,6 +2206,18 @@ export interface ParameterGroupChecked {
   name: string
   pipeline_id?: string | null
   values?: string[]
+}
+/**
+ * Where a PathInput's files are on this computer. ``folder`` None is the
+ * project folder. ``only_this`` leaves the PathInputs sharing its folder.
+ *
+ * This interface was referenced by `ApiParams`'s JSON-Schema
+ * via the `definition` "PathInputFolder".
+ */
+export interface PathInputFolder {
+  folder?: string | null
+  name: string
+  only_this?: boolean
 }
 /**
  * This interface was referenced by `ApiParams`'s JSON-Schema
@@ -2540,7 +2565,8 @@ export interface ParameterUpdate {
 }
 /**
  * A field left out keeps its declared value, so a panel sends only what
- * the user changed. ``alias`` / ``pattern`` change ONE entry.
+ * the user changed. ``alias`` / ``pattern`` change ONE entry. The data folder
+ * has its own request (:class:`PathInputFolder`).
  *
  * This interface was referenced by `ApiParams`'s JSON-Schema
  * via the `definition` "PathInputUpdate".
@@ -2558,7 +2584,6 @@ export interface PathInputUpdate {
   } | null
   name: string
   pattern?: PathInputPatternChange | null
-  root_folder?: string | null
   template?: string | null
 }
 /**

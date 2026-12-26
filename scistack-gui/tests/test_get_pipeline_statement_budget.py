@@ -18,10 +18,11 @@ from scistack_gui.services.pipeline_service import get_pipeline_graph
 #: outdated check reused canvas_variants' cards; 122 once the build read
 #: scidb_current_record() once (current_record_snapshot; all 2026-12-08);
 #: 101 once DuckConnection.table_exists remembered its answers (2026-12-18,
-#: .claude/plan-get-pipeline-pileup.md).
+#: .claude/plan-get-pipeline-pileup.md); 79 once an exact repeat was answered
+#: from memory (sciduckdb.read_memo, 2026-12-26).
 #: Plus ~10% headroom. Lower it as repeats are removed; never raise it
 #: without saying why here.
-BUDGET = 111
+BUDGET = 87
 
 
 def test_one_canvas_build_stays_within_its_statement_budget(populated_db, capsys):
@@ -37,8 +38,8 @@ def test_one_canvas_build_stays_within_its_statement_budget(populated_db, capsys
 #: Statements a tab that draws none of the steps may run. Below ``BUDGET``
 #: because its steps are not checked (3a of the plan above): 79 on 2026-12-21,
 #: then 50 once the variant details were read only for the variables drawn
-#: (3d). Plus ~10% headroom.
-EMPTY_TAB_BUDGET = 55
+#: (3d), 45 with sciduckdb.read_memo (2026-12-26). Plus ~10% headroom.
+EMPTY_TAB_BUDGET = 50
 
 
 def test_a_tab_that_draws_no_step_does_not_pay_for_them(populated_db, capsys):

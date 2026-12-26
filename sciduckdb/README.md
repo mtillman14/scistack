@@ -200,6 +200,9 @@ Every statement `DuckConnection` runs (execute, the fetch helpers,
 its own execute + fetch; the wait for the lock is recorded apart. Owner:
 `sciduckdb.statement_timing`.
 
+- `with remember_reads(duck):` (`sciduckdb.read_memo`) answers an exact repeat of
+  a query from memory until something is written. scidb switches it on inside
+  `current_record_snapshot`.
 - `with statement_tally(label) as t:` totals the statements run in that
   context: count, SQL time, lock wait, by op, by kind (`CREATE`, `SELECT`, …)
   and by SQL shape (literals and `IN (?, ?, …)` lists blanked).

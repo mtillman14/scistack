@@ -18,7 +18,7 @@ from pathlib import Path
 import duckdb
 import pandas as pd
 
-from . import commit_log, statement_timing
+from . import commit_log, read_memo, statement_timing
 from .append_only import GuardedConnection
 
 logger = logging.getLogger("sciduck")
@@ -364,6 +364,9 @@ class DuckConnection:
         # Statements through this connection that changed rows (see
         # ``write_count``).
         self._write_count: int = 0
+        # Transactions ended: a rollback undoes rows without lowering
+        # ``write_count``.
+        self._tx_ends: int = 0
         # ``table_exists`` answers, kept until a statement that may add or
         # remove a table runs (``_forget_known_tables``); the generation
         # stops an answer read before such a statement being stored after it.
@@ -734,6 +737,13 @@ class DuckConnection:
         return self._write_count
 
     @property
+    def read_version(self) -> tuple:
+        """Differs whenever a read could answer differently than before: a
+        write, the end of a transaction, or a statement that may add or remove a table
+        (``read_memo`` keeps answers only while it stands still)."""
+        return self._write_count, self._tx_ends, self._tables_generation
+
+    @property
     def in_transaction(self) -> bool:
         """Whether an explicit transaction is open on this connection. A layer
         above that caches what it read uses it to tell "committed" from "may
@@ -743,6 +753,7 @@ class DuckConnection:
     def _reset_tx_state(self) -> None:
         """The transaction ended. Call with ``_lock`` held: wakes the threads
         waiting in ``_wait_for_tx_turn``."""
+        self._tx_ends += 1
         self._tx_owner = None
         self._tx_label = ""
         self._tx_free.notify_all()
@@ -983,6 +994,9 @@ class DuckConnection:
         Right for results with few rows (metadata, aggregates). For many rows
         use ``fetchdf``: it skips building one Python object per value.
         """
+        return read_memo.answer(self, "fetchall", sql, params, lambda: self._fetchall(sql, params))
+
+    def _fetchall(self, sql: str, params=None) -> list:
         thread = threading.get_ident()
         wait_start = time.monotonic()
         with self._lock:
@@ -1111,6 +1125,9 @@ class DuckConnection:
         which fetches after the lock has already been released. See the NOTE
         on ``execute``.
         """
+        return read_memo.answer(self, "fetchone", sql, params, lambda: self._fetchone(sql, params))
+
+    def _fetchone(self, sql: str, params=None):
         thread = threading.get_ident()
         wait_start = time.monotonic()
         with self._lock:

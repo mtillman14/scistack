@@ -1237,6 +1237,8 @@ def build_pipeline_nodes(
     fn_disconnected: "dict | None" = None,
     inner: "tuple[dict, dict] | None" = None,
     port_wiring=None,
+    judged=None,
+    drawn_edges=(),
     unchecked=frozenset(),
 ) -> list[dict]:
     """The pipelineNode entries for one canvas: one per use row on
@@ -1262,6 +1264,10 @@ def build_pipeline_nodes(
       (:func:`submodule_canvases`) finds a route from a start to an output
       port, else ``"error"``.
 
+    *judged* (``submodule_status_service.JudgedSteps``) and *drawn_edges* (the
+    build's live edges, every canvas): with them each placement also carries
+    its steps, its bar and why it is red (``submodule_status_service.describe``).
+
     *unchecked*: function node ids whose state this build did not ask for
     (``graph_service._steps_to_check``). One of them inside a placement here is
     a bug in that choice and is logged; the rollup leaves it out.
@@ -1283,7 +1289,8 @@ def build_pipeline_nodes(
     off_by_canvas: dict = {}
     children_of: dict[str, list[str]] = {}
     if fn_states is not None or fn_disconnected:
-        children_of = _children_of(ps.get_pipeline_uses(db))
+        all_uses = ps.get_pipeline_uses(db)
+        children_of = _children_of(all_uses)
     if fn_states is not None:
         by_canvas = _steps_by_canvas(fn_states, vis)
     unchecked_by_canvas = _steps_by_canvas(dict.fromkeys(unchecked, ""), vis)
@@ -1295,17 +1302,22 @@ def build_pipeline_nodes(
 
     defaults_by_id = load_port_defaults(db, manual_nodes)
 
-    nodes = []
-    for use in uses:
-        child_id = use["child_pipeline_id"]
+    hidden_ports = vis.hidden_port_ids() if judged is not None else set()
+
+    def interface_of(child_id: str) -> dict:
         # A removed port is hidden on the child's canvas, for every placement
         # (user decision D3, 2026-11-19).
-        iface = ports.ports_of_scope(
+        return ports.ports_of_scope(
             child_id,
             manual_nodes,
             vis.hidden_node_ids(child_id),
             positions_by_scope.get(child_id),
         )
+
+    nodes = []
+    for use in uses:
+        child_id = use["child_pipeline_id"]
+        iface = interface_of(child_id)
         data = {
             "label": names.get(child_id, child_id),
             "child_pipeline_id": child_id,
@@ -1325,9 +1337,18 @@ def build_pipeline_nodes(
             state, deciding = placement_state(steps)
             if state is not None:
                 data["run_state"] = state
-                data["run_state_members"] = [
-                    (vis.manual_nodes.get(n) or {}).get("label") or n for n in deciding
-                ]
+            if judged is not None:
+                from scistack_gui.services.submodule_status_service import describe
+
+                try:
+                    data.update(describe(
+                        use, data["label"], steps, judged=judged, by_canvas=by_canvas, uses=all_uses,
+                        names=names, interface_of=interface_of, edges=drawn_edges,
+                        manual_nodes=manual_nodes, hidden_ports=hidden_ports,
+                        positions_by_scope=positions_by_scope,
+                    ))
+                except Exception:  # a bar is never worth a failed canvas
+                    logger.exception("[submodule] placement %s (%s): not described", use["use_id"], data["label"])
             logger.info(
                 "[scope_service] placement %s (%s): %s from %d step(s)%s",
                 use["use_id"],

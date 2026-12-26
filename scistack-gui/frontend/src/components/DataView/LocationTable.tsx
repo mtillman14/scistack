@@ -191,7 +191,7 @@ export default function LocationTable({
           return (
             <td
               key={col.variable}
-              style={{ ...styles.glyphCell, ...(file ? { textAlign: 'left', whiteSpace: 'nowrap' } : {}), ...(isChanged ? styles.changedCell : {}), ...(isSel ? styles.selectedCell : {}) }}
+              style={{ ...styles.glyphCell, ...(file || cell?.cause ? { textAlign: 'left', whiteSpace: 'nowrap' } : {}), ...(isChanged ? styles.changedCell : {}), ...(isSel ? styles.selectedCell : {}) }}
               title={cell
                 ? `${columnHeader(col, false)}: ${cell.detail || cell.state}${isChanged ? ' (changed since the run before)' : ''}${from ? ` (saved at ${fromText}, not per ${row.key})` : ''}${rollUp ? ` (the worst of what is under this ${row.key}; saved per ${col.keys[col.keys.length - 1]})` : ''}`
                 : `${col.variable}: not at this level`}
@@ -211,6 +211,7 @@ export default function LocationTable({
               {cell
                 ? <span style={{ color: STATE_COLOR[cell.state], ...(from ? styles.inherited : {}), ...(rollUp ? styles.rollUp : {}) }}>{cell.glyph}</span>
                 : <span style={styles.none}>·</span>}
+              {cell?.cause && <span style={{ ...styles.file, ...styles.cause, ...(rollUp ? styles.rollUp : {}) }} title={cell.cause.label} data-testid="cell-cause"> {cell.cause.label}</span>}
               {file && (
                 <span style={styles.file} data-testid="figure-file" data-file-state={file.state}>
                   {file.name}

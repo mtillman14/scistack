@@ -59,7 +59,7 @@ export interface StepVerdict {
  *  Empty = nothing to count, no bar. */
 export type CoverageTone = 'ok' | 'outdated' | 'failed' | 'absent'
 
-export function coverageParts(v: StepVerdict | null | undefined): { tone: CoverageTone; count: number }[] {
+export function coverageParts(v: Pick<StepVerdict, 'state_counts'> | null | undefined): { tone: CoverageTone; count: number }[] {
   const n = v?.state_counts ?? {}
   const sum = (...states: string[]) => states.reduce((t, s) => t + (n[s] ?? 0), 0)
   const parts: { tone: CoverageTone; count: number }[] = [

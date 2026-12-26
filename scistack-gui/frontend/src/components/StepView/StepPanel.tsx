@@ -10,6 +10,10 @@
  * its ancestors, itself, its descendants), selecting and centring each, so the
  * right sidebar shows its settings. After a run of several steps the panel starts on the run summary,
  * one line per step.
+ *
+ * A submodule has its own view (SubmoduleView.tsx). A step opened from it is
+ * read from the submodule's node (`findInside`): the canvas does not move, the
+ * arrows walk the submodule's steps, and the header leads back up.
  */
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -17,8 +21,9 @@ import { useEdges, useNodes, useReactFlow, type Node } from '@xyflow/react'
 import { useNodeFailures } from '../../context/NodeFailuresContext'
 import { useSelectedNode } from '../../context/SelectedNodeContext'
 import { useSidebarSelection } from '../../context/SidebarSelectionContext'
+import { useScope, type BindingSpec } from '../../context/ScopeContext'
 import { useStepView, type OpenedFrom } from '../../context/StepViewContext'
-import { pathThrough, type GraphPayload, type WireNode } from '../../sidePanel/pipelineTreeCore'
+import { inputSource, pathThrough, type GraphPayload, type InputSource, type WireNode } from '../../sidePanel/pipelineTreeCore'
 import { NOT_IN_RUN } from '../DataView/dataView'
 import { followSelection } from '../DAG/followSelection'
 import { OTHER_KEY } from '../DAG/runFailures'
@@ -26,8 +31,12 @@ import FailureGroups from '../FailureGroups'
 import ResizeHandle, { useResizablePanel } from '../ResizeHandle'
 import { styles as report } from '../RunReport/runReportStyles'
 import { feedsOf, startedText, switchesOf, verdictTone, type RunReport, type RunRow } from '../RunReport/runReportTypes'
+import { showMessage } from '../dialogs'
 import LastRun from './LastRun'
+import StepLine, { TONE_COLOR } from './StepLine'
 import StepNow from './StepNow'
+import { findInside, inOrder, madeInside, stepsOf, type Found, type InsideSubmodule } from './submodule'
+import SubmoduleView from './SubmoduleView'
 
 const label = (n: WireNode | Node | undefined) => String((n?.data as { label?: unknown } | undefined)?.label ?? '')
 
@@ -54,7 +63,7 @@ export default function StepPanel() {
     <>
       <ResizeHandle {...resize.handleProps} />
       <div ref={resize.panelRef} style={{ ...styles.panel, ...resize.widthStyle }} data-testid="step-view" data-view={view}>
-        {view === 'run' ? <RunSummaryView /> : <StepView />}
+        {view === 'run' ? <RunSummaryView /> : view === 'submodule' ? <SubmodulePanel /> : <StepView />}
       </div>
     </>
   )
@@ -73,8 +82,6 @@ function PanelButtons() {
   )
 }
 
-const TONE_COLOR = { ok: '#6be16b', warn: '#f0c040', bad: '#ff9a9a', neutral: '#ccc' } as const
-
 function RunSummaryView() {
   const { lastRun, openStep } = useStepView()
   const { failures } = useNodeFailures()
@@ -92,19 +99,17 @@ function RunSummaryView() {
       <div style={styles.scroll}>
         {!lastRun && loose.length === 0 && <div style={report.hint}>No run has ended since this page was opened.</div>}
         {(lastRun ?? []).map((r, i) => (
-          <button
+          <StepLine
             key={`${r.runId ?? r.nodeId ?? r.functionName}:${i}`}
-            type="button"
-            style={styles.runRow}
-            data-testid="run-summary-row"
-            data-verdict={r.summary?.verdict ?? 'no_run'}
+            testid="run-summary-row"
+            state={r.summary?.verdict ?? 'no_run'}
+            glyph={glyph(r)}
+            color={TONE_COLOR[r.summary ? verdictTone(r.summary.verdict) : r.runId ? 'neutral' : 'bad']}
+            name={r.functionName}
+            text={r.summary?.status_line ?? r.reason ?? 'Its counts could not be read. Open it to try again.'}
             onClick={() => openStep({ nodeId: r.nodeId, functionName: r.functionName, runId: r.runId }, 'summary')}
             title="Open this step"
-          >
-            <span style={{ color: TONE_COLOR[r.summary ? verdictTone(r.summary.verdict) : r.runId ? 'neutral' : 'bad'] }}>{glyph(r)}</span>
-            <span style={report.fnName}>{r.functionName}</span>
-            <span>{r.summary?.status_line ?? r.reason ?? 'Its counts could not be read. Open it to try again.'}</span>
-          </button>
+          />
         ))}
         <FailureGroups groups={loose} nodeId="" />
       </div>
@@ -112,31 +117,150 @@ function RunSummaryView() {
   )
 }
 
-function StepView() {
-  const { step, pathNode, lastRun, openStep, showRun } = useStepView()
+/** *ref* inside a submodule of the open canvas. Kept as last seen when the
+ *  canvas shown no longer holds it, like the rest of an open view. */
+function useInside(ref: string | null, via?: string): Found | null {
+  const nodes = useNodes()
+  const last = useRef<Found | null>(null)
+  const found = useMemo(() => (ref ? findInside(nodes, ref, via) : null), [nodes, ref, via])
+  useEffect(() => { if (found) last.current = found }, [found])
+  return found ?? (ref && last.current?.entry.ref === ref ? last.current : null)
+}
+
+/** The way back: the step an input led in from, then each submodule around
+ *  this one, outermost first. */
+function WayBack({ around }: { around: InsideSubmodule[] }) {
+  const { cameFrom, openStep, openSubmodule } = useStepView()
+  return (
+    <>
+      {cameFrom && (
+        <button type="button" style={report.linkBtn} data-testid="step-came-from" onClick={() => openStep(cameFrom, 'back')}>◂ {cameFrom.functionName}</button>
+      )}
+      {around.map(s => (
+        <button key={s.ref} type="button" style={report.linkBtn} data-testid="step-up" title="Back to this submodule's steps"
+          onClick={() => openSubmodule({ ref: s.ref, name: s.label, via: around[0].ref }, 'inside')}>◂ {s.label}</button>
+      ))}
+    </>
+  )
+}
+
+function useGoTo(via: string | undefined) {
+  const { openStep, openSubmodule } = useStepView()
+  return useCallback((ref: string, name: string, kind: 'step' | 'submodule') => {
+    if (kind === 'submodule') openSubmodule({ ref, name, via }, 'inside')
+    else openStep({ nodeId: ref, functionName: name, via }, 'inside')
+  }, [openStep, openSubmodule, via])
+}
+
+function SubmodulePanel() {
+  const { submodule, lastRun, showRun } = useStepView()
+  const canvas = useCanvasStep()
+  const found = useInside(submodule?.ref ?? null, submodule?.via)
+  const sub = found?.entry.kind === 'submodule' ? found.entry : null
+  const top = found ? found.around[0]?.ref ?? found.entry.ref : undefined
+  const goTo = useGoTo(top)
+  if (!submodule) return null
+  const open = (ref: string) => {
+    const entry = sub && inOrder(sub).find(e => e.ref === ref)
+    if (entry) goTo(ref, entry.label, entry.kind)
+  }
+  return (
+    <>
+      <div style={styles.header}>
+        <WayBack around={found?.around ?? []} />
+        <span style={report.fnName} data-testid="submodule-name">⧉ {sub?.label ?? submodule.name}</span>
+        {lastRun && lastRun.length > 1 && <button type="button" style={report.linkBtn} onClick={showRun}>◂ Run summary</button>}
+        <PanelButtons />
+      </div>
+      <div style={styles.scroll}>
+        {!sub && <div style={report.hint}>This submodule is not on the open canvas any more.</div>}
+        {sub && found && (
+          <SubmoduleView
+            key={sub.ref}
+            sub={sub}
+            boxes={{ box: styles.box, now: styles.now, title: styles.boxTitle }}
+            onOpen={open}
+            sourceOf={v => madeInside([...found.around, sub], v) ?? inputSource(canvas.graph, top!, v)}
+            onGoTo={s => {
+              if (s.kind === 'elsewhere') void showMessage(s.text)
+              else if (findInside(canvas.nodes, s.node.id, top)) goTo(s.node.id, label(s.node), s.kind)
+              else canvas.go(s.node.id, 'input')
+            }}
+          />
+        )}
+      </div>
+    </>
+  )
+}
+
+/** The canvas as the views read it, and opening one of its nodes: selected,
+ *  centred, its settings in the sidebar. */
+function useCanvasStep() {
+  const { openStep, openSubmodule } = useStepView()
   const nodes = useNodes()
   const edges = useEdges()
   const { fitView, setNodes } = useReactFlow()
   const { setSelectedNode } = useSelectedNode()
   const { setSelectedItem } = useSidebarSelection()
-
   const graph = useMemo<GraphPayload>(() => ({ nodes: nodes as unknown as WireNode[], edges }), [nodes, edges])
+  const select = useCallback((target: Node) => {
+    setNodes(prev => prev.map(n => (Boolean(n.selected) === (n.id === target.id) ? n : { ...n, selected: n.id === target.id })))
+    setSelectedNode(target)
+    setSelectedItem(null)
+    void fitView({ nodes: [{ id: target.id }], duration: 250, maxZoom: 1 })
+  }, [setNodes, setSelectedNode, setSelectedItem, fitView])
+  const go = useCallback((id: string, from: OpenedFrom) => {
+    const target = nodes.find(n => n.id === id)
+    if (!target) return
+    select(target)
+    if (target.type === 'pipelineNode') openSubmodule({ ref: id, name: label(target) }, from)
+    else openStep({ nodeId: id, functionName: label(target) }, from)
+  }, [nodes, select, openStep, openSubmodule])
+  return { nodes, graph, select, go }
+}
+
+/** The canvas node of *ref*, a node id without the canvas it is placed on. */
+const isNode = (n: Node, ref: string) => n.id === ref || n.id.startsWith(`${ref}::`)
+
+function StepView() {
+  const { step, pathNode, lastRun, openStep, showRun } = useStepView()
+  const { nodes, graph, select, go } = useCanvasStep()
+  const { descend } = useScope()
 
   // The step's node on the open canvas. A refresh can re-key it
   // (followSelection). A Runs card names only the function: its node, when
   // the canvas has exactly one.
   const last = useRef<Node | null>(null)
   const node = useMemo(() => {
-    if (!step) return null
+    if (!step || step.via) return null
     const fns = nodes.filter(n => n.type === 'functionNode')
     if (step.nodeId) {
       const known = last.current?.id === step.nodeId ? last.current : null
-      return fns.find(n => n.id === step.nodeId) ?? (known ? followSelection(known, fns) : null)
+      return fns.find(n => isNode(n, step.nodeId!)) ?? (known ? followSelection(known, fns) : null)
     }
     const same = fns.filter(n => label(n) === step.functionName)
     return same.length === 1 ? same[0] : null
   }, [step, nodes])
   useEffect(() => { if (node) last.current = node }, [node])
+
+  // Not drawn here: a step of a submodule that is (its list, a run summary).
+  const found = useInside(node ? null : step?.nodeId ?? null, step?.via)
+  const inside = !node && found?.entry.kind === 'step' ? { step: found.entry, around: found.around } : null
+  const goInside = useGoTo(inside?.around[0].ref)
+
+  // "Open on the canvas": its canvas is on its way, so select it once drawn.
+  const arriving = useRef<string | null>(null)
+  useEffect(() => {
+    if (!node || arriving.current === null || !isNode(node, arriving.current)) return
+    arriving.current = null
+    select(node)
+  }, [node, select])
+  const openOnCanvas = () => {
+    if (!inside) return
+    for (const s of inside.around) descend({ use_id: s.ref, pipeline_id: s.pipeline_id, name: s.label, binding: (s.binding ?? null) as BindingSpec | null })
+    arriving.current = inside.step.ref
+    openStep({ nodeId: inside.step.ref, functionName: inside.step.label, runId: step?.runId }, 'canvas')
+  }
 
   // The path the arrows walk. A step reached outside it (an input made on
   // another branch), or a path node that has left the canvas, starts its own.
@@ -154,36 +278,43 @@ function StepView() {
     if (through) console.info(`[StepView] path through ${throughName}: ${pathText}`)
   }, [through, throughName, pathText])
 
-  const go = useCallback((id: string, from: OpenedFrom) => {
-    const target = nodes.find(n => n.id === id)
-    if (!target) return
-    setNodes(prev => prev.map(n => (Boolean(n.selected) === (n.id === id) ? n : { ...n, selected: n.id === id })))
-    setSelectedNode(target)
-    setSelectedItem(null)
-    void fitView({ nodes: [{ id }], duration: 250, maxZoom: 1 })
-    openStep({ nodeId: id, functionName: label(target) }, from)
-  }, [nodes, setNodes, setSelectedNode, setSelectedItem, fitView, openStep])
-
   if (!step) return null
   const functionName = node ? label(node) : step.functionName
-  const at = node ? order.findIndex(n => n.id === node.id) : -1
-  const prev = at > 0 ? order[at - 1] : undefined
-  const next = at >= 0 ? order[at + 1] : undefined
-  const outputs = (node?.data as { judged_as?: { outputs?: string[] }; output_types?: string[] } | undefined)
+  // What the arrows walk: the path on the canvas, or the submodule's steps.
+  const walk = inside
+    ? stepsOf(inside.around[0]).map(s => ({ id: s.ref, name: s.title, open: () => goInside(s.ref, s.label, 'step') }))
+    : order.map(n => ({ id: n.id, name: label(n), open: () => go(n.id, 'arrow') }))
+  const at = walk.findIndex(w => w.id === (inside ? inside.step.ref : node?.id))
+  const prev = at > 0 ? walk[at - 1] : undefined
+  const next = at >= 0 ? walk[at + 1] : undefined
+  const data = node?.data as { judged_as?: { outputs?: string[] }; output_types?: string[] } | undefined
+  const judgedAs = inside ? inside.step.judged_as : data?.judged_as ?? null
+  const top = inside?.around[0].ref
+  const sourceOf = inside
+    ? (v: string) => madeInside(inside.around, v) ?? inputSource(graph, top!, v)
+    : node ? (v: string) => inputSource(graph, node.id, v) : null
   // A step without a stored run, reached from the run summary: say why.
   const why = lastRun?.find(r => !r.runId && (step.nodeId ? r.nodeId === step.nodeId : r.functionName === functionName))?.reason
   const key = node?.id ?? step.nodeId ?? step.functionName
   return (
     <>
       <div style={styles.header}>
+        {inside && <WayBack around={inside.around} />}
         <button type="button" style={styles.arrow} disabled={!prev} data-testid="step-prev"
-          onClick={() => prev && go(prev.id, 'arrow')} title={prev ? `Previous step: ${label(prev)}` : 'The first step of this path'}
-        >◂ {prev ? label(prev) : ''}</button>
-        <span style={report.fnName} data-testid="step-name">{functionName}</span>
+          onClick={() => prev?.open()} title={prev ? `Previous step: ${prev.name}` : `The first step of this ${inside ? 'submodule' : 'path'}`}
+        >◂ {prev?.name ?? ''}</button>
+        <span style={report.fnName} data-testid="step-name">{inside ? inside.step.title : functionName}</span>
         <button type="button" style={styles.arrow} disabled={!next} data-testid="step-next"
-          onClick={() => next && go(next.id, 'arrow')} title={next ? `Next step: ${label(next)}` : 'The last step of this path'}
-        >{next ? label(next) : ''} ▸</button>
-        {at >= 0 && (
+          onClick={() => next?.open()} title={next ? `Next step: ${next.name}` : `The last step of this ${inside ? 'submodule' : 'path'}`}
+        >{next?.name ?? ''} ▸</button>
+        {inside && at >= 0 && (
+          <span style={report.dim} data-testid="step-path" title={walk.map(w => w.name).join(', ')}>{at + 1} of {walk.length} in {inside.around[0].label}</span>
+        )}
+        {inside && (
+          <button type="button" style={report.linkBtn} data-testid="open-on-canvas" onClick={openOnCanvas}
+            title="Go into the submodule and select this step, to change its settings">Open on the canvas ▸</button>
+        )}
+        {!inside && at >= 0 && (
           <span style={report.dim} data-testid="step-path" title={pathText}>
             {at + 1} of {order.length} in the path through {throughName}
           </span>
@@ -198,12 +329,16 @@ function StepView() {
           key={key}
           functionName={functionName}
           nodeId={node?.id ?? step.nodeId}
-          node={node}
-          graph={graph}
-          outputs={outputs?.judged_as?.outputs ?? outputs?.output_types}
+          judgedAs={judgedAs}
+          sourceOf={sourceOf}
+          outputs={judgedAs?.outputs ?? data?.output_types}
           runId={step.runId ?? null}
           why={why}
-          onGoTo={id => go(id, 'input')}
+          onGoTo={s => {
+            if (s.kind === 'elsewhere') return
+            if (inside && findInside(nodes, s.node.id, top)) goInside(s.node.id, label(s.node), s.kind)
+            else go(s.node.id, 'input')
+          }}
         />
       </div>
     </>
@@ -213,17 +348,17 @@ function StepView() {
 interface BoxesProps {
   functionName: string
   nodeId: string | null
-  node: Node | null
-  graph: GraphPayload
+  judgedAs: Record<string, unknown> | null
+  sourceOf: ((variable: string) => InputSource) | null
   outputs?: string[]
   runId: string | null
   why?: string | null
-  onGoTo: (nodeId: string) => void
+  onGoTo: (source: InputSource) => void
 }
 
 /** One step's two boxes (its parent keys it) and what they share: the run
  *  shown, and which of its outcomes are switched on. */
-function StepBoxes({ functionName, nodeId, node, graph, outputs, runId, why, onGoTo }: BoxesProps) {
+function StepBoxes({ functionName, nodeId, judgedAs, sourceOf, outputs, runId, why, onGoTo }: BoxesProps) {
   const [shown, setShown] = useState<RunReport | null>(null)
   const [on, setOn] = useState<Set<string> | null>(null)
   const run = useMemo(() => {
@@ -242,7 +377,7 @@ function StepBoxes({ functionName, nodeId, node, graph, outputs, runId, why, onG
       </div>
       <div style={{ ...styles.box, ...styles.now }} data-testid="step-now">
         <div style={{ ...styles.boxTitle, color: '#0e7490' }}>How it stands now</div>
-        <StepNow functionName={functionName} node={node} graph={graph} onGoTo={onGoTo} run={run} />
+        <StepNow functionName={functionName} nodeId={nodeId} judgedAs={judgedAs} sourceOf={sourceOf} onGoTo={onGoTo} run={run} />
       </div>
     </>
   )
@@ -267,8 +402,4 @@ const styles: Record<string, React.CSSProperties> = {
   // Light, like the Data popup its table comes from.
   now: { background: '#fff', color: '#1f2937', borderColor: '#a5f3fc' },
   boxTitle: { fontWeight: 700, fontSize: 11, letterSpacing: 0.6, textTransform: 'uppercase', color: '#9aa0ff' },
-  runRow: {
-    display: 'flex', gap: 10, alignItems: 'baseline', textAlign: 'left', background: 'transparent',
-    border: 'none', borderBottom: '1px solid #2a2a4a', color: '#ddd', padding: '5px 4px', cursor: 'pointer', fontSize: 12,
-  },
 }

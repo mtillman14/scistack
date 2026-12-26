@@ -24,7 +24,7 @@ DISCONNECTED_REASON = {"kind": "disconnected", "count": None, "glyph": "✂", "t
 #: Variable nodes whose outdated variants are counted on a canvas build.
 OUTDATED_VARIABLE_CAP = 200
 
-PARTS = ("view", "step", "outdated", "cleanup_plan", "roles", "cell")
+PARTS = ("view", "step", "submodule", "outdated", "cleanup_plan", "roles", "cell")
 
 
 def _compact(v) -> dict:
@@ -95,7 +95,7 @@ def _judge(db, question: dict, registry: dict):
 
 def attach_step_verdicts(
     db, nodes: list[dict], call_ids: "dict[str, set[str]]", facts=None,
-) -> None:
+) -> dict:
     """``node.data.verdict`` for every function node that names its outputs,
     and ``state`` on each of its variant rows. Never raises: a node whose
     verdict fails gets no chip, and is drawn red (:func:`own_state`).
@@ -103,7 +103,10 @@ def attach_step_verdicts(
     (``graph_service._own_call_ids``): two nodes of one function writing one
     variable are judged apart.
     *facts*: the build's ``CanvasFacts``, read here when absent.
-    *nodes* may sit on other canvases: each is judged by its own."""
+    *nodes* may sit on other canvases: each is judged by its own.
+
+    Returns ``{node id: scidb's full verdict}``, every place included: what a
+    submodule's bar is counted from (``submodule_status_service``)."""
     t0 = time.perf_counter()
     fn_nodes = [
         n for n in nodes
@@ -123,6 +126,7 @@ def attach_step_verdicts(
     from scistack_gui.services.canvas_facts_service import CanvasFacts
 
     facts = facts or CanvasFacts(db)
+    full: dict = {}
     done = failed = 0
     slowest = (0.0, "")
     for node in fn_nodes:
@@ -147,6 +151,7 @@ def attach_step_verdicts(
                         by_site[site] = _judge(db, {**question, "call_ids": list(site)}, registry)
                     row["state"] = "red" if by_site[site].needs_running else "green"
             verdict = _compact(v)
+            full[node["id"]] = v
             if data.get("disconnected"):
                 verdict["reasons"] = [dict(DISCONNECTED_REASON), *verdict["reasons"]]
                 verdict["chip"] = DISCONNECTED_REASON["text"]
@@ -169,6 +174,8 @@ def attach_step_verdicts(
         "[step_status] %d verdict(s), %d failed, %d not judged (no output)%s, in %.1f ms (slowest %s %.1f ms)",
         done, failed, len(unjudged), f": {', '.join(sorted(unjudged))}" if unjudged else "", (time.perf_counter() - t0) * 1000, slowest[1], slowest[0] * 1000,
     )
+
+    return full
 
 
 def own_state(data: dict) -> str:
@@ -305,6 +312,10 @@ def data_view(
     variable: str | None = None,
     record_ids: list[str] | None = None,
     where: list[dict] | None = None,
+    pipeline_id: str | None = None,
+    name: str | None = None,
+    steps: list[dict] | None = None,
+    drawn: dict | None = None,
 ) -> dict:
     """The reply for one *part*:
 
@@ -314,6 +325,9 @@ def data_view(
       at each location (the step view's "Now"). *judged_as* is the canvas
       node's own question (:func:`_question`); without it, every use of
       *function_name* is judged together;
+    * ``submodule`` — every step inside a submodule read as one: its inputs,
+      its end results (*variables*) and what is made inside, at each location
+      (:func:`_submodule_view`);
     * ``outdated`` — one variable's cards, outdated or not;
     * ``cleanup_plan`` — every outdated variant with what deleting it removes;
     * ``roles`` — each schema key's role (crossed / planning / ragged) and
@@ -379,6 +393,8 @@ def data_view(
         logger.info(
             "[step_view] %s node=%s: %s", function_name, node_id or "(none)", out["verdict"]["status_line"]
         )
+    elif part == "submodule":
+        out = _submodule_view(db, insp, pipeline_id, name or "", steps or [], variables or [], drawn or {})
     elif part == "outdated":
         if not variable:
             raise ValueError("data_view part 'outdated' needs a variable")
@@ -398,6 +414,47 @@ def data_view(
         # variant instead (scidb Mutator.delete_outdated).
         out = insp.outdated_cleanup(fn_registry_for(fns), names)
     logger.info("[data_view] part=%s in %.1f ms", part, (time.perf_counter() - t0) * 1000)
+    return out
+
+
+def _submodule_view(
+    db, insp, pipeline_id: "str | None", name: str, steps: list[dict], outputs: list[str], drawn: dict
+) -> dict:
+    """*steps*: ``[{"ref", "title", "judged_as"}]`` in pipeline order, as the
+    submodule's node carries them (``submodule_status_service``): each is
+    judged on the question its canvas node asked, inside its own canvas's key
+    scope. *drawn*: ``{"counts", "state"}`` the node is drawn with, compared
+    here so that a view that disagrees with its node is in the log."""
+    from scidb.provenance.query import current_record_snapshot
+    from scistack_gui.services import key_scope_service
+    from scistack_gui.services.canvas_facts_service import CanvasFacts
+
+    if not pipeline_id:
+        raise ValueError("data_view part 'submodule' needs a pipeline_id")
+    asked = [s for s in steps if (s.get("judged_as") or {}).get("function_name")]
+    t0 = time.perf_counter()
+    with current_record_snapshot(db._duck):  # one read of the current records for all of them
+        registry = _status_registry(db, {s["judged_as"]["function_name"] for s in asked})
+        stated, facts = key_scope_service.all_stated(db), CanvasFacts(db)
+        members = []
+        for s in asked:
+            with key_scope_service.node_scope(db, s["ref"], stated, facts):
+                members.append((s["ref"], s.get("title") or s["judged_as"]["function_name"],
+                                _judge(db, s["judged_as"], registry)))
+        judged_ms = (time.perf_counter() - t0) * 1000
+        with key_scope_service.pipeline_scope(db, pipeline_id):
+            out = insp.steps_view(name, members, outputs=outputs, fn_registry=registry)
+    counts = out["group"]["state_counts"]
+    logger.info(
+        "[submodule_view] %s (%s): %d step(s) judged in %.1f ms; %s; to run: %s",
+        name, pipeline_id, len(members), judged_ms, counts or "nothing counted",
+        ", ".join(s["label"] for s in out["group"]["to_run"]) or "nothing",
+    )
+    if drawn.get("counts") is not None and drawn["counts"] != counts:
+        logger.warning("[submodule_view] %s: its node was drawn with %s, the view counts %s "
+                       "(normal once, right after a change)", name, drawn["counts"], counts)
+    if drawn.get("state") == "green" and out["group"]["to_run"]:
+        logger.warning("[submodule_view] %s: its node is green, but the view has step(s) to run", name)
     return out
 
 

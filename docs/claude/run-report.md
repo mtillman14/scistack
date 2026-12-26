@@ -67,6 +67,14 @@ alternatives share it). History bundle; emptied by Clear data.
 `RunSummary.status_line()` and `.verdict` are THE wording of the counts
 (`.not_saved`, from `notes["save_skips"]`, counts in both).
 
+## `_run_path_folder` (owner `scidb/provenance/save.py`)
+
+`(run_id, path_input, folder)`: the real folder each PathInput read from, since
+the stored spec keeps only the root's name and `machine.toml` can change.
+Written with the run, Python and MATLAB alike. No row for data in the project
+folder. Display only ("read from Y:/..." on the input's row): no status, hash
+or identity reads it. A bundle leaves it empty unless locations are included.
+
 ## The report (two calls, by cost)
 
 | `Inspector` | CLI | Cost |
@@ -309,6 +317,8 @@ replaced the run report window and the Failures window. Two boxes:
   none, with the reason). The tick **Open after every run** turns that off
   (on by default, user decision 2026-12-23; kept in localStorage). A step
   where nothing ran opens it either way (`opensByItself`).
+
+A submodule's bar, the line under it and its own Step view: `docs/claude/submodule-step-view.md`.
 
 ## Zero combinations: why nothing ran
 

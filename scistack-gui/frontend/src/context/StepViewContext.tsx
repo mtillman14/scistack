@@ -10,6 +10,9 @@
  *    open, a click on the node or the view's own arrows (`openStep`);
  *  - a card in the left panel's Runs tab (`openRunReport`, or VS Code's
  *    `open_run_report` message);
+ *  - a submodule node's right-click, the line under its bar, or a click on it
+ *    while the view is open (`openSubmodule`); its steps open from there
+ *    without the canvas moving (`inside`);
  *  - VS Code's "Show failures" button (`show_failures`).
  */
 
@@ -34,13 +37,27 @@ export interface StepTarget {
   nodeId: string | null
   /** The run LAST RUN opens on; absent = the newest. */
   runId?: string | null
+  /** Opened from inside a submodule: the placement on the canvas it was
+   *  reached through. The step is read from it, not from the canvas. */
+  via?: string
 }
 
-export type OpenedFrom = 'menu' | 'arrow' | 'input' | 'badge' | 'canvas' | 'run' | 'summary' | 'runs tab'
+export interface SubmoduleTarget {
+  /** The placement (`use_id`), on the canvas or inside another submodule. */
+  ref: string
+  name: string
+  via?: string
+}
+
+/** `inside` = from a submodule's list or table, or back up to it. */
+export type OpenedFrom = 'inside' | 'back' | 'menu' | 'arrow' | 'input' | 'badge' | 'canvas' | 'run' | 'summary' | 'runs tab'
 
 interface StepViewValue {
-  view: 'step' | 'run' | null
+  view: 'step' | 'submodule' | 'run' | null
   step: StepTarget | null
+  submodule: SubmoduleTarget | null
+  /** The step whose input led into the submodule: the way back to it. */
+  cameFrom: StepTarget | null
   /** The node whose path the arrows walk: the one last opened by a click, a
    *  run or a card. The arrows and an input's heading keep it. */
   pathNode: string | null
@@ -51,6 +68,7 @@ interface StepViewValue {
   /** The stored runs the last run of this node left. */
   endedRunsOf: (nodeId: string) => string[]
   openStep: (target: StepTarget, from: OpenedFrom) => void
+  openSubmodule: (target: SubmoduleTarget, from: OpenedFrom) => void
   /** The step behind a node's failures; '' = a failure with no node. */
   showFailures: (nodeId: string, functionName?: string) => void
   showRun: () => void
@@ -71,8 +89,12 @@ function readAutoOpen(): boolean {
 
 export function StepViewProvider({ children }: { children: React.ReactNode }) {
   const { failures } = useNodeFailures()
-  const [view, setView] = useState<'step' | 'run' | null>(null)
+  const [view, setView] = useState<'step' | 'submodule' | 'run' | null>(null)
   const [step, setStep] = useState<StepTarget | null>(null)
+  const [submodule, setSubmodule] = useState<SubmoduleTarget | null>(null)
+  const [cameFrom, setCameFrom] = useState<StepTarget | null>(null)
+  const stepRef = useRef(step)
+  stepRef.current = step
   const [pathNode, setPathNode] = useState<string | null>(null)
   const [lastRun, setLastRun] = useState<RunRow[] | null>(null)
   const [runsEnded, setRunsEnded] = useState(0)
@@ -96,8 +118,15 @@ export function StepViewProvider({ children }: { children: React.ReactNode }) {
   const openStep = useCallback((target: StepTarget, from: OpenedFrom) => {
     console.info(`[StepView] open ${target.nodeId ?? target.functionName} from=${from}${target.runId ? ` run=${target.runId}` : ''}`)
     setStep(target)
-    if (from !== 'arrow' && from !== 'input') setPathNode(target.nodeId)
+    if (!['arrow', 'input', 'inside', 'back'].includes(from)) setPathNode(target.nodeId)
+    if (from !== 'inside') setCameFrom(null)
     setView('step')
+  }, [])
+  const openSubmodule = useCallback((target: SubmoduleTarget, from: OpenedFrom) => {
+    console.info(`[StepView] open submodule ${target.ref} (${target.name}) from=${from}`)
+    setSubmodule(target)
+    if (from !== 'inside') setCameFrom(from === 'input' ? stepRef.current : null)
+    setView('submodule')
   }, [])
   const showRun = useCallback(() => setView('run'), [])
   const close = useCallback(() => setView(null), [])
@@ -157,7 +186,7 @@ export function StepViewProvider({ children }: { children: React.ReactNode }) {
 
   return (
     <StepViewContext.Provider value={{
-      view, step, pathNode, lastRun, runsEnded, endedRunsOf, openStep, showFailures, showRun, close, autoOpen, setAutoOpen,
+      view, step, submodule, cameFrom, openSubmodule, pathNode, lastRun, runsEnded, endedRunsOf, openStep, showFailures, showRun, close, autoOpen, setAutoOpen,
     }}>
       {children}
     </StepViewContext.Provider>

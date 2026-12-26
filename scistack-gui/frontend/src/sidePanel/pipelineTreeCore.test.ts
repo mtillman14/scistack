@@ -110,7 +110,17 @@ test('an input no step here made says where it comes from', () => {
     return s.kind === 'elsewhere' ? s.text : 'a step';
   };
   const inside = chain({ id: 'sub', type: 'pipelineNode' }, { id: 'W', type: 'variableNode' });
-  assert.match(text(inside, 'W'), /inside the submodule sub/);
+  const sub = inputSource(inside, 'fn__a', 'W');
+  assert.strictEqual(sub.kind === 'submodule' && sub.node.id, 'sub');
+  // Fed by the submodule's port, with no variable drawn between.
+  const direct = inputSource({
+    nodes: [
+      { id: 'fn__a', type: 'functionNode', data: { label: 'a' } },
+      { id: 'sub', type: 'pipelineNode', data: { label: 'sub', output_variables: ['W'] } },
+    ],
+    edges: [{ source: 'sub', target: 'fn__a' }],
+  }, 'fn__a', 'W');
+  assert.strictEqual(direct.kind === 'submodule' && direct.node.id, 'sub');
   const port: GraphPayload = {
     nodes: [
       { id: 'fn__a', type: 'functionNode', data: { label: 'a' } },

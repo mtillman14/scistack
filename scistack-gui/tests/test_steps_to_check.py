@@ -180,7 +180,9 @@ def test_a_pipeline_box_rolls_up_its_members(project, asked, caplog):
     _new_raw_record()
     box = next(n for n in get_pipeline_graph(project, tab)["nodes"] if n["id"] == use_id)
     assert box["data"]["run_state"] == "red"
-    assert box["data"]["run_state_members"] == ["stc_summarize"]
+    (nested,) = box["data"]["inside"]
+    (step,) = nested["inside"]
+    assert (nested["state"], step["label"], step["state"]) == ("red", "stc_summarize", "red")
     assert not _warnings(caplog)
 
 
@@ -304,8 +306,9 @@ def test_the_selection_counts_on_every_canvas(half_done, monkeypatch):
     real = step_status_service.attach_step_verdicts
 
     def spy(db, nodes, *args, **kwargs):
-        real(db, nodes, *args, **kwargs)
+        full = real(db, nodes, *args, **kwargs)
         judged.update({n["data"]["label"]: n["data"]["verdict"] for n in nodes})
+        return full
 
     monkeypatch.setattr(step_status_service, "attach_step_verdicts", spy)
     seen = get_pipeline_graph(half_done, view)

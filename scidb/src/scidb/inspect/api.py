@@ -1823,6 +1823,18 @@ class Inspector:
         return step_view(self._db, verdict, fn_registry=fn_registry, locations=locations)
 
     @_timed
+    def steps_view(self, name: str, members, outputs=None, fn_registry: dict | None = None):
+        """Several steps read as one (``scidb.provenance.data_view.steps_view``);
+        *members*: ``(ref, label, verdict)`` in pipeline order, each verdict
+        :meth:`step_status`'s."""
+        from scidb.provenance.data_view import steps_view
+        from scidb.provenance.step_group import Member
+
+        return steps_view(
+            self._db, name, [Member(*m) for m in members], outputs=outputs, fn_registry=fn_registry
+        )
+
+    @_timed
     def variant_outdated(self, variable, fn_registry: dict | None = None):
         """Per variant card: made by the current code? (``variant_cards.variant_outdated``)."""
         from scidb.inspect.variant_cards import variant_outdated

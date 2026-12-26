@@ -8,6 +8,7 @@ picks the part asked for and shapes ``run_done.reports``.
 One handler (``run_report``) with a ``part``:
 
 * ``list`` — the recorded runs of a function node, newest first;
+* ``latest`` — each of several steps' newest run (a submodule's step list);
 * ``summary`` — one run without loading data (the step view's "Last run");
 * ``data`` — what the run's records hold (loaded when the step view asks);
 * ``runs`` — the stored counts of several runs in one query (the summary of a
@@ -23,7 +24,7 @@ import time
 
 logger = logging.getLogger(__name__)
 
-PARTS = ("list", "summary", "data", "runs", "changes")
+PARTS = ("list", "latest", "summary", "data", "runs", "changes")
 
 #: Said of a step with no stored run and nothing recorded about why.
 NO_STORED_RUN = "It left no stored run. See the run's log for why."
@@ -50,6 +51,7 @@ def run_report(
     status: str | None = None,
     location: dict[str, str] | None = None,
     limit: int = 2000,
+    steps: list[dict] | None = None,
 ) -> dict:
     """The reply for one *part* (see the module docstring)."""
     if part not in PARTS:
@@ -62,6 +64,13 @@ def run_report(
         runs = insp.run_reports(function_name, outputs=outputs or None, limit=LIST_LIMIT)
         out = {"function_name": function_name, "runs": [r.to_dict() for r in runs]}
         detail = f"{len(runs)} run(s) of {function_name}"
+    elif part == "latest":
+        # The run each step's own view opens on: the first of its "list".
+        out = {"runs": {}}
+        for s in steps or []:
+            newest = insp.run_reports(s["function_name"], outputs=s.get("outputs") or None, limit=1)
+            out["runs"][s["ref"]] = newest[0].to_dict() if newest else None
+        detail = f"{sum(r is not None for r in out['runs'].values())} of {len(out['runs'])} step(s) have run"
     elif part == "runs":
         from scidb.provenance.run_summary import run_summaries
 

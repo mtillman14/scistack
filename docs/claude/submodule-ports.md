@@ -308,6 +308,8 @@ The canvas replaces its nodes with each response, and those can come back out of
   nested inside it is its own placement and owns its own. A MATLAB run
   still refuses any placement `binding` (below).
 
+A submodule's bar, the line under it and its own Step view: `docs/claude/submodule-step-view.md`.
+
 ## A placement's badges
 
 GitHub #27 (user decisions 2026-11-19). The submodule node on a parent canvas

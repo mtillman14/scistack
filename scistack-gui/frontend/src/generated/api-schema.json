@@ -1317,6 +1317,19 @@
     },
     "DataViewQuery": {
       "properties": {
+        "drawn": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "tsType": "object",
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "everything": {
           "default": false,
           "type": "boolean"
@@ -1345,6 +1358,17 @@
           ],
           "default": null
         },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "node_id": {
           "anyOf": [
             {
@@ -1359,11 +1383,38 @@
         "part": {
           "type": "string"
         },
+        "pipeline_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "record_ids": {
           "anyOf": [
             {
               "items": {
                 "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "steps": {
+          "anyOf": [
+            {
+              "items": {
+                "additionalProperties": true,
+                "tsType": "object",
+                "type": "object"
               },
               "type": "array"
             },
@@ -4629,17 +4680,6 @@
         "name": {
           "type": "string"
         },
-        "root_folder": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
         "template": {
           "anyOf": [
             {
@@ -4656,6 +4696,34 @@
         "name"
       ],
       "title": "PathInputCreate",
+      "type": "object"
+    },
+    "PathInputFolder": {
+      "description": "Where a PathInput's files are on this computer. ``folder`` None is the\nproject folder. ``only_this`` leaves the PathInputs sharing its folder.",
+      "properties": {
+        "folder": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "name": {
+          "type": "string"
+        },
+        "only_this": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "PathInputFolder",
       "type": "object"
     },
     "PathInputLocations": {
@@ -4679,6 +4747,18 @@
         "name"
       ],
       "title": "PathInputLocations",
+      "type": "object"
+    },
+    "PathInputName": {
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "PathInputName",
       "type": "object"
     },
     "PathInputPatternChange": {
@@ -4722,7 +4802,7 @@
       "type": "object"
     },
     "PathInputUpdate": {
-      "description": "A field left out keeps its declared value, so a panel sends only what\nthe user changed. ``alias`` / ``pattern`` change ONE entry.",
+      "description": "A field left out keeps its declared value, so a panel sends only what\nthe user changed. ``alias`` / ``pattern`` change ONE entry. The data folder\nhas its own request (:class:`PathInputFolder`).",
       "properties": {
         "alias": {
           "anyOf": [
@@ -4792,17 +4872,6 @@
           "anyOf": [
             {
               "$ref": "#/$defs/PathInputPatternChange"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "root_folder": {
-          "anyOf": [
-            {
-              "type": "string"
             },
             {
               "type": "null"
@@ -5795,6 +5864,22 @@
           "anyOf": [
             {
               "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "steps": {
+          "anyOf": [
+            {
+              "items": {
+                "additionalProperties": true,
+                "tsType": "object",
+                "type": "object"
+              },
+              "type": "array"
             },
             {
               "type": "null"
@@ -8082,6 +8167,9 @@
     "get_name_conflicts": {
       "$ref": "#/$defs/NameConflictsQuery"
     },
+    "get_path_input_folder": {
+      "$ref": "#/$defs/PathInputName"
+    },
     "get_pipeline": {
       "$ref": "#/$defs/PipelineQuery"
     },
@@ -8394,6 +8482,9 @@
     "set_parameter_group_checked": {
       "$ref": "#/$defs/ParameterGroupChecked"
     },
+    "set_path_input_folder": {
+      "$ref": "#/$defs/PathInputFolder"
+    },
     "set_port_default": {
       "$ref": "#/$defs/PortDefault"
     },
@@ -8587,6 +8678,7 @@
     "get_layout",
     "get_merge_columns",
     "get_name_conflicts",
+    "get_path_input_folder",
     "get_pipeline",
     "get_pipeline_interface",
     "get_pipeline_plan",
@@ -8691,6 +8783,7 @@
     "set_output_folder",
     "set_output_ports",
     "set_parameter_group_checked",
+    "set_path_input_folder",
     "set_port_default",
     "set_schema_key_type",
     "set_shown_argument",

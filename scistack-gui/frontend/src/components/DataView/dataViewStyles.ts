@@ -43,6 +43,8 @@ export const styles: Record<string, React.CSSProperties> = {
   feeds: { color: '#94a3b8', fontSize: 10, fontWeight: 400 },
   changedCell: { background: '#fef3c7' },
   warn: { color: '#92400e', background: '#fef3c7', borderRadius: 4, padding: '2px 8px', margin: '4px 0' },
+  // A long step name is cut; the whole one on hover.
+  cause: { display: 'inline-block', maxWidth: 190, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', verticalAlign: 'bottom', marginLeft: 4 },
   file: { fontSize: 11, marginLeft: 6, whiteSpace: 'nowrap' },
   outcomeCell: { whiteSpace: 'nowrap', maxWidth: 420, overflow: 'hidden', textOverflow: 'ellipsis', padding: '1px 8px 1px 4px', borderBottom: '1px solid #f1f5f9' },
   selectedCell: { outline: '2px solid #0e7490' },

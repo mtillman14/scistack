@@ -31,6 +31,8 @@ export interface WireNode {
     label?: string
     output_types?: string[]
     verdict?: WireVerdict
+    /** A submodule's: what comes out of it (`submodule_status_service`). */
+    output_variables?: string[]
     outdated_variants?: number
     total_records?: number
   }
@@ -99,10 +101,12 @@ const PRODUCERS = new Set(['functionNode', 'pipelineNode', 'inputPortNode'])
 /** Where an input of a step comes from, on this canvas. */
 export type InputSource =
   | { kind: 'step'; node: WireNode }
+  | { kind: 'submodule'; node: WireNode }
   | { kind: 'elsewhere'; text: string }
 
 /** The step that made *variable* for the function node *nodeId*, followed
- *  back through glue and merge nodes; or, in words, why there is none here. */
+ *  back through glue and merge nodes; the submodule it is made in; or, in
+ *  words, why there is neither here. */
 export function inputSource(graph: GraphPayload, nodeId: string, variable: string): InputSource {
   const upstream = upstreamOf(graph, PRODUCERS)
   const node = upstream(nodeId).find(n => n.type === 'variableNode' && n.data.label === variable)
@@ -110,7 +114,10 @@ export function inputSource(graph: GraphPayload, nodeId: string, variable: strin
   const step = made.find(n => n.type === 'functionNode')
   if (step) return { kind: 'step', node: step }
   const inside = made.find(n => n.type === 'pipelineNode')
-  if (inside) return { kind: 'elsewhere', text: `${variable} is made inside the submodule ${inside.data.label ?? ''}. Double-click it on the canvas to go in.` }
+  if (inside) return { kind: 'submodule', node: inside }
+  // A submodule's port can feed the step directly, with no variable drawn between.
+  const direct = upstream(nodeId).find(n => n.type === 'pipelineNode' && n.data.output_variables?.includes(variable))
+  if (direct) return { kind: 'submodule', node: direct }
   if (made.length > 0) return { kind: 'elsewhere', text: `${variable} comes in through this submodule's input port ${made[0].data.label ?? ''}.` }
   return { kind: 'elsewhere', text: `No step on this canvas makes ${variable}: it was saved by hand, or by code outside this canvas.` }
 }

@@ -353,7 +353,7 @@ the extension. Run a pipeline once first so the logs have content.
 4. On the second step, click **Show in folder**: the OS file manager opens on the file.
 5. Click **Open on GitHub** (allow VS Code to open the site). Drag the file into the description box.
 6. Unzip the file locally: it holds one `.sciproject`; unzip that and look in `logs/`.
-7. Repeat with **Hide PathInput folders** ticked: the logs show `<PathInput RAW>` / `<project>` instead of folders.
+7. The logs in it show `<PathInput RAW>` / `<project>` instead of folders.
 8. Untick **Save my project…**: the button reads **Open on GitHub** and skips the file.
 9. Paste a very long description (thousands of lines) and open again.
 10. Open **⇧ export project** (hypothesis tab strip): it has a **Logs:** checkbox, ticked.
@@ -7016,14 +7016,20 @@ Setup: a NEW project database with schema keys `subject` only, a PathInput `{sub
 
 ---
 
-## Hide PathInput folders at export (issue #16)
+## Data folders: this computer's setting, not the project's — added 2026-12-26
 
-Setup: a project whose PathInput has a `root_folder` (entities file) and at least one run with it.
+None of this was checked in a running GUI when it was written (tests only).
 
-1. Export project: the dialog lists **Hide PathInput folders (for a public release)**, unticked.
-2. Tick it and export. Unzip the `.sciproject`: `grep -r` for the root folder and for your project folder finds nothing; `code/.../scistack_entities.toml` keeps the PathInput with no `root_folder`.
-3. Add `root_folder="/your/folder"` to a PathInput in a `.py` file and export with the box ticked: the export is refused, the message names the file and the PathInput (not the folder), and no file is written.
-4. Import the hidden bundle: the report flags each PathInput "the exporter hid its folder"; importing with a path root for one fills it in.
+- [ ] Open the project on a computer where its `root_folder` is another system's path: ONE startup notice lists each such folder once, with the PathInputs using it.
+- [ ] Select one of them. **Data location** shows "Another folder". Choose the folder: the confirmation lists the others that move too. Save. The notice is gone after a reload, `scistack_entities.toml` says `root_folder = "{...}"`, and `~/.scistack/machine.toml` has the folder.
+- [ ] Repeat with **Only this one** ticked: the others keep their folder.
+- [ ] Without running anything, the loader's step view looks in the new folder (no "can't be read").
+- [ ] A PathInput with data in the project folder: "In the project folder", no notice. Choose a folder inside the project: the template gains the sub-folder and no root is made.
+- [ ] A PathInput with `key_regex` task=6MWT, folder away, **Show everything**: ROM reads "not loaded by this step: … only covers task=6MWT".
+- [ ] Run a loader: The Diff's input row says "read from <folder>". Not for data in the project folder.
+- [ ] Ctrl Z after choosing a folder for a PathInput that already had a root: the folder stays (it is the computer's setting) and the edit before it is undone.
+- [ ] Export: **Data folder locations** is unticked. Unzip and search for your folders: nothing. With `root_folder="/your/folder"` in a `.py` file, the export is refused and names the file and the checkbox.
+- [ ] Import that bundle: one question per data folder, none for data in the project folder.
 
 ## Submodule "disconnected" badges (issue #27)
 
@@ -7131,3 +7137,14 @@ None of this was checked in a running GUI when it was written (tests only).
 - [ ] Open a plot saved before this release whose slot was frozen on an old version: it reopens on that version and offers the newer one. A saved plot whose slot was pinned by hand to `Code:fn = v2` shows "Not plotted" for that layer (numbered versions are gone; re-pick the version).
 - [ ] Terminal: `scidb variants <Variable>` lists live variants; `--history` adds the cleared and superseded ones. `scidb status` reads `records  N current, M recorded`.
 - [ ] Python: `Variant(X, code_version="v1")` raises and says numbered versions are gone; `Variant(X, code_version="<label>")` and the full hash both load that version.
+
+## A submodule's bar, why it is red, and its Step view — added 2026-12-26
+
+Checked in a browser on a small two-step project, not on real MATLAB steps.
+
+- [ ] afl project, 6MWT tab: `segment_emg_joint_angles` has a bar and a line under it that names a step inside (not "not judged"); hover shows the whole sentence.
+- [ ] Right-click it, **Step view…**: the steps are in the order you would run them, `preprocess_xsens` and `preprocess_emg` are one line each, and the two `splitTrials…` lines can be told apart by what they write.
+- [ ] The bad cells of the segmented variables name the step to fix. The counts match the bar's hover text.
+- [ ] Click a step's line, go back up, then **Open on the canvas**: the canvas goes into the submodule with that step selected.
+- [ ] Run the first step named under "Starts at": the bar, the list and the table all move on to the next step.
+- [ ] The same submodule on the 5x STS tab shows that tab's own bar.

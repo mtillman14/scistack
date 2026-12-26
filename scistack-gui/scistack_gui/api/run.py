@@ -5,6 +5,7 @@ table for both transports (``api/handlers.py``). The runs themselves are
 """
 
 import logging
+from typing import Any
 
 from fastapi import APIRouter
 from pydantic import BaseModel
@@ -65,7 +66,7 @@ class ListRunsQuery(BaseModel):
 
 class RunReportQuery(BaseModel):
     # "list" (needs function_name), "summary" or "data" (need run_id), "runs" (needs run_ids),
-    # "changes" (needs run_id and location).
+    # "changes" (needs run_id and location), "latest" (needs steps).
     part: str
     function_name: str | None = None
     # With "list": only runs that wrote to one of these variable types.
@@ -78,6 +79,8 @@ class RunReportQuery(BaseModel):
     # With "changes": the combination whose results to compare.
     location: dict[str, str] | None = None
     limit: int = 2000
+    # With "latest": [{ref, function_name, outputs}], each step's newest run.
+    steps: list[dict[str, Any]] | None = None
 
 
 class MatlabCommandRequest(BaseModel):
@@ -189,6 +192,7 @@ def _run_report(db, req: RunReportQuery) -> dict:
         status=req.status,
         location=req.location,
         limit=req.limit,
+        steps=req.steps,
     )
 
 

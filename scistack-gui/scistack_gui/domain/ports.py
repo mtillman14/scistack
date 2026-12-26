@@ -450,6 +450,40 @@ def port_targets(
     return sorted(found, key=lambda t: (t[0], t[1] or ""))
 
 
+def port_sources(
+    scope_id: str,
+    port_name: str,
+    edges,
+    manual_nodes: dict,
+    uses: list,
+    hidden_node_ids: "set[str] | frozenset" = frozenset(),
+    _seen: tuple = (),
+) -> list[tuple[str, "str | None"]]:
+    """What comes out of *scope_id*'s output port *port_name*: ``[(source node
+    id, sourceHandle)]``, through nested placements. :func:`port_targets` for
+    the other side."""
+    if (scope_id, port_name) in _seen:
+        return []
+    seen = (*_seen, (scope_id, port_name))
+    child_of = {u["use_id"]: u["child_pipeline_id"] for u in uses}
+    wanted = {
+        node_id for node_id, meta in manual_nodes.items()
+        if meta.get("type") == OUTPUT_PORT_NODE and meta.get("pipeline_id") == scope_id
+        and meta.get("label") == port_name and node_id not in hidden_node_ids
+    }
+    found: list = []
+    for edge in edges:
+        if edge.get("target") not in wanted:
+            continue
+        source, handle = edge.get("source") or "", edge.get("sourceHandle")
+        if source in child_of:
+            inner = handle_name(handle, OUT_HANDLE_PREFIX)
+            found += port_sources(child_of[source], inner, edges, manual_nodes, uses, hidden_node_ids, seen)
+        else:
+            found.append((source, handle))
+    return list(dict.fromkeys(found))
+
+
 #: Node types a literal default can feed: a function's argument.
 _ARGUMENT_NODE_TYPES = frozenset({"functionNode", "glueNode"})
 

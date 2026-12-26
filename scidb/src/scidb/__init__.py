@@ -288,6 +288,7 @@ SUPPORTED_MODULES: tuple[str, ...] = (
     # verdict, data_view the variables x locations grid, key_roles the
     # declared planning / ragged keys, try_step the dry run of one step.
     "scidb.provenance.status",
+    "scidb.provenance.step_group",
     "scidb.provenance.data_view",
     "scidb.store.key_roles",
     "scidb.store.unrecorded",

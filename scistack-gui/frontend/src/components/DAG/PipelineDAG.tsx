@@ -102,7 +102,10 @@ const nodeTypes = {
 interface ContextMenuState {
   x: number
   y: number
-  nodeType: 'functionNode' | 'variableNode' | 'parameterNode' | 'glueNode'
+  nodeType: 'functionNode' | 'variableNode' | 'parameterNode' | 'glueNode' | 'pipelineNode'
+  /** A submodule's placement and name, for its Step view. */
+  useId?: string
+  useLabel?: string
   /** A glue node's name and the function nodes it feeds, for "Test glue". */
   glueLabel?: string
   glueConsumers?: GlueConsumer[]
@@ -149,7 +152,7 @@ export default function PipelineDAG() {
   const { setSelectedItem: setSidebarSelectedItem } = useSidebarSelection()
   const { currentScope, breadcrumb, descend, graphVersion, bumpGraph, getDirtyPatch } = useScope()
   const { requestPlan } = usePlanRun()
-  const { openStep, view: stepView } = useStepView()
+  const { openStep, openSubmodule, view: stepView } = useStepView()
   const { clipboard, setClipboard } = useClipboard()
   const isFirstLoad = useRef(true)
   // A load that wants the viewport fitted, until its nodes have sizes.
@@ -534,12 +537,16 @@ export default function PipelineDAG() {
 
   const onNodeClick = useCallback((_: unknown, node: Node) => {
     setContextMenu(null)
+    // The panel below follows a submodule like a step, while it is open on one.
+    if ((stepView === 'step' || stepView === 'submodule') && node.type === 'pipelineNode') {
+      openSubmodule({ ref: node.id, name: String((node.data as { label?: unknown }).label ?? '') }, 'canvas')
+    }
     if (opensSidebarPanel(node.type)) {
       setSelectedNode(node)
       setSidebarSelectedItem(null)
       // While the step view is open it follows every click on a step, also on
       // the one it already shows: its path starts again from there.
-      if (stepView === 'step' && node.type === 'functionNode') {
+      if ((stepView === 'step' || stepView === 'submodule') && node.type === 'functionNode') {
         openStep({ nodeId: node.id, functionName: String((node.data as { label?: unknown }).label ?? '') }, 'canvas')
       }
     } else {
@@ -549,7 +556,7 @@ export default function PipelineDAG() {
       console.debug(`[sidebar] ${node.type ?? '(no type)'} node ${node.id} has no settings panel; selection cleared`)
       setSelectedNode(null)
     }
-  }, [setSelectedNode, setSidebarSelectedItem, stepView, openStep])
+  }, [setSelectedNode, setSidebarSelectedItem, stepView, openStep, openSubmodule])
 
   const onPaneClick = useCallback(() => {
     setSelectedNode(null)
@@ -669,12 +676,14 @@ export default function PipelineDAG() {
   // Right-click a Parameter node → "Refresh from file" / "Open source",
   // when its declaration location is known (see ParameterNodeData).
   const onNodeContextMenu = useCallback((e: React.MouseEvent, node: Node) => {
-    if (node.type !== 'functionNode' && node.type !== 'variableNode' && node.type !== 'parameterNode' && node.type !== 'glueNode') return
+    if (node.type !== 'functionNode' && node.type !== 'variableNode' && node.type !== 'parameterNode' && node.type !== 'glueNode' && node.type !== 'pipelineNode') return
     e.preventDefault()
     // Menu coordinates are relative to the canvas wrapper (position: relative).
     const bounds = wrapperRef.current?.getBoundingClientRect()
     const base = { x: e.clientX - (bounds?.left ?? 0), y: e.clientY - (bounds?.top ?? 0) }
-    if (node.type === 'glueNode') {
+    if (node.type === 'pipelineNode') {
+      setContextMenu({ ...base, nodeType: 'pipelineNode', useId: node.id, useLabel: (node.data as { label: string }).label })
+    } else if (node.type === 'glueNode') {
       const consumers = glueConsumers(node.id, getNodes(), getEdges())
       console.info(`[glue-test] menu on ${node.id}: ${consumers.length} consumer(s)`, consumers.map(c => c.functionName))
       setContextMenu({
@@ -1317,6 +1326,21 @@ export default function PipelineDAG() {
           onClose={() => setArgDrop(null)}
           style={{ position: 'absolute', left: argDrop.x, top: argDrop.y, zIndex: 1000 }}
         />
+      )}
+      {contextMenu && contextMenu.nodeType === 'pipelineNode' && (
+        <div style={{ ...styles.contextMenu, left: contextMenu.x, top: contextMenu.y }}>
+          <button
+            style={styles.contextMenuItem}
+            title="Every step inside, how it stands, and each record that comes out"
+            onClick={() => {
+              openSubmodule({ ref: contextMenu.useId!, name: contextMenu.useLabel ?? '' }, 'menu')
+              setContextMenu(null)
+            }}
+            type="button"
+          >
+            📋 Step view…
+          </button>
+        </div>
       )}
       {contextMenu && contextMenu.nodeType === 'functionNode' && (
         <div style={{ ...styles.contextMenu, left: contextMenu.x, top: contextMenu.y }}>
