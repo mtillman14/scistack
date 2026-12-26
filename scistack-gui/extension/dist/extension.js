@@ -110,6 +110,14 @@ function isBranched(d) {
 function isBranched2(schema) {
   return schema.length > 0 && Array.isArray(schema[0]);
 }
+function dataFolderHint(root) {
+  const parts = [`Used by ${root.path_inputs.join(", ")}; the files are not in the bundle.`];
+  if (root.was)
+    parts.push(`The exporter's folder: ${root.was}.`);
+  if (root.here)
+    parts.push(`Already set here: ${root.here}.`);
+  return parts.join(" ");
+}
 var BUNDLE_CLI_MODULE = "scistack_gui.bundle_cli";
 var PROJECT_BUNDLE_EXTENSION = ".sciproject";
 function buildInfoArgs(bundle) {
@@ -3426,9 +3434,9 @@ function runCli(pythonPath, args, cwd, log) {
   });
 }
 var DROP = "(drop it \u2014 no counterpart in my schema)";
-var KEEP_ROOT = "Keep the exporter's folder";
+var KEEP_ROOT = "Use the folder already set on this computer";
 var CHOOSE_ROOT = "Choose my folder\u2026";
-var LATER_ROOT = "Decide later (edit the entities file)";
+var LATER_ROOT = "Decide later (in the PathInput's settings)";
 async function importProjectBundle(log, openProject) {
   const picked = await vscode8.window.showOpenDialog({
     canSelectFiles: true,
@@ -3504,11 +3512,11 @@ async function importProjectBundle(log, openProject) {
     }
   }
   const pathRoots = {};
-  for (const p of info.path_inputs) {
-    const was = p.root_folders.length ? p.root_folders.join(", ") : "(project root)";
-    const choice = await vscode8.window.showQuickPick([CHOOSE_ROOT, KEEP_ROOT, LATER_ROOT], {
-      title: `PathInput "${p.name}": ${p.templates.join(" | ")}`,
-      placeHolder: `Raw files are not in the bundle. The exporter's folder: ${was}`
+  for (const root of info.roots) {
+    const choices = root.here ? [KEEP_ROOT, CHOOSE_ROOT] : [CHOOSE_ROOT, LATER_ROOT];
+    const choice = await vscode8.window.showQuickPick(choices, {
+      title: `Where is the data folder "${root.name}" on this computer?`,
+      placeHolder: dataFolderHint(root)
     });
     if (choice === void 0)
       return;
@@ -3518,10 +3526,10 @@ async function importProjectBundle(log, openProject) {
       canSelectFiles: false,
       canSelectFolders: true,
       canSelectMany: false,
-      title: `Your folder for "${p.name}" (${p.templates.join(" | ")})`
+      title: `Your folder for ${root.path_inputs.join(", ")} (${root.templates.join(" | ")})`
     });
     if (folder && folder.length > 0)
-      pathRoots[p.name] = folder[0].fsPath;
+      pathRoots[root.name] = folder[0].fsPath;
   }
   let importHistory = false;
   if (info.has_history) {
