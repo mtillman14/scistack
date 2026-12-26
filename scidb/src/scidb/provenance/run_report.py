@@ -373,6 +373,14 @@ def run_reports(
     return run_summaries(db._duck, name, outputs=outputs, limit=limit)
 
 
+def run_place_changes(db: "DatabaseManager", run_id: str, location: "dict[str, str]") -> dict:
+    """``run_outcomes.place_changes`` of one stored run."""
+    from scidb.provenance.run_outcomes import place_changes
+
+    summary = _require_summary(db, run_id)
+    return place_changes(db, summary, _run_graph(db, summary), location)
+
+
 def run_report(db: "DatabaseManager", run_id: str) -> RunReport:
     """The report of one run, without loading any data."""
     t0 = time.perf_counter()
@@ -595,6 +603,8 @@ def _output_cards(db: "DatabaseManager", summary: RunSummary, graph: _RunGraph) 
         for out_type, rid in outs:
             by_type.setdefault(out_type, set()).add(rid)
     # Every output the run listed, written or not, in its `outputs=` order.
+    from scidb.model.figure_identity import is_figure_type
+
     names = list(summary.output_types) + sorted(set(by_type) - set(summary.output_types))
     cards = []
     for name in names:
@@ -602,6 +612,8 @@ def _output_cards(db: "DatabaseManager", summary: RunSummary, graph: _RunGraph) 
         new = sum(1 for r in rids if graph.save_counts.get(r, 1) <= 1)
         cards.append({
             "variable": name,
+            # What it is called on screen: a figure's type is SciStack's own.
+            "label": "Figure" if is_figure_type(name) else name,
             "records": len(rids),
             "locations": len({_loc_key(graph.locations.get(r, {})) for r in rids}),
             # Saved for the first time by this run, vs. the same record (same

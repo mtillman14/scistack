@@ -4,7 +4,8 @@
  *
  * Two boxes: THE DIFF (LastRun.tsx) is what one stored run did and does not
  * change afterwards; NOW (StepNow.tsx) is the database at this moment. Their
- * tiles filter the one table together, whose "This run" column is The Diff's.
+ * one table has a "This run" column; The Diff's tiles and the counts in NOW's
+ * sentence filter its rows.
  * The arrows walk the path through the step that was clicked (`pathThrough`:
  * its ancestors, itself, its descendants), selecting and centring each, so the
  * right sidebar shows its settings. After a run of several steps the panel starts on the run summary,
@@ -24,7 +25,7 @@ import { OTHER_KEY } from '../DAG/runFailures'
 import FailureGroups from '../FailureGroups'
 import ResizeHandle, { useResizablePanel } from '../ResizeHandle'
 import { styles as report } from '../RunReport/runReportStyles'
-import { startedText, switchesOf, verdictTone, type RunOutcomes, type RunRow } from '../RunReport/runReportTypes'
+import { feedsOf, startedText, switchesOf, verdictTone, type RunReport, type RunRow } from '../RunReport/runReportTypes'
 import LastRun from './LastRun'
 import StepNow from './StepNow'
 
@@ -223,23 +224,24 @@ interface BoxesProps {
 /** One step's two boxes (its parent keys it) and what they share: the run
  *  shown, and which of its outcomes are switched on. */
 function StepBoxes({ functionName, nodeId, node, graph, outputs, runId, why, onGoTo }: BoxesProps) {
-  const [outcomes, setOutcomes] = useState<RunOutcomes | null>(null)
+  const [shown, setShown] = useState<RunReport | null>(null)
   const [on, setOn] = useState<Set<string> | null>(null)
   const run = useMemo(() => {
-    if (!outcomes) return null
+    const outcomes = shown?.outcomes
+    if (!shown || !outcomes) return null
     const all = switchesOf(outcomes)
     const filtered = on !== null && all.some(o => !on.has(o))
     // Rows the run did not cover belong to no tile: any switch off hides them.
-    return { column: outcomes.column, on: filtered ? on : new Set([...all, NOT_IN_RUN]), filtered }
-  }, [outcomes, on])
+    return { runId: shown.summary.run_id, feeds: feedsOf(shown.inputs), column: outcomes.column, on: filtered ? on : new Set([...all, NOT_IN_RUN]), filtered }
+  }, [shown, on])
   return (
     <>
       <div style={styles.box} data-testid="step-last-run">
         <LastRun functionName={functionName} nodeId={nodeId} outputs={outputs} runId={runId} why={why}
-          on={on} onChange={setOn} onShown={setOutcomes} />
+          on={on} onChange={setOn} onShown={setShown} />
       </div>
       <div style={{ ...styles.box, ...styles.now }} data-testid="step-now">
-        <div style={{ ...styles.boxTitle, color: '#0e7490' }}>Now</div>
+        <div style={{ ...styles.boxTitle, color: '#0e7490' }}>How it stands now</div>
         <StepNow functionName={functionName} node={node} graph={graph} onGoTo={onGoTo} run={run} />
       </div>
     </>

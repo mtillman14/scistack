@@ -11,7 +11,9 @@ One handler (``run_report``) with a ``part``:
 * ``summary`` — one run without loading data (the step view's "Last run");
 * ``data`` — what the run's records hold (loaded when the step view asks);
 * ``runs`` — the stored counts of several runs in one query (the summary of a
-  run of several steps).
+  run of several steps);
+* ``changes`` — what one run saved at one combination, before and now (a
+  clicked row of a run too large to compare up front).
 """
 
 from __future__ import annotations
@@ -21,7 +23,7 @@ import time
 
 logger = logging.getLogger(__name__)
 
-PARTS = ("list", "summary", "data", "runs")
+PARTS = ("list", "summary", "data", "runs", "changes")
 
 #: Said of a step with no stored run and nothing recorded about why.
 NO_STORED_RUN = "It left no stored run. See the run's log for why."
@@ -46,6 +48,7 @@ def run_report(
     run_id: str | None = None,
     run_ids: list[str] | None = None,
     status: str | None = None,
+    location: dict[str, str] | None = None,
     limit: int = 2000,
 ) -> dict:
     """The reply for one *part* (see the module docstring)."""
@@ -76,6 +79,9 @@ def run_report(
                 f"run={run_id} verdict={out['summary']['verdict']} "
                 f"{len(out['attention'])} attention item(s)"
             )
+        elif part == "changes":
+            out = insp.run_place_changes(run_id, dict(location or {}))
+            detail = f"run={run_id} {location}: {len(out['entries'])} result(s)"
         else:
             out = insp.run_report_data(run_id, status=status or None, limit=max(0, limit)).to_dict()
             detail = f"run={run_id} {len(out['rows'])}/{out['total_rows']} row(s) sent"

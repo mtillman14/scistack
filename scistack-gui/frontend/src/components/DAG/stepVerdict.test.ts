@@ -5,7 +5,7 @@ import { coverageParts, chipKind, chipTone, statesForReason, verdictTitle, type 
 function verdict(over: Partial<StepVerdict> = {}): StepVerdict {
   return {
     function_name: 'f', word: 'succeeded', glyph: '✅', label: 'Succeeded',
-    status_line: '✅ Succeeded · 4 of 4 up to date', chip: '', new_chip: '', mixed_chip: '', mixed_variables: [], reasons: [],
+    status_line: '✅ Succeeded · 4 of 4 up to date', standing: [], chip: '', new_chip: '', mixed_chip: '', mixed_variables: [], reasons: [],
     new: 0, excluded: 0, not_selected: 0, counted: 4, present: 4, needs_running: false, ...over,
   }
 }

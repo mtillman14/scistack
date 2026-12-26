@@ -125,6 +125,7 @@ def test_ensure_of_an_undeclared_table_is_refused(tmp_path):
 #: their own lists, plus schema key types (2026-11-01). Pinned so a change
 #: is on purpose.
 _HISTORY = {
+    "_figure_picture",  # what each saved figure looked like, since 2026-12-26
     "_schema", "_record", "_constant", "_invocation", "_function_source",
     "_invocation_input", "_invocation_output", "_invocation_pooled", "_run", "_run_invocation",
     "_run_step", "_run_scope", "_run_outputs", "_function_rename", "_variant_pin",

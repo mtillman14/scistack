@@ -18,12 +18,20 @@ export interface VerdictReason {
   locations?: Record<string, string>[]
 }
 
+/** One part of "How it stands now"; `state` names the rows it is about. */
+export interface StandingPart {
+  state: string
+  text: string
+}
+
 export interface StepVerdict {
   function_name: string
   word: VerdictWord
   glyph: string
   label: string
   status_line: string
+  /** The status line in parts, an outdated one saying what changed (scidb `StepVerdict.standing`). */
+  standing: StandingPart[]
   chip: string
   new_chip: string
   /** `⚠ 2 trials mixed`: results of more than one save at one place. */

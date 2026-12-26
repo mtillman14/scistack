@@ -60,7 +60,7 @@ interface Props {
   on: ReadonlySet<string> | null
   onChange: (on: Set<string>) => void
   /** The run shown, for the table below; null while there is none. */
-  onShown: (outcomes: RunOutcomes | null) => void
+  onShown: (report: RunReport | null) => void
 }
 
 /** Mounted once per step (its parent keys it), so nothing here outlives one. */
@@ -129,7 +129,7 @@ export default function LastRun({ functionName, nodeId, outputs, runId: openOn, 
   }, [shown, data, readRecords])
 
   const outcomes = shown?.outcomes ?? null
-  useEffect(() => { onShown(outcomes) }, [outcomes, onShown])
+  useEffect(() => { onShown(shown) }, [shown, onShown])
 
   const live = nodeId ? failures[nodeId]?.groups ?? [] : []
   const none = runs !== null && runs.length === 0 && !runId
@@ -176,7 +176,7 @@ function OutcomeTiles({ outcomes, on, onChange }: {
         testid="diff-tiles"
         dark
         tiles={outcomes.tiles.map(t => ({
-          id: t.tile, label: t.label, glyph: t.glyph, meaning: t.meaning,
+          id: t.tile, label: t.saved ? `${t.label} → ${t.saved}` : t.label, glyph: t.glyph, meaning: t.meaning,
           color: OUTCOME_COLOR[t.tone] ?? OUTCOME_COLOR.neutral,
           count: t.recorded ? t.count : null,
           parts: t.parts.map(p => ({ id: partId(t.tile, p.part), label: p.label, count: p.count })),
@@ -184,8 +184,7 @@ function OutcomeTiles({ outcomes, on, onChange }: {
         on={on ?? new Set(all)}
         onChange={onChange}
         only={{
-          label: 'Values differ',
-          title: 'Show only the results whose values differ from what was there before',
+          ...outcomes.differ,
           ids: all.filter(id => id.endsWith('/differ')),
         }}
       />
@@ -246,8 +245,7 @@ function RunView({ nodeId, report, runs, dataState, onPickRun, onReadRecords, ti
           {picker.map((r, i) => (
             <option key={r.run_id} value={r.run_id}>
               {i === 0 && runs[0]?.run_id === r.run_id ? 'Latest: ' : ''}
-              {startedText(r.started_at)} {glyphOf(r)} {r.computed} computed
-              {r.failed ? `, ${r.failed} failed` : ''}
+              {startedText(r.started_at)} {glyphOf(r)} {r.short_count}
             </option>
           ))}
         </select>
@@ -465,13 +463,13 @@ function outputRows(card: OutputCard, data: RunReportData | undefined, functionN
     <DetailRow key={`${card.variable}:${v?.card_id ?? ''}`} side="OUT" kind="variable" kindLabel="Variable" testid="run-report-output"
       value={(
         <>
-          {card.variable}
+          {card.label}
           {v && <span style={styles.variantId} title={`Variant ${v.card_id}`}> {v.label}</span>}
           {card.records === 0 && <span style={styles.dim}> nothing written by this run</span>}
         </>
       )}
       shape={shapes.length ? shapes.map(line => <div key={line}>{line}</div>) : kind && kind !== 'unknown' ? kind : ''}
-      action={card.records > 0 && (
+      action={card.records > 0 && card.label === card.variable && (
         <button
           type="button"
           style={styles.linkBtn}

@@ -14,7 +14,7 @@
 > run.** The batch primitives named in §"Batching is the whole implementation"
 > are real functions in `provenance_query.py`: `variant_keys_batch`,
 > `current_records_by_schema_batch`, `latest_at_location_batch`,
-> `superseded_batch`.
+> `changed_inputs.replaced_inputs_behind`.
 >
 > Prerequisite reading:
 > `archive/bipartite-provenance.md` (the graph these all query),

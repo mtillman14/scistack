@@ -8,6 +8,7 @@ import time
 import warnings
 from dataclasses import dataclass
 from dataclasses import field
+from scidb.run.pictures import log_run, store_picture, take_picture
 from scidb.model.input_spec import type_name
 from scidb.model.log import Log
 from scidb.provenance.save import GraphRecord as _GraphRecord
@@ -749,6 +750,8 @@ def _save_one_batch(
         # the saved record_id all coexist.
         if state.endpoint_kind:
             _stamp_recorded_artifact(plan, state, db, item, rid)
+    if state.endpoint_kind == "plot":
+        log_run(plan.fn_name, n_saved)
 
     # Log summary (first few records)
     for item, rid in zip(items[:3], record_ids[:3], strict=False):
@@ -777,6 +780,10 @@ def _stamp_recorded_artifact(
     if not apath:
         return
 
+    picture = None
+    if state.endpoint_kind == "plot":
+        picture = take_picture(apath)
+        store_picture(db._duck, rid, picture)
     blob = _build_stamp_blob(
         fn_name=plan.fn_name,
         inputs_map=_stamp_inputs_from_edges(item.edges),
@@ -787,6 +794,7 @@ def _stamp_recorded_artifact(
         },
         db=db,
         record_id=rid,
+        picture=picture,
     )
     _stamp_files(state, apath, blob)
 

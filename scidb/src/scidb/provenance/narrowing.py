@@ -85,6 +85,11 @@ class Narrowing:
     #: excluded (``run_coverage.note_all_excluded``).
     all_excluded: list[dict] = field(default_factory=list)
 
+    #: ``(location, steps)`` per combination not run because an earlier step's
+    #: selection leaves it out and its input has no data (``left_out``): not
+    #: part of ``expected``.
+    left_out_before: "list[tuple[dict, tuple[str, ...]]]" = field(default_factory=list)
+
     def set_keys(self, iterables: dict, sources: dict[str, str]) -> None:
         self.level = list(iterables)
         self.keys = [

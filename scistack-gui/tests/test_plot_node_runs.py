@@ -157,3 +157,77 @@ def test_after_a_restart_a_finished_node_is_still_green(canvas):
     assert issubclass(registry.get_variable_class("Figure_whole"), figure_identity.FigureRecord)
     with pytest.raises(KeyError):
         registry.get_variable_class("NoSuchVariable")
+
+
+def test_a_plot_is_judged_with_its_figure_box_removed(canvas, caplog):
+    """Removing the figure's box takes it off the node's outputs. The plot
+    still records its figure, so it is still judged: until 2026-12-26 it had
+    no verdict and stayed red whatever it had drawn."""
+    from scistack_gui.stores import layout
+
+    db, _out, run = canvas
+    assert run()["success"] is True
+    layout.delete_node("var__Figure_whole")
+    (node,) = _function_nodes(db)
+    assert node["data"]["output_types"] == [], "the box is gone from the canvas"
+    assert node["data"]["verdict"]["word"] == "succeeded"
+    assert node["data"]["run_state"] == "green"
+    assert node["data"]["judged_as"]["outputs"] == ["Figure_whole"]
+
+
+def test_a_plots_own_locations_are_followed_with_its_box_removed(canvas):
+    """Its location filter moves a place without data between "not selected"
+    (left out) and "missing input" (the filter lifted)."""
+    from scistack_gui.stores import layout, pipeline_store
+    from tests.conftest import RawSignal
+
+    db, _out, run = canvas
+    assert run()["success"] is True
+    layout.delete_node("var__Figure_whole")
+    RawSignal.save(np.zeros(10), subject=3, session="pre")
+
+    def verdict(selection):
+        pipeline_store.update_node_config(db, NODE, {"schemaSelection": selection})
+        (node,) = _function_nodes(db)
+        return node["data"]["verdict"]["status_line"], node
+
+    line, node = verdict({"include": [[["subject", "1"]], [["subject", "2"]]]})
+    assert node["data"]["run_state"] == "green", line
+    assert "2 not selected" in line, "subject 3, in each session"
+    line, node = verdict(None)
+    assert node["data"]["run_state"] == "red"
+    assert "not selected" not in line
+
+
+def test_a_plot_follows_the_locations_the_step_before_leaves_out(canvas):
+    """User decision D5, 2026-12-26: estimate_vo2max ran at minute 6 only, and
+    its plot said "10 missing input" of the other minutes. The canvas tells
+    scidb which locations each step leaves out, for MATLAB runs too."""
+    from scistack_gui.services import canvas_facts_service, matlab_command_format
+    from scistack_gui.stores import pipeline_store
+    from tests.conftest import RawSignal
+
+    db, _out, run = canvas
+    maker = "fn__bandpass_filter__11111111aaaaaaaa"
+    layout_service.put_layout(maker, 0.0, 0.0, node_type="functionNode", label="bandpass_filter")
+    layout_service.put_edge(db, "m1", "var__RawSignal", maker, None, "in__signal")
+    layout_service.put_edge(db, "m2", maker, "var__FilteredSignal", "out__0", None)
+    layout_service.put_edge(db, "e1", "var__FilteredSignal", NODE, None, "in__signal")
+    assert run()["success"] is True
+    RawSignal.save(np.zeros(10), subject=3, session="pre")
+
+    def line(selection):
+        pipeline_store.update_node_config(db, maker, {"schemaSelection": selection})
+        (node,) = _function_nodes(db)
+        return node["data"]["verdict"]["status_line"]
+
+    assert canvas_facts_service.on_node(db, NODE).get("makers") is None, "no step selects locations"
+    assert "not selected" not in line(None)
+    left_out = line({"include": [[["subject", "1"]], [["subject", "2"]]]})
+    assert "not selected" in left_out and "missing" not in left_out
+
+    facts = canvas_facts_service.on_node(db, NODE)
+    (made,) = facts["makers"]["FilteredSignal"]
+    assert (made["step"], made["inputs"]) == ("bandpass_filter", ["RawSignal"])
+    said = "\n".join(matlab_command_format._run_origin_lines(canvas_facts=facts))
+    assert '"makers"' in said and "bandpass_filter" in said

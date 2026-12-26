@@ -67,6 +67,14 @@ def test_data_part(client):
     assert len(one["rows"]) == 1 and one["truncated"] is True
 
 
+def test_changes_part_is_one_combination(client):
+    """A clicked row of a run too large to compare up front."""
+    run_id = _latest(client)[0]["run_id"]
+    body = {"part": "changes", "run_id": run_id, "location": {"subject": "1", "session": "pre"}}
+    assert post(client, body).json() == {"entries": [{"label": "New schema key combos", "text": "", "result": ""}]}
+    assert post(client, {**body, "location": {"subject": "9", "session": "pre"}}).json() == {"entries": []}
+
+
 def test_errors_map_to_statuses(client):
     assert post(client, {"part": "summary", "run_id": "nope"}).status_code == 404
     assert post(client, {"part": "bogus"}).status_code == 400

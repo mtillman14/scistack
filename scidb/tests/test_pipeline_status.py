@@ -886,7 +886,7 @@ class TestNodeColourDivergesFromChip:
 
     def test_grandparent_input_resaved(self, db):
         # Colour predicts from DIRECT inputs only; status walks the whole
-        # upstream closure (superseded_batch) -> ↻ inputs changed.
+        # upstream closure (changed_inputs) -> ↻ inputs changed.
         _seed()
         _run(ps_scale, {"signal": PsRaw}, [PsOut])
         _run(ps_end, {"m": PsOut}, [PsBoth])
@@ -1422,3 +1422,143 @@ class TestDataViewFullRows:
         after = other()
         assert {c["state"] for k, c in after["cells"].items() if k.startswith("group=A|")} == {st.EXCLUDED}
         assert after["footer"] == "3/4"
+
+
+# ---------------------------------------------------------------------------
+# What changed, when, and what to run (scidb.provenance.changed_inputs)
+# ---------------------------------------------------------------------------
+
+
+class CiRaw(BaseVariable):
+    pass
+
+
+class CiSide(BaseVariable):
+    pass
+
+
+class CiMid(BaseVariable):
+    pass
+
+
+class CiFar(BaseVariable):
+    pass
+
+
+class CiEnd(BaseVariable):
+    pass
+
+
+def ci_mid(x, k):
+    return x * k
+
+
+def ci_far(m, s):
+    return m + s
+
+
+def ci_end(y):
+    return y - 1
+
+
+class TestWhatChangedAndWhatToRun:
+    """raw -> ci_mid -> ci_far (also reads CiSide) -> ci_end. Subject 3 has no
+    CiSide, so its later places are missing an input."""
+
+    @pytest.fixture
+    def chain(self, tmp_path):
+        from scidb.provenance.state import clear_discovery_cache
+
+        clear_discovery_cache()
+        database = configure_database(tmp_path / "ci.duckdb", ["subject"])
+        for s in ("1", "2", "3"):
+            CiRaw.save(float(s), subject=s)
+        for s in ("1", "2"):
+            CiSide.save(1.0, subject=s)
+        self.mid(2)
+        self.far()
+        self.end()
+        yield database
+        database.close()
+        clear_discovery_cache()
+
+    @staticmethod
+    def mid(k):
+        for_each(ci_mid, {"x": CiRaw, "k": k}, [CiMid], subject=[])
+
+    @staticmethod
+    def far():
+        for_each(ci_far, {"m": CiMid, "s": CiSide}, [CiFar], subject=[])
+
+    @staticmethod
+    def end():
+        for_each(ci_end, {"y": CiFar}, [CiEnd], subject=[])
+
+    @staticmethod
+    def said(db, fn, out):
+        """``{subject: sentence}`` of the outdated places, times as TIME."""
+        import re
+
+        v = st.step_status(db, fn, outputs=[out])
+        (o,) = v.outputs
+        return {
+            loc.location["subject"]: re.sub(r"\d\d:\d\d", "TIME", loc.detail)
+            for loc in o.locations if loc.state == st.OUTDATED
+        }
+
+    def test_the_list_of_steps_shrinks_as_each_is_run(self, chain):
+        assert self.said(chain, ci_end, CiEnd) == {}
+        CiRaw.save(50.0, subject="1")
+        assert self.said(chain, ci_mid, CiMid) == {"1": "CiRaw changed at TIME, after this was made (TIME)"}
+        assert self.said(chain, ci_end, CiEnd) == {
+            "1": "CiRaw changed at TIME, 3 steps before this one. Run ci_mid, then ci_far, then this step."
+        }
+        self.end()  # too early: still behind
+        assert "Run ci_mid, then ci_far" in self.said(chain, ci_end, CiEnd)["1"]
+        self.mid(2)
+        assert self.said(chain, ci_end, CiEnd) == {
+            "1": "CiMid changed at TIME, 2 steps before this one. Run ci_far, then this step."
+        }
+        self.far()
+        assert self.said(chain, ci_end, CiEnd) == {"1": "CiFar changed at TIME, after this was made (TIME)"}
+        self.end()
+        assert self.said(chain, ci_end, CiEnd) == {}
+
+    def test_two_branches_changed_at_once(self, chain):
+        CiRaw.save(50.0, subject="1")
+        CiSide.save(9.0, subject="1")
+        assert self.said(chain, ci_end, CiEnd) == {
+            "1": "CiRaw and CiSide changed (last at TIME), in earlier steps. "
+                 "Run ci_mid, then ci_far, then this step."
+        }
+
+    def test_a_new_parameter_value_reaches_every_later_step(self, chain):
+        """Until 2026-12-26 only ci_far was told; ci_end said "succeeded"."""
+        self.mid(3)
+        assert set(self.said(chain, ci_far, CiFar)) == {"1", "2"}
+        sentence = "CiMid has a version here that ci_far has not used yet. Run ci_far, then this step."
+        assert self.said(chain, ci_end, CiEnd) == {"1": sentence, "2": sentence}
+        self.far()
+        assert "CiFar has a version here that ci_end has not used yet" in self.said(chain, ci_end, CiEnd)["1"]
+        self.end()
+        for fn, out in ((ci_mid, CiMid), (ci_far, CiFar), (ci_end, CiEnd)):
+            assert self.said(chain, fn, out) == {}, "both values in use on purpose: nothing is behind"
+
+    def test_a_value_run_at_one_place_only(self, chain):
+        for_each(ci_mid, {"x": CiRaw, "k": 7}, [CiMid], subject=["2"])
+        assert set(self.said(chain, ci_end, CiEnd)) == {"2"}
+
+    def test_how_it_stands_now_is_one_sentence(self, chain):
+        import re
+
+        def said():
+            v = st.step_status(chain, ci_end, outputs=[CiEnd])
+            text = " · ".join(p["text"] for p in v.standing())
+            assert [p["state"] for p in v.standing()][0] == "present"
+            return re.sub(r"\d\d:\d\d", "TIME", text)
+
+        assert said().startswith("2 of ")
+        CiFar.save(5.0, subject="1")
+        assert "↻ 1 out of date: CiFar changed at TIME, after this was made (TIME)" in said()
+        CiFar.save(6.0, subject="2")
+        assert "↻ 2 out of date: CiFar changed" in said()

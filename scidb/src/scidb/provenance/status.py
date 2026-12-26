@@ -166,6 +166,9 @@ class LocationStatus:
     record_ids: list[str] = field(default_factory=list)
     #: ``code_changed`` / ``inputs_changed`` for an outdated location.
     outdated_by: str | None = None
+    #: What changed upstream since the record here was made, for a location
+    #: outdated by it (``scidb.provenance.changed_inputs``).
+    changes: tuple = ()
     #: The input with no data here (missing input).
     missing_input: str | None = None
     #: The error text (failed).
@@ -218,7 +221,8 @@ class VariableStatus:
     #: records this step did NOT make: another function's name, or None for a
     #: hand save. :func:`location_status` places them; a verdict never does.
     other_records: dict[str, tuple[str | None, dict]] = field(default_factory=dict, repr=False)
-    #: Expected locations the step's own selection leaves out (:func:`_not_selected`).
+    #: Expected locations the step's own selection leaves out (:func:`_not_selected`),
+    #: and those with no input data because an earlier step's does (``left_out``).
     not_selected: list[dict] = field(default_factory=list, repr=False)
 
     @property
@@ -300,7 +304,7 @@ class StepVerdict:
     #: Locations with new input data waiting (never part of the word).
     new: int = 0
     excluded: int = 0
-    #: Expected locations the step's selection leaves out: told, never counted
+    #: Expected locations the step's selection, or an earlier step's, leaves out: told, never counted
     #: (user decision D1, 2026-12-21).
     not_selected: int = 0
     #: Places this step saved at that hold results of more than one save
@@ -375,6 +379,44 @@ class StepVerdict:
             parts.append(f"＋{self.new} new to process")
         return " · ".join(parts)
 
+    def standing(self) -> list[dict]:
+        """How the step stands now, as the parts of one sentence: ``[{state,
+        text}]``, ``state`` naming the rows a part is about ("" for none).
+        The same counts as :meth:`status_line`; an outdated part also says
+        what changed, when it is one thing."""
+        if not self.counted and not self.state_counts and not self.not_selected:
+            return [{"state": "", "text": self.status_line()}]
+        parts = [{"state": PRESENT, "text": f"{self.present} of {self.counted} up to date"}]
+        for s in STATES:
+            n = self.state_counts.get(s, 0)
+            if s == PRESENT or not n:
+                continue
+            words = "out of date" if s == OUTDATED else LABELS[s]
+            text = f"{GLYPHS[s]} {n} {words}"
+            if s == OUTDATED and (why := self._outdated_text()):
+                text += f": {why}"
+            parts.append({"state": s, "text": text})
+        if self.not_selected:
+            said = [n for o in self.outputs for n in o.notes if n.startswith(f"{self.not_selected} not selected: ")]
+            text = Reason(NOT_SELECTED, self.not_selected).text()
+            parts.append({"state": "", "text": f"{REASON_GLYPHS[NOT_SELECTED]} {said[0]}" if said else text})
+        return parts
+
+    def _outdated_text(self) -> str:
+        """What the outdated places have in common: the one place's own
+        sentence, or what changed for all of them (times are on the rows)."""
+        from scidb.provenance.changed_inputs import Change, change_text
+
+        places = [loc for o in self.outputs for loc in o.locations if loc.state == OUTDATED]
+        details = {loc.detail for loc in places}
+        if len(details) == 1:
+            return details.pop()
+        changes = {tuple((c.variable, c.steps) for c in loc.changes) for loc in places}
+        if len(changes) != 1 or not (same := changes.pop()):
+            return ""
+        text = change_text([Change(v, None, steps) for v, steps in same])
+        return text if any(steps for _v, steps in same) else text.split(", after ")[0]
+
     def coverage_text(self) -> str:
         """``state_counts`` in words: "14 up to date, 2 failed, 3 not run"."""
         return ", ".join(
@@ -401,6 +443,7 @@ class StepVerdict:
             "present": self.present,
             "state_counts": dict(self.state_counts),
             "coverage_text": self.coverage_text(),
+            "standing": self.standing(),
             "inputs": list(self.inputs),
             "needs_running": self.needs_running,
             "level": None if self.level is None else list(self.level),
@@ -816,7 +859,7 @@ def _upstream_code_changed(duck, record_ids: list[str], step: _Step, variable: s
 
     The invariant this owns: a record is never current while something it
     was made from is outdated. A re-saved input already reaches every
-    descendant (``superseded_batch``); an edited upstream function did not,
+    descendant (``changed_inputs.replaced_inputs_behind``); an edited upstream function did not,
     so SegmentedEMG read ↻ and SegmentedEMG_TimeNormalized, made from it,
     read ✓ (2026-12-12). Same comparison as the step's own "code changed":
     the hash stored with the invocation against ``function_hash_for`` of the
@@ -1084,20 +1127,31 @@ def _read_by(duck, invocation_ids) -> "dict[str, dict[tuple[str, Any], set[str]]
     return out
 
 
-def _unread_inputs(db, step: _Step, at_loc: "dict[tuple, list[str]]", produced: dict) -> dict[tuple, list[str]]:
-    """``{location: [variable, ...]}``: where a step read a variable that now
+def _made_words(fn_name: str) -> str:
+    """What a step's result is called in "changed after …"."""
+    from scidb.model.roles import function_role
+
+    return "this figure was drawn" if function_role(fn_name) == "plot" else "this was made"
+
+
+def _unread_inputs(db, step: _Step, at_loc: "dict[tuple, list[str]]", produced: dict) -> "tuple[dict, dict]":
+    """``({location: [variable, ...]}, {location: changes})``. First: where a step read a variable that now
     has, at the very place it was read from, a current version the step has not
     read: its maker ran with another Parameter value, added or instead.
+    Second: where that is so of a step further back
+    (``changed_inputs.unread_behind``).
 
-    ``superseded_batch`` cannot see this. A record of another variant replaces
+    ``changed_inputs.replaced_inputs_behind`` cannot see this. A record of another variant replaces
     nothing, so the step read "succeeded" from the old value's data
     (2026-12-21). "Current" is what an unnamed load returns."""
-    from scidb.provenance.query import current_records_by_schema_batch
-    from scidb.store.variant_pins import default_records_by_schema
+    from scidb.provenance.changed_inputs import current_by_place, unread_behind
 
     read_by = _read_by(db._duck, [produced[r][0] for rids in at_loc.values() for r in rids])
     current: dict[str, dict] = {}
+    further: dict[str, dict] = {}
+    memo: dict = {}
     out: dict[tuple, list[str]] = {}
+    before: dict[tuple, tuple] = {}
     for loc, rids in at_loc.items():
         read: dict[tuple, set] = {}
         for rid in rids:
@@ -1108,12 +1162,12 @@ def _unread_inputs(db, step: _Step, at_loc: "dict[tuple, list[str]]", produced: 
             if variable not in step.inputs:
                 continue
             if variable not in current:
-                found = default_records_by_schema(db, variable)
-                current[variable] = (
-                    current_records_by_schema_batch(db._duck, variable) if found is None else found
-                )
+                current[variable] = current_by_place(db, variable)
+                further[variable] = unread_behind(db, variable, memo)
             if set(current[variable].get(sid, ())) - records:
                 behind.add(variable)
+            if above := further[variable].get(sid):
+                before[loc] = tuple(dict.fromkeys((*before.get(loc, ()), *above)))
         if behind:
             out[loc] = sorted(behind)
     if out:
@@ -1121,7 +1175,12 @@ def _unread_inputs(db, step: _Step, at_loc: "dict[tuple, list[str]]", produced: 
             f"[status] {step.fn_name}: {len(out)} location(s) have a version of "
             f"{sorted({v for vs in out.values() for v in vs})} it has not read"
         )
-    return out
+    if before:
+        Log.info(
+            f"[status] {step.fn_name}: {len(before)} location(s) rest on an earlier step that has not "
+            f"read a version of {sorted({c.variable for cs in before.values() for c in cs})}"
+        )
+    return out, before
 
 
 def variable_status(
@@ -1138,6 +1197,8 @@ def variable_status(
     *location_filter*: only these. *within*: the part of it that is the tab's
     scope, given when the rest is the step's own selection."""
     from scidb.provenance import query as pq
+    from scidb.provenance.changed_inputs import change_text, replaced_inputs_behind, run_text, steps_to_run
+    from scidb.provenance.left_out import first_left_out, left_out_words
     from scidb.provenance.outcomes import outcome_for
     from scidb.store.exclusions import governing_exclusions
 
@@ -1212,9 +1273,9 @@ def variable_status(
 
     t0 = time.perf_counter()
     rid_list = list(mine)
-    superseded = pq.superseded_batch(duck, rid_list) if rid_list else {}
+    superseded = replaced_inputs_behind(duck, rid_list)
     # One variant's view asks about that variant's data, not the others.
-    unread = {} if variant else _unread_inputs(db, step, at_loc, produced)
+    unread, unread_before = ({}, {}) if variant else _unread_inputs(db, step, at_loc, produced)
     from scidb.provenance.excluded_inputs import changed_by_exclusions
 
     by_exclusion = changed_by_exclusions(db, rid_list, location_filter)
@@ -1288,6 +1349,7 @@ def variable_status(
     last_run = _as_naive_utc(step.last_run_utc)
     filtered_out: list[dict] = []
     excluded_with_data: list[dict] = []
+    left_out_before: list[tuple[dict, tuple[str, ...]]] = []  # (location, the earlier steps)
     excluded_with_input: list[tuple[dict, str]] = []  # (location, the input that has data)
     for loc, excl in zip(planned, exclusions):
         key = _loc_key(loc, keys)
@@ -1343,13 +1405,18 @@ def variable_status(
                 ))
             elif (
                 code_changed or inputs_changed or excluded_since or redefined_as
-                or unread.get(key) or upstream_fns
+                or unread.get(key) or upstream_fns or unread_before.get(key)
             ):
                 by = CODE_CHANGED if code_changed else INPUTS_CHANGED
+                changes: tuple = ()
                 if code_changed:
                     detail = f"{step.fn_name}'s code changed since this was made"
                 elif inputs_changed:
-                    detail = "an input was re-saved since this was made"
+                    changes = tuple(dict.fromkeys(c for r in stale for c in superseded.get(r) or ()))
+                    detail = change_text(
+                        changes, made=_made_words(step.fn_name),
+                        made_at=max((str(saved[r]) for r in stale if saved.get(r)), default=None),
+                    )
                 elif excluded_since:
                     detail = excluded_since
                 elif redefined_as:
@@ -1359,6 +1426,14 @@ def variable_status(
                         f"{', '.join(unread[key])} has a version here that {step.fn_name} "
                         f"has not used yet"
                     )
+                elif not upstream_fns:
+                    changes = unread_before[key]
+                    names = ", ".join(dict.fromkeys(c.variable for c in changes))
+                    steps_first = steps_to_run(changes)
+                    detail = (
+                        f"{names} has a version here that {steps_first[0]} has not used yet. "
+                        f"{run_text(steps_first)}"
+                    )
                 else:
                     names = ", ".join(upstream_fns)
                     detail = (
@@ -1366,7 +1441,7 @@ def variable_status(
                         f"run {names} again first"
                     )
                 vs.locations.append(LocationStatus(
-                    location=loc, state=OUTDATED, record_ids=rids, outdated_by=by, detail=detail,
+                    location=loc, state=OUTDATED, record_ids=rids, outdated_by=by, detail=detail, changes=changes,
                 ))
             else:
                 vs.locations.append(LocationStatus(location=loc, state=PRESENT, record_ids=rids))
@@ -1389,6 +1464,10 @@ def variable_status(
             if newest is not None and (newest_input is None or newest > newest_input):
                 newest_input = newest
         if missing is not None:
+            lacking = [x for x, pres in presences.items() if not pres.newest_save(loc)[0]]
+            if by := first_left_out(lacking, loc):
+                left_out_before.append((loc, by))
+                continue
             vs.locations.append(LocationStatus(
                 location=loc, state=MISSING_INPUT, missing_input=missing,
                 detail=f"not computed: {missing} has no data here",
@@ -1426,6 +1505,10 @@ def variable_status(
     vs.saved_keys = saved_keys(keys, mine, schema_keys)
     if vs.saved_keys != keys:
         vs.locations = _at_saved_keys(db, vs, step, keys, location_filter)
+    if left_out_before:
+        vs.not_selected = [*vs.not_selected, *(loc for loc, _by in left_out_before)]
+        vs.notes.append(left_out_words((n for _loc, by in left_out_before for n in by), len(left_out_before)))
+        Log.info(f"[left_out] {step.fn_name} -> {variable}: {vs.notes[-1]}, e.g. {_location_words(left_out_before[0][0])}")
     if filtered_out:
         vs.notes.append(
             f"{len(filtered_out)} location(s) hold nothing the step's derived-key filter "
@@ -1859,12 +1942,15 @@ def step_status(
             flt = None
         elif key_scope.current():
             Log.info(f"[status] {step.fn_name}: counted within {key_scope.describe(key_scope.current())}")
-    outs = [
-        variable_status(
-            db, step, name, variant=variant, location_filter=flt, within=within, timings=timings
-        )
-        for name in step.outputs
-    ]
+    from scidb.provenance.query import current_record_snapshot
+
+    with current_record_snapshot(db._duck):  # shared by the outputs; a canvas build shares it wider
+        outs = [
+            variable_status(
+                db, step, name, variant=variant, location_filter=flt, within=within, timings=timings
+            )
+            for name in step.outputs
+        ]
     if not outs:
         outs = [VariableStatus(variable="", function_name=step.fn_name, keys=[], resolved=False,
                                notes=[f"{step.fn_name}: no output variable to judge"])]

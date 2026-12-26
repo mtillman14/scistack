@@ -51,10 +51,12 @@ def not_in_run(db: "DatabaseManager", summary: "RunSummary", covered: "set[tuple
         inputs=list(dict.fromkeys((summary.settings.get("input_types") or {}).values())),
     )
     asked_for = _asked_for(summary.notes.get("wanted") or {}, summary.settings.get("locations"))
+    before = {tuple(p) for p in (summary.notes.get("left_out_before") or {}).get("places") or ()}
     counts = {"not_selected": 0, "added_since": 0}
     for loc in planned:
-        if place_of(loc, level) not in covered:
-            counts["added_since" if asked_for(loc) else "not_selected"] += 1
+        place = place_of(loc, level)
+        if place not in covered:
+            counts["added_since" if asked_for(loc) and place not in before else "not_selected"] += 1
     return counts
 
 

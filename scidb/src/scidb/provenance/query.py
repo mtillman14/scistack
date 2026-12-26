@@ -599,8 +599,9 @@ def earlier_results(
 ) -> "dict[tuple[str, tuple], list[dict]]":
     """What *function_name* had saved, before *before*, where a run then saved
     something: ``{(invocation_id, place): [{type, invocation_id, record_id,
-    new_record_id, same_values, same_inputs, same_code, same_options}]}``,
-    one entry per output variable that had a result there.
+    new_record_id, same_values, same_inputs, same_code, same_options, pairs}]}``,
+    one entry per output variable that had a result there. ``pairs``:
+    ``[(earlier record, new record)]`` at each location both saved.
 
     *written*: the run's ``(invocation, output record)`` pairs. *before*: its
     start, on ``_record_save.timestamp``'s clock. *place*: the values of the
@@ -644,12 +645,14 @@ def earlier_results(
         ),
         cur_values AS (
             SELECT inv, type, place, min(rid) AS rid,
-                   list_sort(list(COALESCE(schema_id, -1) || ':' || COALESCE(content_hash, rid))) AS vals
+                   list_sort(list(COALESCE(schema_id, -1) || ':' || COALESCE(content_hash, rid))) AS vals,
+                   list({{'sid': schema_id, 'rid': rid}} ORDER BY schema_id) AS at
             FROM cur GROUP BY ALL
         ),
         old_values AS (
             SELECT inv, type, place, min(rid) AS rid, max(saved_at) AS saved_at,
-                   list_sort(list(COALESCE(schema_id, -1) || ':' || COALESCE(content_hash, rid))) AS vals
+                   list_sort(list(COALESCE(schema_id, -1) || ':' || COALESCE(content_hash, rid))) AS vals,
+                   list({{'sid': schema_id, 'rid': rid}} ORDER BY schema_id) AS at
             FROM old GROUP BY ALL
         ),
         pairs AS (
@@ -678,7 +681,8 @@ def earlier_results(
                cv.vals = ov.vals AS same_values,
                p.inv = p.old_inv OR wc.inputs IS NOT DISTINCT FROM wo.inputs AS same_inputs,
                oc.function_hash IS NOT DISTINCT FROM oo.function_hash AS same_code,
-               oc.options IS NOT DISTINCT FROM oo.options AS same_options
+               oc.options IS NOT DISTINCT FROM oo.options AS same_options,
+               ov.at, cv.at
         FROM pairs p
         JOIN cur_values cv ON cv.inv = p.inv AND cv.type = p.type AND cv.place = p.place
         JOIN old_values ov ON ov.inv = p.old_inv AND ov.type = p.type AND ov.place = p.place
@@ -698,11 +702,12 @@ def earlier_results(
         [[i for i, _r in written], [r for _i, r in written], names, before],
     )
     found: dict[tuple, list[dict]] = {}
-    for inv, out_type, at, old_inv, old_rid, rid, values, inputs, code, options in rows:
+    for inv, out_type, at, old_inv, old_rid, rid, values, inputs, code, options, old_at, new_at in rows:
         key = (inv, tuple(at.split(chr(31))) if level else (), out_type)
         found.setdefault(key, []).append({
             "type": out_type, "invocation_id": old_inv, "record_id": old_rid, "new_record_id": rid,
             "same_values": values, "same_inputs": inputs, "same_code": code, "same_options": options,
+            "pairs": _paired(old_at, new_at),
         })
     unsure = [f for f in found.values() if len(f) > 1 and not f[0]["same_inputs"]]
     settings = branch_params_batch(
@@ -715,6 +720,12 @@ def earlier_results(
     for (inv, at, _type), entries in found.items():
         out.setdefault((inv, at), []).append(entries[0])
     return out
+
+
+def _paired(old_at: "list[dict]", new_at: "list[dict]") -> "list[tuple[str, str]]":
+    """``[(earlier record, new record)]`` at each location both have."""
+    was = {r["sid"]: r["rid"] for r in old_at}
+    return [(was[r["sid"]], r["rid"]) for r in new_at if r["sid"] in was]
 
 
 def any_output_deleted(duck, invocation_ids) -> bool:
@@ -751,16 +762,33 @@ def input_versions(duck, invocation_ids) -> "dict[str, list[str]]":
     return {name: sorted(values) for name, values in sorted(out.items())}
 
 
-def input_changes(duck, pairs: "list[tuple[str, str]]") -> "dict[tuple[str, str], list[str]]":
-    """What differs between the inputs of two calls, in words, per
-    ``(call, earlier call)``: ``cutoff: 20 → 30``, ``signal: newer data``."""
+@dataclass(frozen=True)
+class InputChange:
+    """One way the inputs of two calls differ. ``text`` says it, except for an
+    argument that got newer records of one variable: then ``pairs`` holds
+    ``(earlier record, new record)`` at each location, and what differs in them
+    is ``value_changes``' to say."""
+
+    param: str
+    text: str = ""
+    variable: str = ""
+    pairs: "tuple[tuple[str, str], ...]" = ()
+    #: The argument's recorded column selection, or None: the whole variable.
+    selector: "str | None" = None
+
+
+def input_changes(duck, pairs: "list[tuple[str, str]]") -> "dict[tuple[str, str], list[InputChange]]":
+    """What differs between the inputs of two calls, per ``(call, earlier
+    call)``: ``cutoff: 20 → 30``, or the records an argument now reads."""
     ids = list(dict.fromkeys(i for pair in pairs for i in pair))
     edges = invocation_edges_batch(duck, ids)
     options = invocation_run_options_batch(duck, ids)
+    places = record_places(duck, {v["record_id"] for e in edges.values() for v in e.get("var_inputs") or []})
     out = {}
     for new, old in dict.fromkeys(pairs):
         now, was = edges.get(new, {}), edges.get(old, {})
         said: dict[str, str] = {}
+        newer: list[InputChange] = []
         a, b = now.get("constants") or {}, was.get("constants") or {}
         for p in sorted({*a, *b}):
             if (p in a) != (p in b) or (p in a and repr(a[p]) != repr(b[p])):
@@ -773,7 +801,13 @@ def input_changes(duck, pairs: "list[tuple[str, str]]") -> "dict[tuple[str, str]
             elif len(rids) != len(old_rids):
                 said[p] = f"{p}: combines {len(rids)} results, was {len(old_rids)}"
             elif rids != old_rids:
-                said[p] = f"{p}: newer data"
+                was_at = {places[r][1]: r for r in old_rids if r in places}
+                matched = tuple(
+                    (was_at[places[r][1]], r) for r in sorted(rids - old_rids)
+                    if r in places and places[r][1] in was_at
+                )
+                said[p] = ""
+                newer.append(InputChange(p, "", " + ".join(sorted(types)), matched, (now.get("selectors") or {}).get(p)))
         for part, words in (("path_inputs", "another file path"), ("selectors", "a different part of the data is used")):
             a, b = now.get(part) or {}, was.get(part) or {}
             for p in sorted({*a, *b} - set(said)):
@@ -783,7 +817,8 @@ def input_changes(duck, pairs: "list[tuple[str, str]]") -> "dict[tuple[str, str]
         if labels[0] != labels[1]:
             now_only, old_only = distinguishing_run_options(labels)
             said["run options"] = f"run settings: {old_only or 'default'} → {now_only or 'default'}"
-        out[(new, old)] = list(said.values()) or ["a run setting changed"]
+        texts = [InputChange(p, t) for p, t in said.items() if t]
+        out[(new, old)] = [*texts, *newer] or [InputChange("", "a run setting changed")]
     return out
 
 
@@ -5065,7 +5100,7 @@ def current_record_ids(
     ONE OWNER (P4, 2026-11-01; SQL since B3, 2026-12-08): the rule lives in
     the database (:func:`current_record_macros`), and ``load(version_id=
     "latest")`` (``DatabaseManager._find_record``), node state
-    (:func:`latest_at_location_batch`, :func:`superseded_batch`), the location
+    (:func:`latest_at_location_batch`, :func:`~scidb.provenance.changed_inputs.replaced_inputs_behind`), the location
     picker (:func:`current_records_by_schema_batch`) and MATLAB / raw SQL all
     read it, so what a load returns and what staleness compares against cannot
     differ.
@@ -5270,7 +5305,7 @@ def latest_at_location_batch(duck, record_ids) -> dict:
     rule itself (rule 4).
 
     One owner since P4 stage 4 (2026-11-01): node state
-    (``state._has_superseded_ancestor``) and :func:`superseded_batch` both
+    (``state._has_superseded_ancestor``) and :func:`~scidb.provenance.changed_inputs.replaced_inputs_behind` both
     ask this; the two per-record copies they used are gone. NULL
     ``schema_id`` (constant, PathInput and constant-glue records only — none
     of them is ever a variable input whose supersession is asked) is pinned
@@ -5344,6 +5379,28 @@ def latest_at_location_batch(duck, record_ids) -> dict:
     return out
 
 
+def record_places(duck, record_ids) -> "dict[str, tuple]":
+    """``{record_id: (variable type, schema_id)}``."""
+    return {
+        rid: (rtype, sid)
+        for rid, rtype, sid in _chunked_in(
+            duck, "SELECT record_id, type, schema_id FROM _record WHERE record_id IN ({ph})", record_ids
+        )
+    }
+
+
+def newest_save_at_batch(duck, record_ids) -> "dict[str, str]":
+    """``{record_id: when anything was last saved at its variable and place}``."""
+    return dict(_chunked_in(
+        duck,
+        "SELECT a.record_id, max(rs.timestamp) FROM _record a "
+        "JOIN _record r ON r.type = a.type AND r.schema_id IS NOT DISTINCT FROM a.schema_id "
+        "JOIN _record_save rs ON rs.record_id = r.record_id "
+        "WHERE a.record_id IN ({ph}) GROUP BY a.record_id",
+        record_ids,
+    ))
+
+
 def _is_superseded(record_id: str, info: dict) -> bool:
     """Is *record_id* no longer the current record of its own variant, by the
     entry :func:`latest_at_location_batch` gave it?"""
@@ -5378,93 +5435,6 @@ def made_through_batch(duck, record_ids, invocations: dict, max_depth: int = 50)
             level = [r for i in producers for r in inv_var_inputs.get(i, ()) if r not in seen]
             seen.update(level)
     return out
-
-
-def superseded_batch(duck, record_ids, max_depth: int = 50) -> dict:
-    """Batched :func:`~scidb.provenance.state._has_superseded_ancestor` —
-    ``{record_id: bool}``: has anything this record was computed from been
-    re-saved since?
-
-    The per-record original BFSes the graph with two DB round-trips per ancestor
-    edge, which is fine for one combo and unusable across a study. This builds
-    the upstream closure **once** for every seed
-    (:func:`_build_upstream_closure`), resolves "is this input still the newest
-    at its location" for every referenced record in one batch
-    (:func:`latest_at_location_batch`), marks each invocation dirty if any of its
-    variable inputs is not, and then answers each seed by memoised reachability.
-
-    The three rules that must not drift from the original:
-
-    * **Glue records are walked through, never tested.** A virtual ``__glue__``
-      record has no ``_record_save`` row, so both latest-lookups return None and
-      it would read as superseded. Its supersession is its source's.
-    * **A raw/manual ancestor terminates the walk** — nothing produced it, so
-      nothing about it can be stale.
-    * **A self-referential input (input rid == output rid) is stable**, which
-      falls out of the in-progress marking below rather than needing its own
-      case.
-
-    ``max_depth`` matches the per-record default (50) rather than the closure
-    builder's 20; a deeper chain than that is truncated identically to the
-    original, i.e. it stops looking rather than guessing.
-    """
-    seeds = list(dict.fromkeys(record_ids))
-    if not seeds:
-        return {}
-    rec_to_inv, _consts, inv_var_inputs, _fn_hash, _run, _types = _build_upstream_closure(
-        duck, seeds, max_depth
-    )
-
-    referenced = list(
-        dict.fromkeys(rid for rids in inv_var_inputs.values() for rid in rids)
-    )
-    if not referenced:
-        return dict.fromkeys(seeds, False)
-
-    types = dict(
-        _chunked_in(
-            duck,
-            "SELECT record_id, type FROM _record WHERE record_id IN ({ph})",
-            referenced,
-        )
-    )
-    testable = [rid for rid in referenced if types.get(rid) not in GLUE_RECORD_TYPES]
-    latest = latest_at_location_batch(duck, testable)
-
-    dirty_inputs = {
-        rid for rid in testable if rid in latest and _is_superseded(rid, latest[rid])
-    }
-    if dirty_inputs:
-        logger.debug(
-            "superseded_batch: %d of %d referenced input record(s) are no longer "
-            "the newest at their location",
-            len(dirty_inputs),
-            len(referenced),
-        )
-
-    memo: dict = {}
-
-    def _walk(rid: str, stack: set) -> bool:
-        if rid in memo:
-            return memo[rid]
-        if rid in stack:
-            # Cycle / self-referential input==output: contributes nothing, the
-            # same as the original's `visited` guard.
-            return False
-        inv = rec_to_inv.get(rid)
-        if inv is None:
-            memo[rid] = False  # raw/manual terminus
-            return False
-        stack.add(rid)
-        inputs = inv_var_inputs.get(inv[0], ())
-        result = any(r in dirty_inputs for r in inputs) or any(
-            _walk(r, stack) for r in inputs
-        )
-        stack.discard(rid)
-        memo[rid] = result
-        return result
-
-    return {seed: _walk(seed, set()) for seed in seeds}
 
 
 def _current_records_by_schema(duck, variable_name: str) -> dict:

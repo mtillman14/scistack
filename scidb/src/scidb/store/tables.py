@@ -546,6 +546,22 @@ _core(
     bundle=BUNDLE_DATA, cleared=True,
 )
 
+# What a saved figure looked like (scidb.run.pictures, the owner): one row per
+# save, so a redraw can be compared with the picture it replaced. `saved_at` is
+# on `_record_save.timestamp`'s clock. NULL: a type that cannot be compared.
+FIGURE_PICTURE = _core(
+    "_figure_picture",
+    """
+    CREATE TABLE IF NOT EXISTS _figure_picture (
+        record_id   VARCHAR NOT NULL,
+        saved_at    VARCHAR NOT NULL,
+        fingerprint VARCHAR,
+        PRIMARY KEY (record_id, saved_at)
+    )
+    """,
+    bundle=BUNDLE_HISTORY, kept=_LINEAGE,
+)
+
 # Persistent schema-level exclusions (scidb.store.exclusions), one column per key.
 SCHEMA_OVERRIDES = _core(
     "__scidb_schema_overrides",

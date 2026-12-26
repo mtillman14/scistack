@@ -862,10 +862,29 @@ def document_disconnected_ports(
     return sorted(ports)
 
 
+def _records_implicit_figure(function_name: str) -> bool:
+    """Is *function_name* a Python ``plot_`` step? (MATLAB declares its output.)"""
+    from scidb import function_role
+
+    from scistack_gui.matlab import registry as matlab_registry
+
+    return function_role(function_name) == "plot" and not matlab_registry.is_matlab_function(function_name)
+
+
+def implicit_figure_of(function_name: str, path_output_names) -> "str | None":
+    """The type a Python ``plot_`` step's figure is recorded into, or None for
+    any other step. *path_output_names*: the node's ``pathOutputNames``."""
+    if not _records_implicit_figure(function_name):
+        return None
+    from scidb import implicit_figure_type_name
+
+    return implicit_figure_type_name(function_name, path_output_names)
+
+
 def with_implicit_figure(db, node_id: str, function_name: str, resolved):
     """*resolved* with the output a Python ``plot_`` step has without one being
     drawn: the implicit type its figure is recorded into (docs/claude/
-    plotting-leaf-nodes.md). THE one place a canvas node gets it.
+    plotting-leaf-nodes.md), named by :func:`implicit_figure_of`.
 
     Until 2026-12-15 nothing did, so a ``plot_`` node dragged onto the canvas
     was refused ("no output line is drawn from it"), and one with a line was
@@ -874,19 +893,12 @@ def with_implicit_figure(db, node_id: str, function_name: str, resolved):
     their output."""
     from dataclasses import replace
 
-    from scidb import function_role, implicit_figure_type_name
-
-    from scistack_gui.matlab import registry as matlab_registry
     from scistack_gui.stores import pipeline_store
 
-    if (
-        resolved.output_types
-        or function_role(function_name) != "plot"
-        or matlab_registry.is_matlab_function(function_name)
-    ):
+    if resolved.output_types or not _records_implicit_figure(function_name):
         return resolved
     names = (pipeline_store.get_node_config(db, node_id) or {}).get("pathOutputNames")
-    implicit = implicit_figure_type_name(function_name, names)
+    implicit = implicit_figure_of(function_name, names)
     logger.debug("[execution] node %s: '%s' records its figure as %s", node_id, function_name, implicit)
     return replace(resolved, output_types=[implicit])
 

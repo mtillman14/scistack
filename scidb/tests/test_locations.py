@@ -26,6 +26,14 @@ from scidb.provenance.state import check_combo_state, check_node_state, check_pa
 
 from scidb import BaseVariable, configure_database, for_each, scistack
 
+
+def _behind(duck, rids):
+    """``{record_id: is it behind its inputs?}``."""
+    from scidb.provenance.changed_inputs import replaced_inputs_behind
+
+    return {r: bool(c) for r, c in replaced_inputs_behind(duck, rids).items()}
+
+
 SCHEMA_KEYS = ["subject", "trial"]
 
 
@@ -308,8 +316,7 @@ class TestBatchHelpersMatchPerRecord:
             assert isinstance(key[0], str) and isinstance(key[2], tuple)
         assert len(set(batch.values())) >= 2, "constant variants must differ"
 
-    def test_superseded_batch_matches_per_record(self, states_db):
-        from scidb.provenance import query as pq
+    def test_the_batch_matches_per_record(self, states_db):
         from scidb.provenance.state import _has_superseded_ancestor
 
         rids = [
@@ -319,7 +326,7 @@ class TestBatchHelpersMatchPerRecord:
             )
         ]
         assert rids
-        batch = pq.superseded_batch(states_db._duck, rids)
+        batch = _behind(states_db._duck, rids)
         assert any(batch.values()), "fixture must contain at least one amber"
         for rid in rids:
             assert batch[rid] == _has_superseded_ancestor(states_db, rid, rid)

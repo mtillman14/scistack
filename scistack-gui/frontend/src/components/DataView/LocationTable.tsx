@@ -27,6 +27,7 @@ import {
   stateCounts,
   type Column,
   type DataViewReply,
+  type OutcomeCell,
   type OutcomeColumn,
   type Row,
   type Step,
@@ -90,12 +91,9 @@ export function useLocationRows(
 }
 
 /** Every state as a tile: how many locations are in it, its meaning on hover.
- *  *judged*: the counts the backend's status line is made of (the step view),
- *  so the tiles and the line above them are the same numbers. */
-export function StateFilter({ reply, table, who, judged }: {
-  reply: DataViewReply; table: LocationRows; who: string; judged?: Record<string, number>
-}) {
-  const counts = useMemo(() => judged ?? stateCounts(table.rows, reply.columns), [judged, table.rows, reply])
+ */
+export function StateFilter({ reply, table, who }: { reply: DataViewReply; table: LocationRows; who: string }) {
+  const counts = useMemo(() => stateCounts(table.rows, reply.columns), [table.rows, reply])
   return (
     <Tiles
       who={who}
@@ -109,17 +107,20 @@ export function StateFilter({ reply, table, who, judged }: {
 
 /** What the run did at one row's location. Dimmed when it is the outcome of a
  *  coarser place, or the worst of what is under the row. */
-function OutcomeCellView({ run, row }: { run: OutcomeColumn; row: Row }) {
+function OutcomeCellView({ run, row, onPick }: { run: OutcomeColumn; row: Row; onPick?: (cell: OutcomeCell, row: Row) => void }) {
   const cell = outcomeFor(run, row.path)
   const own = run.keys.length === row.path.length
   return (
-    <td style={styles.outcomeCell} title={cell?.detail ?? 'This location was not part of this run.'}
+    <td style={{ ...styles.outcomeCell, ...(cell && onPick ? { cursor: 'pointer' } : {}) }}
+      onClick={cell && onPick ? () => onPick(cell, row) : undefined}
+      title={cell?.detail ?? 'This location was not part of this run.'}
       data-outcome={cell?.state ?? 'not_in_run'}>
       {cell
         ? (
           <span style={own ? undefined : styles.rollUp}>
             <span style={{ color: OUTCOME_COLOR[cell.tone], fontWeight: 700 }}>{cell.glyph}</span> {cell.label}
             {cell.text && <span style={styles.why}> · {cell.text}</span>}
+            {cell.result && <span style={styles.why}> · result {cell.result}</span>}
             {cell.note && <span style={styles.keyName}> · {cell.note}</span>}
           </span>
         )
@@ -141,6 +142,12 @@ interface Props {
   headerHint?: string
   /** The run beside it: a first column with its outcome at each location. */
   run?: OutcomeColumn | null
+  /** A click on what the run did at a row. */
+  onRun?: (cell: OutcomeCell, row: Row) => void
+  /** The arguments each input fed in that run, under its name. */
+  feeds?: Record<string, string[]>
+  /** Shows a figure's file, when it can be. */
+  onFile?: (path: string) => void
   /** One variable focused: its header is written in full. */
   only?: boolean
   /** The present / expected row. The step view leaves it out: its status
@@ -150,9 +157,11 @@ interface Props {
 
 export default function LocationTable({
   columns, table, selected, onSelect, onMenu, onHeader, canClick, headerHint = '', only = false, footer = false, run = null,
+  onRun, feeds, onFile,
 }: Props) {
   const renderRow = (row: Row): JSX.Element[] => {
     const open = table.expanded.has(row.id)
+    const changed = run ? outcomeFor(run, row.path)?.changed ?? [] : []
     const out = [
       <tr key={row.id}>
         <td style={{ ...styles.locCell, paddingLeft: 6 + row.depth * 14 }}>
@@ -166,7 +175,7 @@ export default function LocationTable({
           ) : <span style={styles.twistySpace} />}
           <span style={styles.keyName}>{row.key}</span> {row.value}
         </td>
-        {run && <OutcomeCellView run={run} row={row} />}
+        {run && <OutcomeCellView run={run} row={row} onPick={onRun} />}
         {columns.map(col => {
           const cell = cellFor(col, row.path)
           // A coarser variable on a finer row (subject-level on a trial):
@@ -176,13 +185,15 @@ export default function LocationTable({
           // A finer variable on a coarser row (trial-level on a subject):
           // less prominent, since the glyph sums up what is under the row.
           const rollUp = isRollUp(col, row.path)
+          const file = !from && !rollUp ? cell?.file : undefined
+          const isChanged = col.role === 'input' && changed.includes(col.variable)
           const isSel = selected?.column.variable === col.variable && selected.row.id === row.id
           return (
             <td
               key={col.variable}
-              style={{ ...styles.glyphCell, ...(isSel ? styles.selectedCell : {}) }}
+              style={{ ...styles.glyphCell, ...(file ? { textAlign: 'left', whiteSpace: 'nowrap' } : {}), ...(isChanged ? styles.changedCell : {}), ...(isSel ? styles.selectedCell : {}) }}
               title={cell
-                ? `${col.variable}: ${cell.detail || cell.state}${from ? ` (saved at ${fromText}, not per ${row.key})` : ''}${rollUp ? ` (the worst of what is under this ${row.key}; saved per ${col.keys[col.keys.length - 1]})` : ''}`
+                ? `${columnHeader(col, false)}: ${cell.detail || cell.state}${isChanged ? ' (changed since the run before)' : ''}${from ? ` (saved at ${fromText}, not per ${row.key})` : ''}${rollUp ? ` (the worst of what is under this ${row.key}; saved per ${col.keys[col.keys.length - 1]})` : ''}`
                 : `${col.variable}: not at this level`}
               onClick={() => onSelect({ column: col, row, cell })}
               onContextMenu={e => {
@@ -193,12 +204,23 @@ export default function LocationTable({
               }}
               data-inherited={from ? 'true' : undefined}
               data-rollup={rollUp ? 'true' : undefined}
+              data-changed={isChanged ? 'true' : undefined}
               data-variable={col.variable}
               data-state={cell?.state ?? 'none'}
             >
               {cell
                 ? <span style={{ color: STATE_COLOR[cell.state], ...(from ? styles.inherited : {}), ...(rollUp ? styles.rollUp : {}) }}>{cell.glyph}</span>
                 : <span style={styles.none}>·</span>}
+              {file && (
+                <span style={styles.file} data-testid="figure-file" data-file-state={file.state}>
+                  {file.name}
+                  {file.text && <span style={{ color: '#b45309' }}> · ⚠ {file.text}</span>}
+                  {onFile && file.exists && (
+                    <> <button type="button" style={styles.linkBtn} title={file.path}
+                      onClick={e => { e.stopPropagation(); onFile(file.path) }}>Open</button></>
+                  )}
+                </span>
+              )}
             </td>
           )
         })}
@@ -221,10 +243,15 @@ export default function LocationTable({
                 <th
                   key={col.variable}
                   style={{ ...styles.colHead, ...(canFocus ? styles.colHeadLink : {}) }}
-                  title={[col.variable, col.data_kind && col.data_kind.summary !== 'unknown' ? col.data_kind.summary : '', ...(col.notes ?? []), col.error ?? '', canFocus ? headerHint : ''].filter(Boolean).join('\n')}
+                  title={[columnHeader(col, false), col.data_kind && col.data_kind.summary !== 'unknown' ? col.data_kind.summary : '', ...(col.notes ?? []), col.error ?? '', canFocus ? headerHint : ''].filter(Boolean).join('\n')}
                   onClick={canFocus ? () => onHeader!(col) : undefined}
                 >
-                  <div style={styles.vertical}>{columnHeader(col, only)}</div>
+                  <div style={col.label ? undefined : styles.vertical}>
+                    {columnHeader(col, only)}
+                    {feeds?.[col.variable] && col.role === 'input' && (
+                      <span style={styles.feeds} data-testid="input-feeds"> {feeds[col.variable].join(', ')}</span>
+                    )}
+                  </div>
                 </th>
               )
             })}

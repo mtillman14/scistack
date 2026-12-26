@@ -41,6 +41,17 @@ MODULE = textwrap.dedent(
         return np.asarray(signal, dtype=float) * 2.0
 
 
+    def plot_sv(signal, path):
+        import matplotlib
+
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+
+        fig, ax = plt.subplots()
+        ax.plot(signal)
+        return fig
+
+
     def sv_check(signal):
         if signal[0] > 5:
             raise ValueError("too big")
@@ -55,14 +66,16 @@ SEED = textwrap.dedent(
     import numpy as np
 
     sys.path.insert(0, {project!r})
-    from scidb import configure_database, for_each
-    from sv_steps import SvMid, SvOut, SvRaw, sv_check, sv_double
+    from scidb import PathOutput, configure_database, for_each
+    from sv_steps import SvMid, SvOut, SvRaw, plot_sv, sv_check, sv_double
 
     db = configure_database({db!r}, ["subject"])
     for s in ("1", "2", "3"):
         SvRaw.save(np.arange(5.0) + float(s), subject=s)
     for_each(sv_double, {{"signal": SvRaw}}, [SvMid], subject=[])
     for_each(sv_check, {{"signal": SvMid}}, [SvOut], subject=[])
+    shared = PathOutput({project!r} + "/all.png", name="sv")
+    for_each(plot_sv, {{"signal": SvMid, "path": shared}}, subject=[])
     db.close()
     print("SEEDED")
     '''
@@ -141,12 +154,19 @@ def test_the_diff_tiles_filter_the_table(page, server):
     _tile(page, "diff-tiles", "error").click()
     screenshot(page, server, "step_view_only_failures")
     # Today's states filter the same rows: a row needs one of its own on.
-    page.get_by_test_id("state-tiles-all").click()
-    assert _outcomes(page) == []
-    _tile(page, "state-tiles", "failed").click()
+    now = page.get_by_test_id("step-standing")
+    assert now.inner_text() == "2 of 3 up to date · ✕ 1 failed"
+    page.get_by_test_id("diff-tiles-all").click()  # some are on: hides all
+    page.get_by_test_id("diff-tiles-all").click()
+    now.locator('[data-standing="failed"]').click()
     assert _outcomes(page) == ["error"]
-    page.get_by_test_id("state-tiles-all").click()
-    page.get_by_test_id("state-tiles-all").click()
+    now.locator('[data-standing="failed"]').click()
+    assert len(_outcomes(page)) == 3
+    # A row says in full what the run did there.
+    page.locator('[data-testid="step-now"] td[data-outcome="error"]').click()
+    assert "too big" in page.get_by_test_id("run-pane").inner_text()
+    # The input's column names the argument it feeds.
+    assert page.get_by_test_id("input-feeds").inner_text().strip() == "signal"
     page.get_by_test_id("diff-tiles-all").click()  # some are on: hides all
     page.get_by_test_id("diff-tiles-all").click()
     assert len(_outcomes(page)) == 3
@@ -196,7 +216,7 @@ def test_last_run_and_now_side_by_side_and_walking_the_pipeline(page, server):
     fit_view(page)  # the arrow centred sv_check; the other node may be out of sight
     node(page, "function", "sv_double").click()
     _name(page, "sv_double")
-    assert page.get_by_test_id("step-path").inner_text() == "1 of 2 in the path through sv_double"
+    assert page.get_by_test_id("step-path").inner_text() == "1 of 3 in the path through sv_double"
     assert page.smoke_errors == [], page.smoke_errors
 
 
@@ -234,4 +254,29 @@ def test_a_run_of_several_steps_opens_on_its_summary(page, server):
     page.get_by_test_id("step-last-run-body").wait_for(timeout=STEP_TIMEOUT_MS)
     page.get_by_role("button", name="Run summary").click()
     rows.nth(1).wait_for(timeout=STEP_TIMEOUT_MS)
+    assert page.smoke_errors == [], page.smoke_errors
+
+
+def test_a_plot_step(page, server):
+    """Its figures are files: what drew them, what they are called, and that
+    three of them went to one (user, 2026-12-26)."""
+    open_canvas(page, server)
+    _open(page, "plot_sv")
+    page.get_by_test_id("figure-file").first.wait_for(timeout=STEP_TIMEOUT_MS)
+    assert page.get_by_test_id("step-figures-per").inner_text() == "One figure per: subject"
+    assert page.get_by_test_id("step-shared-files").inner_text() == (
+        "⚠ 3 figures are saved to 1 file, so each subject overwrites the last. "
+        "Add {subject} to the file name, or draw one figure of everything."
+    )
+    now = page.get_by_test_id("step-now")
+    assert now.get_by_text("Figure_sv").count() == 0 and now.locator("th", has_text="Figure").count() == 1
+    files = page.get_by_test_id("figure-file")
+    assert [files.nth(i).get_attribute("data-file-state") for i in range(3)] == ["overwritten", "overwritten", "ok"]
+    assert "Drawn for the first time" in _tile(page, "diff-tiles", "new").inner_text()
+    assert page.get_by_test_id("diff-tiles-only").inner_text() == "Picture changed"
+    page.get_by_test_id("figure-file").last.scroll_into_view_if_needed()
+    screenshot(page, server, "step_view_plot")
+    with page.expect_popup() as figure:
+        files.nth(2).get_by_role("button", name="Open").click()
+    assert "all.png" in figure.value.url
     assert page.smoke_errors == [], page.smoke_errors

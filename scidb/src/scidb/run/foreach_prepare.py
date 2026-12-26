@@ -114,7 +114,10 @@ from scidb.run.foreach_save import (
 from scidb.provenance.save import constant_bindings
 from scidb.provenance.save import pathinput_edge_rid
 from scidb.provenance.graph import compute_pathinput_record_id
+from scidb.run.pictures import start_run
+from scidb.store import canvas_facts
 from scidb.store.database import get_database
+from scidb.provenance.left_out import first_left_out, left_out_words
 from scidb.provenance.run_coverage import cover, note_all_excluded, place_of
 from scidb.provenance.outcomes import EXCLUDED_ROW, MISSING_INPUT
 from scidb.store.exclusions import filter_excluded_combos
@@ -2857,13 +2860,15 @@ def _leave_out_missing_inputs(
 ) -> None:
     """Note each expected combination (``scidb.provenance.run_coverage``) that is
     not excluded and has no call because an input has no data there, naming the
-    input (the run report's "Missing data")."""
+    input (the run report's "Missing data"). A combination with no data because
+    an earlier step leaves it out is noted apart, called or not: the loop finds
+    nothing there either (``left_out``)."""
     if narrowing.expected is None:
         return
     level = narrowing.level
     done = {place_of(c, level) for c in full_combos} | {place_of(c, level) for _o, c, _r in narrowing.left_out}
     missing = [c for c in narrowing.expected if place_of(c, level) not in done]
-    if not missing:
+    if not missing and not canvas_facts.current().get("makers"):
         return
     have: list = []  # (variable, its keys among the level, the places it has)
     for param, spec in inputs.items():
@@ -2874,17 +2879,35 @@ def _leave_out_missing_inputs(
                 for row in frame[keys].drop_duplicates().itertuples(index=False, name=None)
             } if len(frame) else set()
             have.append((name, keys, places))
+    kept_out: set = set()
     rule = " that passes the data filter" if where is not None else ""
     reads_files = _has_pathinput(inputs)
-    for combo in missing:
-        lacking = list(dict.fromkeys(
+
+    def lacks(combo: dict) -> list:
+        return list(dict.fromkeys(
             name for name, keys, places in have if place_of(combo, keys) not in places
         ))
+
+    for combo in full_combos:
+        at = {k: str(combo[k]) for k in level if combo.get(k) is not None}
+        if (by := first_left_out(lacks(combo), at)) and place_of(combo, level) not in kept_out:
+            narrowing.left_out_before.append((at, by))
+            kept_out.add(place_of(combo, level))
+    for combo in missing:
+        lacking = lacks(combo)
+        if by := first_left_out(lacking, {k: str(v) for k, v in combo.items() if v is not None}):
+            narrowing.left_out_before.append((combo, by))
+            kept_out.add(place_of(combo, level))
+            continue
         if lacking:
             reason = f"No {' or '.join(lacking)} here{rule}"
         else:
             reason = "No file found here" if reads_files else f"No input data here{rule}"
         narrowing.leave_out(MISSING_INPUT, combo, reason)
+    if kept_out:
+        narrowing.expected = [c for c in narrowing.expected if place_of(c, level) not in kept_out]
+        steps = (n for _c, by in narrowing.left_out_before for n in by)
+        Log.info(f"[left_out] {left_out_words(steps, len(kept_out))}")
 
 
 def _loaded_tables(spec, value) -> "list[tuple[str, Any]]":
@@ -2944,6 +2967,8 @@ def _for_each_prepare(
     ``narrowing`` is the run recorder's trail, filled in place, so a run that
     fails in here still says what it was going to cover.
     """
+    if endpoint_kind == "plot":
+        start_run()
     as_table, distribute = options.as_table, options.distribute
     where, metadata_iterables = selection.where, dict(selection.metadata_iterables)
     pre_combo_hook, parameter_names = context.pre_combo_hook, context.parameter_names

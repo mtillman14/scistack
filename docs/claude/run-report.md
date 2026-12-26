@@ -172,6 +172,19 @@ meaning, parts); the GUI only shows them. The first that fits wins:
   the very same call, else of the same inputs, else the newest with the same
   settings (this step's and earlier steps' Parameters, `branch_params_batch`),
   else the newest. Code is this function's own. One SQL query.
+* **Before and now** (`provenance/value_changes.py`, 2026-12-26). `earlier_results`
+  pairs each new record with the one it is compared with; one query per variable
+  finds the columns that differ. The row says `Distance_6MWT → hr_at_end:
+  HR Post (bpm) 91 → 130`; an argument whose column did not change is not
+  listed. `result` is this step's own value before and now, `changed` the inputs
+  to mark in the row. A run comparing more than `COMPARE_MAX` (200) results
+  shows `compare: true` instead, and `place_changes` (`run_report` part
+  `changes`) compares the one row that is clicked.
+* **A `plot_` step** has the same tiles in its own words (`tiles_of`): "Drawn for
+  the first time", "Already drawn", "Redrawn: new data". Its stored value is a
+  file name, so its parts are about the picture (`run/pictures.py`, below).
+* **A step that saves below its level** says how many: "2 New schema key combos →
+  29 trials". The word is the key the results are saved per (`_saved_below`).
 * **Each value of this step's own Parameter is a run of its own** (EachOf), so a
   second value's first run reads "Changed inputs · cutoff: 20 → 30".
 * **The total** (`outcomes.total`): places from `notes["expected"]`, started
@@ -187,13 +200,25 @@ meaning, parts); the GUI only shows them. The first that fits wins:
 * **These rows are history.** `outcomes.latest_outcomes` reads only `failed`,
   `no_data` and `not_saved`; were `excluded` read as status, an exclusion
   lifted since would hide the failure under it.
-* **Runs from before 2026-12-24** have no `notes["expected"]`: the total reads
-  "not recorded", counts no row places are added from the summary, and stored
+* **Runs from before 2026-12-24** have no `notes["expected"]`: the total says
+  "2 combos ran. This run is from before … Run it again for a full total.", counts no row places are added from the summary, and stored
   blames keep their old sorting. Before 2026-12-23, Missing data and Excluded
   show "?" at 0.
 * **Exclusions apply however the combinations were chosen** (`foreach_prepare.
   _existing_combos`): `[]`, values named by the call or a tab's "Within", or
   files on disk.
+
+## Did a redraw change the picture? (`scidb.run.pictures`)
+
+A fingerprint per saved figure, one row per save in `_figure_picture` and in the
+file's stamp (`picture`). It is taken the moment the figure is written
+(`note_picture`), because stamps are only added once every figure is drawn, and
+by then a file several combinations share holds the last one. MATLAB calls the
+same function after `exportgraphics`. A PNG is hashed by its image data; an SVG,
+PDF or EPS has other bytes on every save, so matplotlib's pixels are hashed
+instead; other kinds (a MATLAB PDF, an EPS from another library) read "not
+compared", as do figures from before 2026-12-26. A changed picture never makes a
+figure out of date.
 
 ## Limits
 
@@ -214,7 +239,8 @@ meaning, parts); the GUI only shows them. The first that fits wins:
 
 * `services/run_report_service.py`: calls `Inspector` only. One handler,
   `run_report`, with `part` = `list` / `summary` / `data` / `runs` (the stored
-  counts of several run ids in one query, for the run summary).
+  counts of several run ids in one query, for the run summary) / `changes` (one
+  combination, before and now). The picker shows `RunSummary.short_count()`.
 * `run_done.reports = [{node_id, function_name, run_ids, reason}]`: every
   step the run covered, in run order (`reports_wire`). A step with no stored
   run (never started, or failed before its first combination) has no `run_ids`
@@ -233,7 +259,7 @@ replaced the run report window and the Failures window. Two boxes:
 | Box | Shows | Source |
 |---|---|---|
 | **The Diff: Latest Run** (`LastRun.tsx`; an older run: "Run of <time>") | what one stored run did: its verdict and why it ended early, the tiles and their total, failures and missing input data by reason (`not_produced`), problems with the run, its inputs, outputs and settings; a picker for older runs | `run_report` parts `list`, `summary`, `data` |
-| **Now** (`StepNow.tsx`) | the database at this moment: its inputs and outputs side by side at every location the tab covers; the first column, "This run", is The Diff's | `data_view` part `step` (`scidb.provenance.data_view.step_view`) |
+| **How it stands now** (`StepNow.tsx`) | the database at this moment: its inputs and outputs side by side at every location the tab covers; the first column, "This run", is The Diff's | `data_view` part `step` (`scidb.provenance.data_view.step_view`) |
 
 * **The report never says how the step stands today.** Until 2026-12-23 it
   carried `status.run_verdict`, so editing a function made an old run's report
@@ -244,11 +270,17 @@ replaced the run report window and the Failures window. Two boxes:
   answers both. Which call sites are a node's own is only known to a build.
   A step that is not on the open canvas is judged over every use of the
   function, and the box says so.
-* **Now has no verdict line** (user, 2026-12-24): the tiles and each row say it.
-  The tiles count the step's results, not table rows: the verdict's own
-  `state_counts`, one per combination, filtered by the output columns only
-  (`dataView.judgedColumns`). Counted per row over every column, one outdated
+* **Now is one sentence** (user, 2026-12-26; its tiles looked like The Diff's):
+  `StepVerdict.standing()`, the status line's own counts, an outdated part also
+  saying what changed. Each count is a link that keeps only those rows, and
+  again shows all. It filters by the output columns only
+  (`dataView.judgedColumns`): counted per row over every column, one outdated
   result read from 44 cycles showed "44 outdated".
+* **A plot step** (`data_view._figures`): "One figure per: …", the column
+  "Figure" with its file, and a warning when figures share a file. The file is
+  checked by `provenance/figure_files.py`, the one owner for this view, the
+  sidebar and `scidb report`; a missing or overwritten file is told and never
+  makes the step red (user decision D4).
 * **Order and producers:** the arrows walk `pipelineTreeCore.pathThrough`: the
   clicked step's ancestors, itself and its descendants, in the order of
   `stepsInOrder` (which the Steps tab uses for the whole canvas): a branch is
@@ -257,11 +289,12 @@ replaced the run report window and the Failures window. Two boxes:
   arrows and an input's heading (`inputSource`) move along it. A step reached
   outside the path starts its own. Both follow variables, glue, merge and
   submodule nodes.
-* **Tiles** (`components/Tiles.tsx`: The Diff, Now, and the Data popup). Dull
+* **Tiles** (`components/Tiles.tsx`: The Diff and the Data popup). Dull
   at 0, filled = on, dashed = off, everything on at first, one button for
   Hide all / Show all. A tile with parts is switched by its parts; its title
-  switches them all, and The Diff's "Values differ" shows only those parts. A row shows when one of its outcomes in the run AND one
-  of its states today are on (`dataView.filterRows`); nothing on shows no row.
+  switches them all, and The Diff's "Values differ" ("Picture changed" for
+  a plot) shows only those parts. A row shows when one of its outcomes in the run
+  AND one of its states today are on (`dataView.filterRows`); nothing on shows no row.
   A row has a state per column, so switching one state off hides only the rows
   that have no other. To see one kind: Hide all, then its tile.
 * **Tracebacks are in memory only** (`NodeFailuresContext`), so they show for
@@ -317,6 +350,7 @@ left nothing and nothing was up to date.
 | scidb | `[narrowing] fn: Nothing ran: 0 combinations.` + one line per reason (WARN when unexplained); DEBUG `[narrowing] fn: keys: …; steps: …` on every run |
 | scidb | `[run_report] run=<id> fn=…: N invocation(s) … graph N ms, cards N ms` and `[run_report] data run=<id> … load N ms` |
 | scidb | `[coverage] <fn>: N combination(s) expected at …, N excluded`; `[run_outcomes] run=… new=… error/setup=…; Total: …` (ERROR when some are unaccounted for) |
+| scidb | `[changes] …`: values compared; `[picture] N compared: …`; `[picture] <fn>: N fingerprint(s) made in N ms`; `[figure_files] <var>: N figure(s), M file(s), …` |
 | scidb | `[cells] record_cells(X): N of M record(s) from K loaded row(s)` |
 | scifor (MATLAB) | `[matlab-events] token N: kept K skip event(s) + summary` / `events taken (mark M)` |
 | bridge | `[bridge] for_each_save: handle=N: no finished loop, run not recorded` |

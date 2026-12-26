@@ -27,6 +27,8 @@ export interface Cell {
   glyph: string
   detail: string
   record_ids: string[]
+  /** A figure's file (scidb `figure_files.FigureFile`), in a plot step's view. */
+  file?: { path: string; name: string; state: string; text: string; exists: boolean; other_files: string[] }
 }
 
 export interface DataKind {
@@ -37,6 +39,8 @@ export interface DataKind {
 
 export interface Column {
   variable: string
+  /** Its name on screen, when that is not the variable ("Figure"). */
+  label?: string
   function_name?: string | null
   /** In the step view's reply: which side of the step the variable is on. */
   role?: 'input' | 'output'
@@ -310,6 +314,12 @@ export interface OutcomeCell {
   note: string
   rank: number
   outcomes: string[]
+  /** This step's own result, before and now, when `text` does not say it. */
+  result: string
+  /** The run was too large to compare up front: ask when the row is clicked. */
+  compare: boolean
+  /** The input variables that changed. */
+  changed: string[]
 }
 
 export interface OutcomeColumn {
@@ -400,7 +410,7 @@ export function allRowIds(rows: Row[]): string[] {
  *  its variable. Regression: keyed on the column count alone, the full view
  *  headed its column "status". */
 export function columnHeader(column: Column, focusedOnOne: boolean): string {
-  return focusedOnOne ? 'status' : column.variable
+  return focusedOnOne ? 'status' : column.label ?? column.variable
 }
 
 /** A footer cell's hover text: what `present/expected` counts. */

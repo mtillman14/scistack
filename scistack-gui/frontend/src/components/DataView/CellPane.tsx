@@ -9,6 +9,7 @@ import { callBackend, isVSCodeMode } from '../../api'
 import { askConfirm, askText, showMessage } from '../dialogs'
 import DataPreviewPopup from '../DataPreview/DataPreviewPopup'
 import {
+  columnHeader,
   deletePlanText,
   inheritedFrom,
   ownLocation,
@@ -83,6 +84,7 @@ export default function CellPane({ selected, onChanged, onClose, onCloseView, sh
   showPreview: boolean
 }) {
   const { column, row, cell } = selected
+  const name = columnHeader(column, false)
   const [records, setRecords] = useState<CellRecord[] | null>(null)
   const [previewOpen, setPreviewOpen] = useState(false)
   const loc: Step[] = ownLocation(column, row.path)
@@ -135,7 +137,7 @@ export default function CellPane({ selected, onChanged, onClose, onCloseView, sh
   return (
     <div style={styles.pane}>
       <div style={styles.paneHead}>
-        <b>{column.variable}</b> at {locText}
+        <b>{name}</b> at {locText}
         <button type="button" style={styles.close} onClick={onClose} title="Close">×</button>
       </div>
       {from && (
@@ -144,7 +146,7 @@ export default function CellPane({ selected, onChanged, onClose, onCloseView, sh
       {cell ? (
         <div style={{ color: STATE_COLOR[cell.state], margin: '4px 0' }}>{cell.glyph} {cell.detail || cell.state}</div>
       ) : (
-        <div style={styles.muted}>{column.variable} is not at this level.</div>
+        <div style={styles.muted}>{name} is not at this level.</div>
       )}
       {records?.map(r => (
         <div key={r.record_id} style={styles.record}>
@@ -153,13 +155,14 @@ export default function CellPane({ selected, onChanged, onClose, onCloseView, sh
         </div>
       ))}
       <div style={styles.paneActions}>
-        {cell && (
+        {/* A figure is a file, not values: nothing to plot or preview. */}
+        {cell && !column.label && (
           <button type="button" style={styles.action} data-testid="data-view-plot"
             onClick={() => plotCell(column, row.path, onCloseView)}
             title={`Plot Studio on ${column.variable}, opened on ${locText || 'the whole dataset'}; ◀ ▶ step through the others`}
           >{plotAtLabel(loc)}</button>
         )}
-        {showPreview && ids.length > 0 && (
+        {showPreview && !column.label && ids.length > 0 && (
           <button type="button" style={styles.action} onClick={() => setPreviewOpen(true)}
             title="The values here, column by column, as a function receives them">Preview…</button>
         )}
@@ -170,14 +173,14 @@ export default function CellPane({ selected, onChanged, onClose, onCloseView, sh
             <button type="button" style={styles.action} onClick={() => change('include_schema_combo', null)}
               title="Remove an exclusion that covers every variable here">Include again…</button>
             <button type="button" style={styles.action} onClick={() => change('include_schema_combo', column.variable)}
-              title={`Count ${column.variable} here again, and everything computed from it, even if what it was made from stays excluded`}>Include {column.variable} again…</button>
+              title={`Count ${column.variable} here again, and everything computed from it, even if what it was made from stays excluded`}>Include {name} again…</button>
           </>
         ) : (
           <>
             <button type="button" style={styles.action} onClick={() => change('exclude_schema_combo', null)}
               title="Skip this location in every step (e.g. a subject who withdrew)">Exclude here…</button>
             <button type="button" style={styles.action} onClick={() => change('exclude_schema_combo', column.variable)}
-              title={`${column.variable} is bad or missing on purpose here: skip this location for it and everything computed from it; other steps still run`}>Exclude {column.variable} only…</button>
+              title={`${column.variable} is bad or missing on purpose here: skip this location for it and everything computed from it; other steps still run`}>Exclude {name} only…</button>
           </>
         )}
         {ids.length > 0 && (

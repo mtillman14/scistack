@@ -1,7 +1,8 @@
 /**
  * NOW: how the step stands in the database at this moment: its inputs and
- * outputs side by side at every location the tab covers. The tiles and each
- * row say what the verdict's line would (user, 2026-12-24: no line).
+ * outputs side by side at every location the tab covers. One sentence sums it
+ * up; each count in it keeps only those rows (user, 2026-12-26: no tiles, they
+ * repeated The Diff's). It is right whichever run is shown above, or none.
  *
  * The table is the `step` part of `data_view`, asked with the
  * node's own question (`data.judged_as`), so the two cannot disagree. Every
@@ -10,18 +11,29 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Node } from '@xyflow/react'
-import { callBackend } from '../../api'
+import { callBackend, isVSCodeMode, revealInOs } from '../../api'
 import { useBackendMessage } from '../../hooks/useBackendMessage'
 import { inputSource, type GraphPayload } from '../../sidePanel/pipelineTreeCore'
 import { LatestOnly } from '../DAG/latestOnly'
-import type { StepVerdict } from '../DAG/stepVerdict'
-import CellPane, { type Selected } from '../DataView/CellPane'
-import LocationTable, { StateFilter, useLocationRows, type RunBeside } from '../DataView/LocationTable'
-import { judgedColumns, type Column, type DataViewReply } from '../DataView/dataView'
+import type { StandingPart, StepVerdict } from '../DAG/stepVerdict'
+import CellPane, { stepsText, type Selected } from '../DataView/CellPane'
+import LocationTable, { useLocationRows, type LocationRows, type RunBeside } from '../DataView/LocationTable'
+import { judgedColumns, type CellState, type Column, type DataViewReply, type OutcomeCell, type Row } from '../DataView/dataView'
 import { styles } from '../DataView/dataViewStyles'
 import { openDataView } from '../DataView/openDataView'
 
-type StepReply = DataViewReply & { verdict: StepVerdict }
+type StepReply = DataViewReply & {
+  verdict: StepVerdict
+  /** A plot step's own (scidb `data_view._figures`): the keys one figure is
+   *  drawn per, and a warning when figures share a file. */
+  figures?: { per: string[]; shared: string } | null
+}
+
+/** What the table needs of the run The Diff shows. */
+export interface ShownRun extends RunBeside {
+  runId: string
+  feeds: Record<string, string[]>
+}
 
 interface Props {
   functionName: string
@@ -30,7 +42,7 @@ interface Props {
   graph: GraphPayload
   onGoTo: (nodeId: string) => void
   /** The run The Diff shows: a column here, whose outcomes filter the rows. */
-  run: RunBeside | null
+  run: ShownRun | null
 }
 
 /** Mounted once per step (its parent keys it). */
@@ -40,9 +52,9 @@ export default function StepNow({ functionName, node, graph, onGoTo, run }: Prop
   const [error, setError] = useState('')
   const [selected, setSelected] = useState<Selected | null>(null)
   const [source, setSource] = useState('')
+  const [did, setDid] = useState<{ cell: OutcomeCell; row: Row } | null>(null)
   const columns = useMemo(() => reply?.columns ?? [], [reply])
-  // The tiles are about the step: they filter by what it writes, and their
-  // counts are the verdict's own (one per combination, not per input row).
+  // The sentence is about the step: its counts filter by what it writes.
   const judged = useMemo(() => judgedColumns(columns), [columns])
   const table = useLocationRows('StepView', reply, judged, undefined, run)
   const runColumn = run?.column
@@ -105,12 +117,10 @@ export default function StepNow({ functionName, node, graph, onGoTo, run }: Prop
         {reply && reply.within_text && (
           <span data-testid="step-within">Within: <b>{reply.within_text}</b></span>
         )}
-        {reply && (
-          <span data-testid="step-now-unit" title="The tiles count the step's own results, one per combination it runs. Its inputs are columns of the table; their own step's view counts them.">
-            {judged.map(c => c.variable).join(', ')}{reply.verdict.level?.length ? ` per ${reply.verdict.level.join(', ')}` : ''}:
-          </span>
+        {reply?.figures && (
+          <span data-testid="step-figures-per">One figure per: <b>{reply.figures.per.join(' › ') || 'the whole dataset'}</b></span>
         )}
-        {reply && <StateFilter reply={reply} table={table} who="StepView now" judged={reply.verdict.state_counts} />}
+        {reply && <Standing parts={reply.verdict.standing} table={table} />}
         {reply && (
           <button type="button" style={styles.linkBtn}
             title="Open the Data view on these variables at every location, whatever this tab is limited to"
@@ -118,6 +128,7 @@ export default function StepNow({ functionName, node, graph, onGoTo, run }: Prop
           >Show everything ▸</button>
         )}
       </div>
+      {reply?.figures?.shared && <div style={styles.warn} data-testid="step-shared-files">⚠ {reply.figures.shared}</div>}
       {error && <div style={styles.error}>{error}</div>}
       {!reply && !error && <div style={styles.muted}>Reading each location…</div>}
       {source && <div style={styles.muted} data-testid="step-input-source">{source}</div>}
@@ -129,12 +140,16 @@ export default function StepNow({ functionName, node, graph, onGoTo, run }: Prop
               table={table}
               run={runColumn}
               selected={selected}
-              onSelect={setSelected}
+              onSelect={s => { setDid(null); setSelected(s) }}
+              onRun={(cell, row) => { setSelected(null); setDid({ cell, row }) }}
+              feeds={run?.feeds}
+              onFile={openFigure}
               onHeader={openHeader}
               canClick={col => col.role === 'input' && node !== null}
               headerHint="An input. Click to go to the step that made it."
             />
           </div>
+          {did && run && <RunPane key={`${run.runId}:${did.row.id}`} run={run} {...did} onClose={() => setDid(null)} />}
           {selected && (
             <CellPane
               selected={selected}
@@ -146,6 +161,74 @@ export default function StepNow({ functionName, node, graph, onGoTo, run }: Prop
           )}
         </div>
       )}
+    </div>
+  )
+}
+
+/** The figure itself in a browser tab; in VS Code, its place in the file manager. */
+function openFigure(path: string) {
+  console.info(`[StepView] open figure ${path}`)
+  if (isVSCodeMode) void revealInOs(path)
+  else window.open(`/api/artifacts/file?path=${encodeURIComponent(path)}`, '_blank', 'noopener')
+}
+
+/** The step's standing, in scidb's words (`StepVerdict.standing`). A part
+ *  about some rows is a link that keeps only them; again shows all. */
+function Standing({ parts, table }: { parts: StandingPart[]; table: LocationRows }) {
+  const [only, setOnly] = useState<string | null>(null)
+  const pick = (state: string) => {
+    const next = only === state ? null : state
+    console.info(`[StepView] rows: ${next ?? 'every state'}`)
+    setOnly(next)
+    table.setStates(next === null ? null : [next as CellState])
+  }
+  return (
+    <span data-testid="step-standing">
+      {parts.map((p, i) => (
+        <span key={i}>
+          {i > 0 && ' · '}
+          {p.state
+            ? (
+              <button type="button" data-standing={p.state} aria-pressed={only === p.state}
+                style={{ ...styles.linkBtn, textAlign: 'left', fontWeight: only === p.state ? 700 : 400 }}
+                title={only === p.state ? 'Show every row again' : 'Show only these rows'}
+                onClick={() => pick(p.state)}
+              >{p.text}</button>
+            )
+            : p.text}
+        </span>
+      ))}
+    </span>
+  )
+}
+
+/** What the run did at one row, in full: every changed value, before and now.
+ *  A run too large to compare up front is compared here, for this row. */
+function RunPane({ run, cell, row, onClose }: { run: ShownRun; cell: OutcomeCell; row: Row; onClose: () => void }) {
+  const [text, setText] = useState(cell.detail)
+  const at = row.path.filter(([k]) => run.column.keys.includes(k))
+  const own = at.length === run.column.keys.length
+  useEffect(() => {
+    if (!cell.compare || !own) return
+    let cancelled = false
+    setText('Comparing with what was there before…')
+    callBackend('run_report', { part: 'changes', run_id: run.runId, location: Object.fromEntries(at) })
+      .then(raw => {
+        const { entries } = raw as { entries: { label: string; text: string; result: string }[] }
+        if (!cancelled) setText(entries.map(e => [e.label, e.text, e.result && e.result !== e.text ? `result: ${e.result}` : ''].filter(Boolean).join('\n')).join('\n'))
+      })
+      .catch(err => { if (!cancelled) setText((err as Error).message) })
+    return () => { cancelled = true }
+    // Keyed by run and row: one question per mount.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+  return (
+    <div style={styles.pane} data-testid="run-pane">
+      <div style={styles.paneHead}>
+        <b>This run</b> at {stepsText(at)}
+        <button type="button" style={styles.close} onClick={onClose} title="Close">×</button>
+      </div>
+      <div style={{ whiteSpace: 'pre-wrap' }}>{text}</div>
     </div>
   )
 }

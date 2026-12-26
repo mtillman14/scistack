@@ -203,12 +203,38 @@ def step_view(
     n_inputs = len(columns)
     columns += [{**_column(vs, schema_keys), "role": "output"} for vs in outputs]
     reply = _reply(db, columns)
+    figures = _figures(db, verdict, outputs, columns[n_inputs:])
     Log.info(
         f"[step_view] {verdict.function_name}: {verdict.status_line()}; {n_inputs} input column(s), "
         f"{len(outputs)} output column(s), {len(reply['locations'])} row location(s)"
     )
     Log.timings(f"step_view({verdict.function_name})", timings, total=time.perf_counter() - t0)
-    return {**reply, "verdict": {**verdict.to_dict(location_limit=0), "outputs": []}}
+    return {**reply, "figures": figures, "verdict": {**verdict.to_dict(location_limit=0), "outputs": []}}
+
+
+def _figures(db, verdict, outputs: list, columns: list[dict]) -> "dict | None":
+    """What only a ``plot_`` step has: ``{"per": keys one figure is drawn per,
+    "shared": a warning or ""}``; each cell with a figure gets its ``file``
+    (``figure_files``). None for any other step. The figure's column is called
+    "Figure": its type is SciStack's own, never a variable the user made."""
+    from scidb.model.roles import function_role
+    from scidb.provenance.figure_files import figure_files
+
+    if function_role(verdict.function_name) != "plot" or not outputs:
+        return None
+    shared = []
+    for vs, column in zip(outputs, columns, strict=True):
+        column["label"] = "Figure"
+        here = {r for loc in vs.locations for r in loc.record_ids}
+        found = figure_files(db, vs.variable, {r: at for r, at in vs.record_locations.items() if r in here})
+        shared.append(found["shared"])
+        for cell in column["cells"].values():
+            file = next((found["files"][r] for r in cell["record_ids"] if r in found["files"]), None)
+            if file is not None:
+                cell["file"] = file.to_dict()
+                if file.text:
+                    cell["detail"] = " · ".join(x for x in (cell["detail"], file.text) if x)
+    return {"per": list(verdict.level or []), "shared": next((s for s in shared if s), "")}
 
 
 def _reply(db, columns: list[dict]) -> dict:

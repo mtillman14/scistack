@@ -2027,6 +2027,9 @@ export interface RunConflictRequest {
 export interface RunReportQuery {
   function_name?: string | null
   limit?: number
+  location?: {
+    [k: string]: string
+  } | null
   outputs?: string[] | null
   part: string
   run_id?: string | null

@@ -66,6 +66,20 @@ def _png_chunks(data: bytes):
         pos += 12 + length
 
 
+def png_image_data(data: bytes) -> "tuple[bytes, bytes]":
+    """``(header, compressed pixels)`` of a PNG: what is drawn, without the
+    chunks that say when or by what. ``(b"", b"")`` when it is not a PNG."""
+    if not data.startswith(_PNG_SIG):
+        return b"", b""
+    head, pixels = [], []
+    for _pos, _length, ctype, cdata in _png_chunks(data):
+        if ctype == b"IDAT":
+            pixels.append(cdata)
+        elif ctype in (b"IHDR", b"PLTE", b"tRNS"):
+            head.append(ctype + cdata)
+    return b"".join(head), b"".join(pixels)
+
+
 def _strip_png_stamp(data: bytes) -> bytes:
     """Remove any existing scidb tEXt chunk (idempotent re-stamping)."""
     for pos, length, ctype, cdata in _png_chunks(data):

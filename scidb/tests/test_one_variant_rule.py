@@ -25,6 +25,14 @@ from scidb import BaseVariable, configure_database, for_each
 from scidb.provenance import query as pq
 
 
+def _behind(duck, rids):
+    """``{record_id: is it behind its inputs?}``."""
+    from scidb.provenance.changed_inputs import replaced_inputs_behind
+
+    return {r: bool(c) for r, c in replaced_inputs_behind(duck, rids).items()}
+
+
+
 class RuleIn(BaseVariable):
     pass
 
@@ -144,7 +152,7 @@ def test_a_newer_variant_does_not_stale_another_variants_consumers(db):
     for_each(halve, {"y": RuleOut}, [RuleDown], subject=["1"], db=db)
     (down,) = _rids(db, "RuleDown")
     _sweep(db, 30)  # a second variant at the same location, saved later
-    assert pq.superseded_batch(db._duck, [down]) == {down: False}
+    assert _behind(db._duck, [down]) == {down: False}
 
 
 def test_a_hand_save_replaces_the_pipeline_output(db):

@@ -29,6 +29,14 @@ from scidb.provenance import query as provenance_query
 from scidb.provenance.state import _has_superseded_ancestor
 
 
+def _behind(duck, rids):
+    """``{record_id: is it behind its inputs?}``."""
+    from scidb.provenance.changed_inputs import replaced_inputs_behind
+
+    return {r: bool(c) for r, c in replaced_inputs_behind(duck, rids).items()}
+
+
+
 class LatestIn(BaseVariable):
     pass
 
@@ -80,11 +88,11 @@ def test_staleness_follows_the_owner(db):
     for_each(scale, {"x": LatestIn, "k": 2}, [LatestOut], subject=[1], db=db)
     out = _rid(db, "LatestOut", 1)
     assert not _has_superseded_ancestor(db, out, "subject=1")
-    assert provenance_query.superseded_batch(db._duck, [out]) == {out: False}
+    assert _behind(db._duck, [out]) == {out: False}
 
     LatestIn.save(np.arange(3.0) + 1, db=db, subject=1)
     assert _has_superseded_ancestor(db, out, "subject=1")
-    assert provenance_query.superseded_batch(db._duck, [out]) == {out: True}
+    assert _behind(db._duck, [out]) == {out: True}
 
 
 def test_null_schema_id_with_save_events(db):

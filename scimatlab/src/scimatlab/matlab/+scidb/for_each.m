@@ -1536,6 +1536,7 @@ function out = plot_endpoint_call(user_fn, path_idx, saving_only, more_formats, 
                  'path, or choose one file type.'], fn_name, strjoin(more_formats, ', '));
         end
         out = char(string(r));
+        py.scidb.run.pictures.note_picture(out);   % what is drawn, before the file is reused
         return;
     end
     if ~isempty(path_idx) && path_idx <= numel(varargin)
@@ -1552,9 +1553,12 @@ function out = plot_endpoint_call(user_fn, path_idx, saving_only, more_formats, 
         fig = ancestor(r(1), 'figure');
         export_endpoint_figure(fig, out_path);
         [folder, stem] = fileparts(out_path);
+        written = {out_path};
         for k = 1:numel(more_formats)
-            export_endpoint_figure(fig, fullfile(folder, [stem '.' more_formats{k}]));
+            written{end+1} = fullfile(folder, [stem '.' more_formats{k}]); %#ok<AGROW>
+            export_endpoint_figure(fig, written{end});
         end
+        py.scidb.run.pictures.note_picture(written{:});
         close(fig);
         out = out_path;
         return;

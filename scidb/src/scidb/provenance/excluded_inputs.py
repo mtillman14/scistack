@@ -3,7 +3,7 @@
 A step that runs above the level its input is saved at (a mean over trials)
 leaves out the excluded ones (``store.exclusions.drop_rows_below_level``). So
 excluding a trial, or including it again, changes what the step reads, and the
-result saved before is out of date. ``superseded_batch`` cannot see that:
+result saved before is out of date. ``changed_inputs.replaced_inputs_behind`` cannot see that:
 nothing was re-saved.
 """
 

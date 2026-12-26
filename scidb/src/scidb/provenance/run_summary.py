@@ -252,6 +252,19 @@ class RunSummary:
             line += " The run stopped at the first error (on_error=stop)."
         return line
 
+    def short_count(self) -> str:
+        """What a list of runs says of this one: ``3 computed, 9 skipped``,
+        ``all skipped``."""
+        parts = [
+            f"{n} {word}" for n, word in (
+                (self.computed, "computed"), (self.up_to_date, "skipped"), (self.failed, "failed"),
+                (self.no_data, "without data"),
+            ) if n
+        ]
+        if parts == [f"{self.up_to_date} skipped"]:
+            return "all skipped"
+        return ", ".join(parts) or "nothing ran"
+
     def to_dict(self) -> dict:
         return {
             "run_id": self.run_id,
@@ -275,6 +288,7 @@ class RunSummary:
             "verdict_glyph": VERDICT_GLYPHS[self.verdict],
             "verdict_label": VERDICT_LABELS[self.verdict],
             "status_line": self.status_line(),
+            "short_count": self.short_count(),
             "ending": self.ending(),
             "non_default": list(self.settings.get("non_default") or []),
         }
@@ -686,6 +700,7 @@ class RunRecorder:
             if self.error is None or trail is None:
                 return []
             out = {place_of(c, trail.level) for _o, c, _r in trail.left_out}
+            out |= {place_of(c, trail.level) for c, _by in trail.left_out_before}
             return [c for c in trail.expected or [] if place_of(c, trail.level) not in out]
         if not (self.cancelled or self.stopped or (self.error is not None and not self.loop_done)):
             return []
@@ -743,9 +758,15 @@ class RunRecorder:
             notes["reached_loop"] = self.loop_done or bool(self.counts["completed"] + self.counts["skipped"])
         trail = self.narrowing
         if trail is not None and trail.expected is not None:
-            covered = [*trail.expected, *self.planned, *self.already_done]
-            notes["expected"] = len({place_of(c, trail.level) for c in covered})
+            covered = {place_of(c, trail.level) for c in [*trail.expected, *self.planned, *self.already_done]}
+            before = {place_of(c, trail.level) for c, _by in trail.left_out_before}
+            notes["expected"] = len(covered - before)
             notes["wanted"] = trail.wanted
+            if trail.left_out_before:
+                notes["left_out_before"] = {
+                    "places": sorted(list(p) for p in before),
+                    "steps": sorted({n for _c, by in trail.left_out_before for n in by}),
+                }
             if not trail.level:
                 notes["whole_dataset"] = self._whole_dataset_rows()
         if trail is not None and trail.all_excluded:

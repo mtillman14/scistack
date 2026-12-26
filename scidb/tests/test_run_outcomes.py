@@ -224,6 +224,23 @@ def test_a_run_from_before_says_not_recorded(db, monkeypatch):
     tiles = {t["tile"]: t for t in _outcomes(db, ro_step)[2]["tiles"]}
     assert not tiles[ro.EXCLUDED]["recorded"] and not tiles[ro.MISSING_DATA]["recorded"]
     assert tiles[ro.NEW]["recorded"] and tiles[ro.NEW]["count"] == 4
+    assert _outcomes(db, ro_step)[2]["total"]["text"] == (
+        "4 combos ran. This run is from before SciStack recorded what a run leaves out. "
+        "Run it again for a full total."
+    )
+
+
+def test_an_old_run_whose_results_were_deleted_still_says_how_many_ran(db, monkeypatch):
+    """The replay of 2026-12-26 read "0 combos ran" of a run that computed 2."""
+    from scidb.provenance.run_summary import RunRecorder
+
+    _seed()
+    monkeypatch.setattr(RunRecorder, "_notes", lambda self, up_to_date: {})
+    _go()
+    from scidb.store.clear_data import clear_data
+
+    clear_data(db, reason="start over")
+    assert _outcomes(db, ro_step)[2]["total"]["text"].startswith("4 combos ran.")
 
 
 def test_what_an_old_run_did_count_is_shown(db, monkeypatch):
@@ -384,7 +401,7 @@ def test_changed_inputs_code_and_both_say_whether_values_differ(db):
     _go(ro_scaled, {**inputs, "cutoff": 30}, **every)
     counts, cells, _ = _outcomes(db, ro_scaled)
     assert counts == {"changed_code/differ": 3, "changed_both/differ": 1}
-    assert cells["subject=2|trial=1"]["text"] == "signal: newer data"
+    assert cells["subject=2|trial=1"]["text"] == "RoRaw → signal: [21.0, 22.0, 23.0] → [0.0, 1.0, 2.0]"
 
 
 def test_a_parameters_values_are_compared_with_their_own(db):
@@ -452,7 +469,7 @@ def test_the_same_call_with_another_value_is_a_warning(db):
     _go(ro_random, skip_computed=False, subject=[], trial=[])
     counts, cells, _ = _outcomes(db, ro_random)
     assert counts == {DIFFER: 4}
-    assert "gave another value" in cells["subject=1|trial=1"]["text"]
+    assert "gave another value" in cells["subject=1|trial=1"]["detail"]
 
 
 def test_a_cleared_result_counts_as_new(db):
@@ -540,3 +557,172 @@ def test_an_unplaced_combination_is_said_and_logged(db, caplog):
         total = run_report(db, summary.run_id).to_dict()["outcomes"]["total"]
     assert total["unaccounted"] == 2 and total["text"].endswith("2 combos unaccounted for")
     assert "unaccounted for" in caplog.text
+
+
+# ---------------------------------------------------------------------------
+# Before and now (scidb.provenance.value_changes; user request 2026-12-26: "an
+# easy way to see before/now value(s)")
+# ---------------------------------------------------------------------------
+
+
+class RoTable(BaseVariable):
+    pass
+
+
+def ro_hr(hr):
+    return float(hr)
+
+
+def ro_walk(hr, dist):
+    return float(hr) + float(dist)
+
+
+def _table(subject, hr, dist=763.8, note="ok"):
+    import pandas as pd
+
+    RoTable.save(pd.DataFrame({"HR Post (bpm)": [hr], "Distance (m)": [dist], "note": [note]}), subject=subject, trial="1")
+
+
+def _column(name):
+    return _scifor.ColumnSelection(RoTable, [name])
+
+
+def test_a_changed_input_names_the_variable_the_column_and_the_values(db):
+    """`estimate_vo2max`, 2026-12-26: "hr_at_end_of_6MWT: newer data" said
+    neither the variable nor the column, and listed an argument whose column
+    had not changed."""
+    _table("1", 91.0)
+    _table("2", 80.0)
+    inputs = {"hr": _column("HR Post (bpm)"), "dist": _column("Distance (m)")}
+    _go(ro_walk, inputs)
+    _table("1", 130.0)
+    _go(ro_walk, inputs, skip_computed=True, subject=[], trial=[])
+    counts, cells, _ = _outcomes(db, ro_walk)
+    assert counts == {"changed_inputs/differ": 1, SKIPPED: 1}
+    cell = cells["subject=1|trial=1"]
+    assert cell["text"] == "RoTable → hr: HR Post (bpm) 91 → 130"
+    assert cell["result"] == "854.8 → 893.8" and cell["compare"] is False
+    assert "result: 854.8 → 893.8" in cell["detail"]
+
+
+def test_an_argument_whose_column_did_not_change_says_so(db):
+    _table("1", 91.0)
+    _go(ro_hr, {"hr": _column("HR Post (bpm)")})
+    _table("1", 91.0, dist=1.0)
+    _go(ro_hr, {"hr": _column("HR Post (bpm)")})
+    counts, cells, _ = _outcomes(db, ro_hr)
+    assert counts == {"changed_inputs/same": 1}
+    assert cells["subject=1|trial=1"]["text"] == "RoTable was saved again; what hr reads from it did not change"
+
+
+def test_a_rerun_with_another_value_shows_both(db, tmp_path):
+    """The `read_excel` case: the same inputs and code, the file changed."""
+    path = tmp_path / "s1.txt"
+    template = PathInput(str(tmp_path / "s{subject}.txt"), name="ro_s")
+    for value in (91, 130):
+        path.write_text(str(value))
+        _go(lambda_load, {"path": template}, skip_computed=False, subject=["1"])
+    counts, cells, _ = _outcomes(db, lambda_load)
+    assert counts == {DIFFER: 1}
+    assert cells["subject=1"]["text"] == "91 → 130" and "The same inputs and code gave another value" in cells["subject=1"]["detail"]
+
+
+def lambda_load(path):
+    return float(open(path).read())
+
+
+def test_value_changes_arrays_blanks_types_and_deleted(db):
+    from scidb.provenance.value_changes import changes_text, value_changes
+
+    class VcArr(BaseVariable):
+        pass
+
+    class VcMix(BaseVariable):
+        pass
+
+    a = VcArr.save(np.arange(1000.0), subject="1", trial="1")
+    v = np.arange(1000.0)
+    v[3], v[500], v[7] = 3.5, 502.0, np.nan
+    b = VcArr.save(v, subject="1", trial="1")
+    c = VcArr.save(np.arange(900.0), subject="1", trial="1")
+    found = value_changes(db._duck, "VcArr", [(a, b), (a, c), (a, a), (a, "gone")])
+    assert changes_text(found[(a, b)]) == "3 of 1,000 values differ, by up to 2"
+    assert changes_text(found[(a, c)]) == "1,000 values → 900 values"
+    assert found[(a, a)] == [] and changes_text(found[(a, a)]) == "stored in another form; no value differs"
+    assert found[(a, "gone")] is None and changes_text(None) == "the earlier value was deleted"
+
+    import pandas as pd
+
+    def mixed(**kw):
+        row = {"x": 1.0, "y": np.nan, "label": "a", "p": 1.0, "q": 1.0} | kw
+        return VcMix.save(pd.DataFrame({k: [w] for k, w in row.items()}), subject="1", trial="1")
+
+    base = mixed()
+    blank, many = mixed(x=np.nan, label="b"), mixed(x=2.0, y=5.0, label="b", p=0.5, q=9.0)
+    found = value_changes(db._duck, "VcMix", [(base, blank), (base, many)])
+    assert changes_text(found[(base, blank)]) == "x 1 → blank, label a → b", "a blank equals a blank"
+    assert changes_text(found[(base, many)]) == "x 1 → 2, y blank → 5, label a → b, and 2 more columns"
+
+
+def test_a_large_run_is_compared_on_the_row_clicked(db, monkeypatch):
+    from scidb.inspect import Inspector
+
+    monkeypatch.setattr(ro, "COMPARE_MAX", 1)
+    _table("1", 91.0)
+    _go(ro_hr, {"hr": _column("HR Post (bpm)")})
+    _table("1", 130.0)
+    _go(ro_hr, {"hr": _column("HR Post (bpm)")})
+    _counts, cells, _ = _outcomes(db, ro_hr)
+    cell = cells["subject=1|trial=1"]
+    assert cell["text"] == "RoTable → hr: newer data" and cell["compare"] is True
+    run = run_summaries(db._duck, "ro_hr", limit=1)[0]
+    (entry,) = Inspector(db).run_place_changes(run.run_id, {"subject": "1", "trial": "1"})["entries"]
+    assert (entry["text"], entry["result"]) == ("RoTable → hr: HR Post (bpm) 91 → 130", "91 → 130")
+
+
+PIECES: dict = {}
+
+
+def ro_pieces(signal):
+    import pandas as pd
+
+    return pd.DataFrame({"v": [PIECES.get(i, i) for i in range(len(signal))]})
+
+
+def test_a_step_that_saves_below_its_level_says_how_many(tmp_path, monkeypatch):
+    """`loadGaitRiteOneFile`, 2026-12-26: "2 new schema key combos" beside 29
+    trials. The word is the key the results are saved per, not fixed text."""
+    _scifor.set_schema([])
+    d = configure_database(tmp_path / "rb.duckdb", ["subject", "trial"])
+    for s, n in (("1", 3), ("2", 2)):
+        RoRaw.save(np.arange(float(n)), subject=s)
+    _go(ro_pieces, distribute="trial", subject=[])
+    _counts, cells, out = _outcomes(d, ro_pieces)
+    new = next(t for t in out["tiles"] if t["tile"] == ro.NEW)
+    assert (new["count"], new["saved"]) == (2, "5 trials")
+    assert {k: c["note"] for k, c in cells.items()} == {"subject=1": "3 trials", "subject=2": "2 trials"}
+    # read_excel, 2026-12-23: one of its minutes changed. The row says which.
+    monkeypatch.setitem(PIECES, 1, 9)
+    _go(ro_pieces, distribute="trial", subject=[], skip_computed=False)
+    _counts, cells, _out = _outcomes(d, ro_pieces)
+    assert cells["subject=1"]["text"] == "1 of 3 results differ: trial 2: 1 → 9"
+    monkeypatch.setitem(PIECES, 0, 7)
+    _go(ro_pieces, distribute="trial", subject=[], skip_computed=False)
+    run_id = run_summaries(d._duck, "ro_pieces")[0].run_id
+    from scidb.provenance.run_report import run_place_changes
+
+    assert _outcomes(d, ro_pieces)[1]["subject=1"]["text"] == "1 of 3 results differ: trial 1: 0 → 7"
+    (entry,) = run_place_changes(d, run_id, {"subject": "1"})["entries"]
+    assert entry["result"] == "1 of 3 results differ: trial 1: 0 → 7"
+    d.close()
+
+
+def test_the_short_count_of_a_run(db):
+    _seed()
+    _go()
+    shorts = lambda: [r.short_count() for r in run_summaries(db._duck, "ro_step")]  # noqa: E731
+    assert shorts() == ["4 computed"]
+    _go(skip_computed=True, subject=[], trial=[])
+    RoRaw.save(np.arange(3.0), subject="2", trial="1")
+    _go(skip_computed=True, subject=[], trial=[])
+    assert shorts() == ["1 computed, 3 skipped", "all skipped", "4 computed"]

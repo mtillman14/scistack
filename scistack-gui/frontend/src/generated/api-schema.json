@@ -5735,6 +5735,20 @@
           "default": 2000,
           "type": "integer"
         },
+        "location": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "outputs": {
           "anyOf": [
             {

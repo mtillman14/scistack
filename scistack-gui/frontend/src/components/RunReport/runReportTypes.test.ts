@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   attentionOf,
+  feedsOf,
   columnShapeText,
   legendText,
   shapeLines,
@@ -24,7 +25,7 @@ function summary(over: Partial<RunSummary> = {}): RunSummary {
   return {
     run_id: 'r1', group_id: null, function_name: 'f', output_types: ['Out'], started_at: null,
     duration_ms: 10, total: 4, computed: 4, up_to_date: 0, failed: 0, no_data: 0, saved_records: 4,
-    cancelled: false, stopped: false, language: 'python', verdict: 'ok', status_line: '', ...over,
+    cancelled: false, stopped: false, language: 'python', verdict: 'ok', status_line: '', short_count: '4 computed', ...over,
   }
 }
 
@@ -98,12 +99,13 @@ test('attention lists problems before notes', () => {
 
 test('a tile with parts is switched by its parts', () => {
   const tile = (name: string, parts: string[]) => ({
-    tile: name, label: name, glyph: '', tone: 'ok', meaning: '', count: 0, recorded: true,
+    tile: name, label: name, glyph: '', tone: 'ok', meaning: '', count: 0, recorded: true, saved: '',
     parts: parts.map(part => ({ part, label: part, count: 0 })),
   })
   const outcomes = {
     tiles: [tile('new', []), tile('changed_inputs', ['differ', 'same'])],
     total: { count: 0, unaccounted: 0, text: '', others: '' }, column: { keys: [], cells: {} },
+    differ: { label: '', title: '' },
   }
   assert.deepEqual(switchesOf(outcomes), ['new', 'changed_inputs/differ', 'changed_inputs/same'])
 })
@@ -201,4 +203,9 @@ test('settings at their default share a line; the rest get their own', () => {
 test('the diff is titled by its run', () => {
   assert.equal(diffTitle('2026-12-21T14:05:00Z', true), 'The Diff: Latest Run')
   assert.match(diffTitle('2026-12-21T14:05:00Z', false), /^The Diff: Run of 2026-12-2\d \d\d:05$/)
+})
+
+test('an input lists the arguments it fed', () => {
+  const card = (param: string, variable?: string) => ({ param, variable, kind: 'variable' as const, kind_label: '' })
+  assert.deepEqual(feedsOf([card('hr', 'Walk'), card('k'), card('distance', 'Walk')]), { Walk: ['hr', 'distance'] })
 })

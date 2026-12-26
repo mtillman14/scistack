@@ -29,6 +29,8 @@ interface FigureEntry {
   artifact_path: string
   artifact_exists: boolean
   stamp_ok: boolean | null
+  /** What is wrong with the file, in scidb's words; "" when nothing is. */
+  file_text: string
   /** The same figure as its other file types, in the same folder. */
   other_files?: string[]
   timestamp: string | null
@@ -165,7 +167,7 @@ function FigureCard({ fig }: { fig: FigureEntry }) {
   return (
     <div style={styles.card}>
       {!fig.artifact_exists ? (
-        <div style={styles.missing}>missing file: {fig.artifact_path}</div>
+        <div style={styles.missing}>{fig.file_text}: {fig.artifact_path}</div>
       ) : isVSCodeMode ? (
         <div style={styles.pathLine}>{fig.artifact_path}</div>
       ) : (
@@ -176,7 +178,7 @@ function FigureCard({ fig }: { fig: FigureEntry }) {
         {caption}
         {(fig.other_files ?? []).map(f => ` · ${f.split('.').pop()?.toUpperCase()}`)}
         {fig.stamp_ok === false && (
-          <span style={styles.stale}> · STALE stamp</span>
+          <span style={styles.stale}> · {fig.file_text}</span>
         )}
         {fig.stamp_ok === null && (
           <span style={styles.noStamp}> · no stamp</span>

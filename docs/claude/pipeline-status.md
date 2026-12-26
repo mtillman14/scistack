@@ -46,7 +46,7 @@ step_status(<fn>)` line names each phase).
 |---|---|---|
 | ⊘ | excluded | an exclusion governs it: global, scoped to the output, or inherited from an input |
 | ✕ | failed | the newest `_run_outcome` failure here is newer than the record here (or there is no record) |
-| ↻ | outdated | a record of this step is here, but its `function_hash` is not the current source (code changed) or an input was re-saved since (`superseded_batch`), or a function anywhere upstream was edited since it made the data this was computed from (`status._upstream_code_changed`, 2026-12-12: reads ↑ inputs changed, the detail names the function) |
+| ↻ | outdated | a record of this step is here, but its `function_hash` is not the current source (code changed) or an input was re-saved since (`changed_inputs.replaced_inputs_behind`), or a function anywhere upstream was edited since it made the data this was computed from (`status._upstream_code_changed`, 2026-12-12: reads ↑ inputs changed, the detail names the function) |
 | ✓ | present | a record of this step is here |
 | ↓ | missing input | no record, and an input has no record matching here |
 | ∅ | missing | a step that saves below its level (`distribute`) saved at the run location but not at this saved location, which the planned-locations rule expects (other data has it). Never asks for a run; exclude it if expected |
@@ -64,7 +64,7 @@ N of M record(s) made from data an edited upstream function produced: …`.
 
 **Nothing reads current while its input has a version it has not used**
 (`status._unread_inputs`, 2026-12-21). A new Parameter value upstream makes a
-second version that replaces nothing, so `superseded_batch` does not see it.
+second version that replaces nothing, so `changed_inputs.replaced_inputs_behind` does not see it.
 Compared only at the places the step's records read from, with "current" being
 what an unnamed load returns. Log: `[status] <fn>: N location(s) have a version
 of [...] it has not read`.
@@ -195,7 +195,7 @@ out: `exclusions.excluded_below_level`, asked by the run
 (`foreach_prepare._drop_excluded_rows`) and by the prediction of what a run
 would read (`query._predict_config_invocations`). They must agree or the node
 is red for ever. A `Fixed` input is left alone. Excluding or re-including a
-trial re-saves nothing, so `superseded_batch` cannot see it:
+trial re-saves nothing, so `changed_inputs.replaced_inputs_behind` cannot see it:
 `provenance/excluded_inputs.changed_by_exclusions` does, and the result reads
 ↑ inputs changed. The skip gate asks it too
 (`foreach._replaced_after_exclusion_change`): exclude, run, include, run finds
@@ -254,6 +254,23 @@ unchanged. `outdated_cleanup` lists every outdated card (unknown flags are
 never candidates) with its `delete_plan` counts and a warning on the default
 or pinned variant; the GUI deletes the ticked ones in one `delete_variant`
 call (`cleanup_outdated` handler): one tombstone, one Ctrl Z.
+
+## What changed, and what to run (2026-12-26, `provenance/changed_inputs.py`)
+
+An outdated location's detail names the variable that changed, when, and, when
+it is further upstream, the steps to run in order: "CiRaw changed at 13:34, 3
+steps before this one. Run ci_mid, then ci_far, then this step." The list
+shrinks as each is run. A new Parameter value two or more steps back counts too
+(`unread_behind`); until then only the step right after it did.
+
+## Left out by an earlier step (2026-12-26, `provenance/left_out.py`)
+
+A location an earlier step's own selection leaves out is "not selected" here
+too, but only where this step's input has no data (user decision D5): data that
+is there is still used. Which step selects what is a canvas fact (`makers` in
+`store/canvas_facts.py`), stated by the GUI for the status, Python runs and
+MATLAB runs. A script's run has no such fact and says missing input. The run's
+record and The Diff read the same rule (`notes["left_out_before"]`).
 
 ## Counts per state, and "within" (2026-12-23)
 
@@ -336,6 +353,7 @@ The data view is limited to the asking tab's key scope (`tab-scope.md`).
 | scidb | `[scidb] schema exclusions: removed N excluded combo(s) …; by scope {…}` |
 | scidb | `[findings] N saved record(s): M finding(s) {…}`, `[findings] <fn>: stored N finding(s) for run …` |
 | scidb | `[run_outcomes] run=… fn=…: new=12 …; Total: 16 combos in … ms`; `[outcomes] <fn>: stored N left-out location(s) {…}, missing input: {…}` |
+| scidb | `[left_out] <var>: …` |
 | browser | `[StepView] path through …`, `[StepView diff] tiles on: …`, `[StepView] filter: …; N of M row(s) shown` |
 | scidb | `[outdated] <var>: N of M variant(s) outdated` |
 | GUI | `[step_status] N verdict(s), F failed, in … ms (slowest …)` |

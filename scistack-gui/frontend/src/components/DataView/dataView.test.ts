@@ -267,3 +267,8 @@ test('search matches keys, values and status text, case-insensitive', () => {
 test('the state chips filter the table rows', () => {
   assert.deepEqual(filterTableRows(TROWS, ['failed']).map(r => r.location_key), ['subject=9|trial=1'])
 })
+
+test('a figure column is called Figure, not its type', () => {
+  const column = { variable: 'Figure_vo2max', label: 'Figure' } as Column
+  assert.equal(columnHeader(column, false), 'Figure')
+})

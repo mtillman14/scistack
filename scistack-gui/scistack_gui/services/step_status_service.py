@@ -36,6 +36,21 @@ def _compact(v) -> dict:
     return d
 
 
+def _outputs(data: dict) -> list:
+    """The variables a function node's verdict is about. A Python ``plot_``
+    step always records its figure, whether or not the figure's box is drawn:
+    removing the box from the canvas also takes it off the node's outputs
+    (``graph_builder.filter_hidden``), and until 2026-12-26 such a plot was
+    never judged and stayed red."""
+    named = data.get("output_classes") or data.get("output_types")
+    if named:
+        return list(named)
+    from scistack_gui.services.execution_service import implicit_figure_of
+
+    figure = implicit_figure_of(data.get("label") or "", data.get("pathOutputNames"))
+    return [figure] if figure else []
+
+
 def _question(data: dict, sites) -> dict:
     """What a canvas node's verdict is asked with, as plain data. It travels on
     the node (``data.judged_as``) and the step view sends it back, so the view
@@ -46,7 +61,7 @@ def _question(data: dict, sites) -> dict:
     # output_types are HANDLE names, which for MATLAB are signature params
     # scidb never stored. A node built without it (a manual node that never
     # ran) has Python-style handles.
-    outputs = list(data.get("output_classes") or data["output_types"])
+    outputs = _outputs(data)
     return {
         "function_name": fn_name,
         "outputs": outputs,
@@ -92,7 +107,12 @@ def attach_step_verdicts(
     t0 = time.perf_counter()
     fn_nodes = [
         n for n in nodes
-        if n.get("type") == "functionNode" and (n.get("data") or {}).get("output_types")
+        if n.get("type") == "functionNode" and _outputs(n.get("data") or {})
+    ]
+    judged_ids = {n["id"] for n in fn_nodes}
+    unjudged = [
+        str((n.get("data") or {}).get("label")) for n in nodes
+        if n.get("type") == "functionNode" and n["id"] not in judged_ids
     ]
     registry = _status_registry(db, {n["data"].get("label") for n in fn_nodes if n["data"].get("label")})
     # Each node is judged inside the key scope of the tab it sits on
@@ -112,9 +132,9 @@ def attach_step_verdicts(
         try:
             question = _question(data, call_ids[node["id"]])
             data["judged_as"] = question
-            if question["outputs"] != list(data["output_types"]):
+            if question["outputs"] != list(data.get("output_types") or []):
                 logger.debug("[step_status] %s (%s): handles %s -> classes %s",
-                             node["id"], fn_name, data["output_types"], question["outputs"])
+                             node["id"], fn_name, data.get("output_types"), question["outputs"])
             with key_scope_service.node_scope(db, node["id"], stated_scopes, facts):
                 v = _judge(db, question, registry)
                 # A row is one call site. Most nodes have one, already judged.
@@ -146,8 +166,8 @@ def attach_step_verdicts(
         if dt > slowest[0]:
             slowest = (dt, str(fn_name))
     logger.info(
-        "[step_status] %d verdict(s), %d failed, in %.1f ms (slowest %s %.1f ms)",
-        done, failed, (time.perf_counter() - t0) * 1000, slowest[1], slowest[0] * 1000,
+        "[step_status] %d verdict(s), %d failed, %d not judged (no output)%s, in %.1f ms (slowest %s %.1f ms)",
+        done, failed, len(unjudged), f": {', '.join(sorted(unjudged))}" if unjudged else "", (time.perf_counter() - t0) * 1000, slowest[1], slowest[0] * 1000,
     )
 
 

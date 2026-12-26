@@ -170,7 +170,8 @@ Every endpoint artifact gets an embedded JSON provenance blob
 (`scidb/artifact_stamp.py`; `read_artifact_stamp` / `stamp_artifact` exported):
 the artifact's own `record_id`, producing `function`, consumed input
 record_ids per param (`inputs`), the row's `schema` combo, `database` name,
-and `timestamp`. **Drafts embed the full blob with `draft: true` in place of
+and `timestamp`. `picture` is what is drawn, to tell
+whether a redraw changed it ([run-report.md](run-report.md)). **Drafts embed the full blob with `draft: true` in place of
 the record_id** — a draft figure on disk is fully traceable to its exact
 input records. `stat_` PDF reports (the `report_path` artifact) are stamped
 identically; `stat_` drafts resolve PathOutput to None, so they have no
@@ -269,7 +270,8 @@ scidb.for_each(@plot_timeseries, ...
 collects every endpoint record into a self-contained HTML
 report folder — figures grouped by function with variant-labeled captions,
 per-test-family stats tables, `stats.csv`, `manifest.json`, and verified
-provenance stamps (an overwritten artifact is flagged STALE). Drafts never
+provenance stamps (an overwritten artifact is flagged STALE; `provenance/figure_files.py` is the one
+check). Drafts never
 appear (no records). See the report row in
 [observability-api-design.md](observability-api-design.md).
 

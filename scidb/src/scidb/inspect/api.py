@@ -1676,6 +1676,13 @@ class Inspector:
 
         return run_report(self._db, run_id)
 
+    def run_place_changes(self, run_id: str, location: "dict[str, str]") -> dict:
+        """What one run saved at one combination, before and now
+        (``scidb.provenance.run_outcomes.place_changes``)."""
+        from scidb.provenance.run_report import run_place_changes
+
+        return run_place_changes(self._db, run_id, location)
+
     def run_report_data(self, run_id: str, *, status: "str | None" = None, limit: int = 2000):
         """What the run's records hold, per variable and per combination:
         shapes, sizes, NaN and other suspect cells

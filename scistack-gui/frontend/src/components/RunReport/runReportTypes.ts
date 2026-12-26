@@ -30,6 +30,8 @@ export interface RunSummary {
   verdict_glyph?: string
   verdict_label?: string
   status_line: string
+  /** What a list of runs says of it: "3 computed, 9 skipped" (scidb `RunSummary.short_count`). */
+  short_count: string
   /** Why it ended early or failed, in words; "" otherwise. */
   ending?: string
 }
@@ -108,6 +110,8 @@ export interface RunVariant {
 
 export interface OutputCard {
   variable: string
+  /** Its name on screen: "Figure" for a figure. */
+  label: string
   records: number
   locations: number
   new_records: number
@@ -149,6 +153,8 @@ export interface OutcomeTile {
   tone: string
   meaning: string
   count: number
+  /** Results saved below the level the step runs at: "29 trials"; "" otherwise. */
+  saved: string
   /** False: the run is from before this was stored, so 0 means "unknown". */
   recorded: boolean
   parts: { part: string; label: string; count: number }[]
@@ -166,6 +172,15 @@ export interface RunOutcomes {
     others: string
   }
   column: OutcomeColumn
+  /** The button that keeps only the rows whose result differs from before. */
+  differ: { label: string; title: string }
+}
+
+/** The arguments each input variable fed in the run, in the function's order. */
+export function feedsOf(inputs: InputCard[]): Record<string, string[]> {
+  const out: Record<string, string[]> = {}
+  for (const c of inputs) if (c.variable) (out[c.variable] ??= []).push(c.param)
+  return out
 }
 
 /** What a cell's `outcomes` hold: `changed_inputs/differ`, or `excluded`. */

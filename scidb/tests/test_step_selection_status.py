@@ -183,3 +183,127 @@ def test_no_selection_and_an_empty_one_change_nothing(db):
     assert _status(db, ss_split_a, {"include": [], "exclude_levels": {}}).to_dict() == plain
     with key_scope.within({"subject": ["P3"]}):
         assert _status(db, ss_split_a).not_selected == 0
+
+
+# ---------------------------------------------------------------------------
+# A step follows what the steps before it leave out (user decision D5,
+# 2026-12-26): only where its input has no data. The canvas states the
+# selections (canvas_facts "makers"); estimate_vo2max left out minutes 1-5 and
+# plot_vo2max called all of them missing.
+# ---------------------------------------------------------------------------
+
+
+class SsMid(BaseVariable):
+    pass
+
+
+class SsOut(BaseVariable):
+    pass
+
+
+def ss_mid(x):
+    return x * 2
+
+
+def ss_out(m):
+    return m + 1
+
+
+NO_P5 = {"include": [], "exclude_levels": {"subject": ["P5"]}}
+
+
+def _makers(first=None, *, mid=None):
+    """SsFilt -> ss_split_a -> SsSeg... stood in by: ss_mid -> SsMid -> ss_out."""
+    return {"makers": {
+        "SsMid": [{"step": "ss_mid", "locations": first, "inputs": ["SsFilt"]}],
+        "SsOut": [{"step": "ss_out", "locations": mid, "inputs": ["SsMid"]}],
+    }}
+
+
+def _mid(sel=None):
+    for_each(ss_mid, {"x": SsFilt}, [SsMid], subject=[], task=[], trial=[], locations=sel)
+
+
+def _out():
+    for_each(ss_out, {"m": SsMid}, [SsOut], subject=[], task=[], trial=[])
+
+
+def _out_status(db, fn=ss_out, out=SsOut):
+    return st.step_status(db, fn, [out], fn_registry={fn.__name__: fn}, level=["subject", "task", "trial"])
+
+
+def _diff(db, fn="ss_out"):
+    from scidb.provenance.run_report import run_report
+
+    report = run_report(db, run_summaries(db._duck, fn)[0].run_id)
+    outcomes = report.outcomes
+    return {t["tile"]: t["count"] for t in outcomes["tiles"] if t["count"]}, outcomes["total"]
+
+
+def test_what_the_step_before_leaves_out_is_not_selected(db, caplog):
+    from scidb import within_canvas_facts
+
+    _mid(NO_P5)
+    with within_canvas_facts(_makers(NO_P5)):
+        _out()
+        v = _out_status(db)
+    assert not v.needs_running and (v.present, v.counted, v.not_selected) == (3, 3, 2), v.status_line()
+    assert "2 not selected: ss_mid leaves them out" in v.notes
+    tiles, total = _diff(db)
+    assert tiles == {"new": 3}, "the run's own record says the same"
+    assert total["others"] == "2 others weren't part of this run: 2 not selected (left out by ss_mid)"
+    # Lifted: no run is needed for the places to be missing again.
+    with within_canvas_facts(_makers(None)):
+        v = _out_status(db)
+    assert v.word == st.NOT_COMPLETE and v.not_selected == 0 and v.state_counts["missing_input"] == 2
+
+
+def test_two_steps_back_counts_too(db):
+    from scidb import within_canvas_facts
+
+    class SsLast(BaseVariable):
+        pass
+
+    def ss_last(m):
+        return m
+
+    _mid(NO_P5)
+    with within_canvas_facts(_makers(NO_P5)):
+        _out()
+        for_each(ss_last, {"m": SsOut}, [SsLast], subject=[], task=[], trial=[])
+        v = _out_status(db, ss_last, SsLast)
+    assert not v.needs_running and v.not_selected == 2, v.status_line()
+    assert v.notes == ["2 not selected: ss_mid leaves them out"]
+
+
+def test_where_the_input_has_data_the_step_still_runs(db):
+    """The guard on D5: P5 was computed before the step above left it out."""
+    from scidb import within_canvas_facts
+
+    _mid()
+    with within_canvas_facts(_makers(NO_P5)):
+        v = _out_status(db)
+        assert v.not_selected == 0 and v.counted == 5, v.status_line()
+        _out()
+        v = _out_status(db)
+    assert v.present == 5 and not v.needs_running
+    assert _diff(db)[0] == {"new": 5}
+
+
+def test_left_out_only_when_every_maker_leaves_it_out():
+    from scidb import within_canvas_facts
+    from scidb.provenance.left_out import left_out_by
+
+    p5, p3 = {"subject": "P5", "trial": "1"}, {"subject": "P3", "trial": "1"}
+    two = {"makers": {"V": [
+        {"step": "a", "locations": only("P3"), "inputs": []},
+        {"step": "b", "locations": only("P5"), "inputs": []},
+    ]}}
+    with within_canvas_facts(two):
+        assert left_out_by("V", p3) == left_out_by("V", p5) == ()
+        assert left_out_by("V", {"subject": "P9"}) == ("a", "b")
+    two["makers"]["V"].pop()
+    with within_canvas_facts(two):
+        assert left_out_by("V", p5) == ("a",) and left_out_by("V", p3) == ()
+        assert left_out_by("Other", p5) == ()
+    assert left_out_by("V", p5) == (), "a script states nothing"

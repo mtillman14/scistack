@@ -8,6 +8,7 @@ import json
 import scifor as _scifor
 import time
 from pathlib import Path as _Path
+from scidb.run.pictures import note_picture
 from scidb.model.across_variants import AcrossVariants
 from scidb.model.exceptions import DatabaseNotConfiguredError
 from scidb.model.input_spec import is_loadable
@@ -968,13 +969,14 @@ def _get_loadable_class_from_spec(spec: Any) -> Any:
     return variable_type(spec)
 
 
-def save_figure(figure: Any, path: Any, *more: Any) -> None:
+def save_figure(figure: Any, path: Any, *more: Any, note: bool = False) -> None:
     """Write the figure a ``plot_`` function returned, as every run does, to
     *path* and to each of *more* (its other file types).
 
     The output folder is a project setting ([outputs] folder) and a template
     may name sub-folders per key, so the folder may not exist yet. Creating it
-    is the endpoint's job, not the user's."""
+    is the endpoint's job, not the user's. *note*: a run's save, whose picture
+    is compared with the one before it (``scidb.run.pictures``)."""
     parent = _Path(str(path)).parent
     if not parent.exists():
         parent.mkdir(parents=True, exist_ok=True)
@@ -986,9 +988,13 @@ def save_figure(figure: Any, path: Any, *more: Any) -> None:
                 (figure.write_html if html else figure.write_image)(str(target))
             except ValueError as e:  # plotly names the types it can write
                 raise ValueError(f"Could not save the plotly figure as {target}: {e}") from e
+        if note:
+            note_picture(path, *more)
         return
     for target in (path, *more):
         figure.savefig(str(target))
+    if note:
+        note_picture(path, *more, figure=figure)
     if more:
         Log.debug(f"[plot] saved {path} and {', '.join(str(m) for m in more)}")
     try:
@@ -1076,13 +1082,15 @@ def _make_plot_wrapper(
         if isinstance(result, (str, _Path)):
             if preview is not None:
                 preview.take(_Path(result))
-            elif len(files(path)) > 1:
+                return str(result)
+            if len(files(path)) > 1:
                 # Only the figure itself can be written as another type.
                 raise ValueError(
                     f"Plotting function '{getattr(fn, '__name__', 'plot_fn')}' saves its own "
                     f"file, so SciStack cannot save it as {', '.join(output.formats)}. Return "
                     f"the figure instead of a path, or choose one file type."
                 )
+            note_picture(result)
             return str(result)
         # Treat as a matplotlib Figure (duck-typed: has savefig).
         if hasattr(result, "savefig"):
@@ -1098,14 +1106,14 @@ def _make_plot_wrapper(
                     f"returned a Figure but no path was resolved for input "
                     f"'{path_param}'."
                 )
-            save_figure(result, *files(path))
+            save_figure(result, *files(path), note=True)
             return str(path)
         # A plotly figure (duck-typed). The hooks are matplotlib only.
         if hasattr(result, "to_plotly_json"):
             if preview is not None:
                 preview.take(result)
                 return str(path)
-            save_figure(result, *files(path))
+            save_figure(result, *files(path), note=True)
             return str(path)
         raise UserTypeError(
             f"Plotting function '{getattr(fn, '__name__', 'plot_fn')}' must return "

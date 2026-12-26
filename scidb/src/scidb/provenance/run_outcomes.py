@@ -26,10 +26,11 @@ from __future__ import annotations
 
 import time
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
 from scidb.model.log import Log
+from scidb.model.roles import function_role
 from scidb.provenance import outcomes as stored
 from scidb.provenance.outcomes import ERROR_LABELS
 
@@ -51,6 +52,8 @@ CHANGED_BOTH = "changed_both"
 SKIPPED = "skipped"
 SAME = "same"
 DIFFER = "differ"
+#: A redrawn figure whose picture cannot be compared (``scidb.run.pictures``).
+UNSURE = "unsure"
 
 _VALUES = ((DIFFER, "values differ"), (SAME, "values same"))
 
@@ -90,11 +93,43 @@ TILES = (
     Tile(NOT_KEPT, "Ran without saving", "·", "neutral",
          "It ran, and was never going to save: a draft run, or a step with no output."),
 )
+_PICTURES = ((DIFFER, "picture changed"), (SAME, "same picture"), (UNSURE, "picture not compared"))
+#: The same tiles in a ``plot_`` step's words. Its stored value is a file name,
+#: which says nothing about the picture, so its parts are about the picture.
+_PLOT_WORDS = {
+    NEW: dict(label="Drawn for the first time",
+              meaning="First time this step drew a figure at this schema key combination."),
+    MATCHES: dict(label="Already drawn", meaning="There already was a figure from the same inputs and code.",
+                  parts=((SKIPPED, "skipped"), (SAME, "redrawn, same picture"),
+                         (DIFFER, "⚠ redrawn, picture changed"), (UNSURE, "redrawn, picture not compared"))),
+    CHANGED_INPUTS: dict(label="Redrawn: new data", parts=_PICTURES,
+                         meaning="There was a figure already, drawn from other inputs: data, parameters, filters or run settings."),
+    CHANGED_CODE: dict(label="Redrawn: new code", parts=_PICTURES,
+                       meaning="There was a figure already, drawn by an earlier version of this function."),
+    CHANGED_BOTH: dict(label="Redrawn: new data and code", parts=_PICTURES,
+                       meaning="There was a figure already, drawn from other inputs by an earlier version of this function."),
+    ERROR: dict(meaning="The run tried, but no figure was saved."),
+}
+PLOT_TILES = tuple(replace(t, **_PLOT_WORDS.get(t.tile, {})) for t in TILES)
+
+
+def tiles_of(function_name: str) -> "tuple[Tile, ...]":
+    """The tiles in the words of this kind of step."""
+    return PLOT_TILES if function_role(function_name) == "plot" else TILES
+
+
+#: The button that keeps only the results that are not what was there before.
+VALUES_DIFFER = {"label": "Values differ",
+                 "title": "Show only the results whose values differ from what was there before"}
+PICTURE_DIFFERS = {"label": "Picture changed", "title": "Show only the figures that look different from the ones before"}
+
+
 #: Shown only when it has something: no ordinary run does.
 _ONLY_WHEN_USED = (NOT_KEPT,)
 #: Not shown at 0: "⚠ 0" would read as a warning.
-_PART_ONLY_WHEN_USED = ((MATCHES, DIFFER),)
-_BY_TILE = {t.tile: t for t in TILES}
+_PART_ONLY_WHEN_USED = (
+    (MATCHES, DIFFER), *((t, UNSURE) for t in (MATCHES, CHANGED_INPUTS, CHANGED_CODE, CHANGED_BOTH)),
+)
 
 #: The first that fits wins, for one call with several outputs and for one
 #: location with several calls.
@@ -103,22 +138,33 @@ _FIRST = {t: i for i, t in enumerate((
 ))}
 
 
+#: The tiles of a call that saved something.
+_SAVED = (NEW, MATCHES, CHANGED_INPUTS, CHANGED_CODE, CHANGED_BOTH)
+
+
 @dataclass(frozen=True)
 class Entry:
-    """One combination's place: a tile, its part ("" when it has none), why."""
+    """One combination's place: a tile, its part ("" when it has none), why.
+    ``result``: this step's own result before and now, when it differs."""
 
     tile: str
     part: str = ""
     text: str = ""
+    result: str = ""
+    #: Results the call saved, when it saves below the level it runs at.
+    saved: int = field(default=1, compare=False)
+    #: The input variables that changed.
+    changed: tuple[str, ...] = ()
+    #: More of the reason, for the hover and the clicked row.
+    more: str = ""
 
     @property
     def key(self) -> str:
         """What the GUI's switches filter by."""
         return f"{self.tile}/{self.part}" if self.part else self.tile
 
-    @property
-    def label(self) -> str:
-        t = _BY_TILE[self.tile]
+    def label(self, tiles: "tuple[Tile, ...]") -> str:
+        t = next(t for t in tiles if t.tile == self.tile)
         part = dict(t.parts).get(self.part)
         return f"{t.label} · {part}" if part else t.label
 
@@ -135,16 +181,11 @@ def run_outcomes(db: "DatabaseManager", summary: "RunSummary", graph) -> dict:
     ``outcomes`` are the :attr:`Entry.key` of all its entries.
     """
     from scidb.provenance.data_view import location_key
-    from scidb.provenance.query import iteration_levels_batch
     from scidb.provenance.run_coverage import place_of
 
     t0 = time.perf_counter()
     order = list(db.dataset_schema_keys)
-    level = summary.notes.get("level")
-    if level is None:
-        levels = iteration_levels_batch(db._duck, list(graph.outputs))
-        level = next(iter(levels.values()), order)
-    level = [k for k in order if k in level]
+    level = _level_of(db, summary, graph)
     #: The run stored what it was expected to cover, so the tiles must add up.
     complete = summary.notes.get("expected") is not None
 
@@ -158,6 +199,10 @@ def run_outcomes(db: "DatabaseManager", summary: "RunSummary", graph) -> dict:
     all_excluded = {
         place_of(e["location"], level): e["count"] for e in summary.notes.get("all_excluded") or []
     }
+    #: Places with no input data because an earlier step leaves them out: not
+    #: part of the run, whether or not its loop looked there (``left_out``).
+    left_out_before = {tuple(p) for p in (summary.notes.get("left_out_before") or {}).get("places") or ()}
+    n_looked = 0
     n_never_started = 0
     not_saved: dict[tuple, dict[str, list[str]]] = {}
     for outcome, blame, reason, location, variables in rows:
@@ -172,6 +217,8 @@ def run_outcomes(db: "DatabaseManager", summary: "RunSummary", graph) -> dict:
             n = all_excluded[place]
             what = "the 1 result" if n == 1 else f"all {n} results"
             add(location, Entry(EXCLUDED, "", f"{what} it would use here {'is' if n == 1 else 'are'} excluded"))
+        elif outcome == stored.NO_DATA and place in left_out_before:
+            n_looked += 1
         elif outcome == stored.NO_DATA:
             add(location, Entry(MISSING_DATA, "", reason or "No input data here."))
         elif outcome == stored.MISSING_INPUT:
@@ -194,18 +241,25 @@ def run_outcomes(db: "DatabaseManager", summary: "RunSummary", graph) -> dict:
     if not complete:
         _fill_from_counts(summary, entries, n_never_started)
     counts = Counter((e.tile, e.part) for es in entries.values() for e in es)
-    total = _total(db, summary, graph, entries, level, n_never_started, complete)
+    total = _total(db, summary, graph, entries, level, n_never_started - n_looked, complete)
+
+    words = tiles_of(summary.function_name)
+    below = _saved_below(graph, order, level)
 
     placed = {p: es for p, es in entries.items() if any(p)}
     keys = [k for i, k in enumerate(level) if any(p[i] for p in placed)]
     cells = {
         location_key({k: v for k, v in zip(level, place, strict=True) if v}, keys):
-            _cell(es, left_out_rows.get(place, []))
+            _cell(es, left_out_rows.get(place, []), words, below)
         for place, es in placed.items()
     }
     out = {
-        "tiles": _tiles(counts, bool(summary.notes.get("left_out_recorded"))),
+        "tiles": _tiles(
+            counts, bool(summary.notes.get("left_out_recorded")), words,
+            {t.tile: _saved_text([e for es in entries.values() for e in es if e.tile == t.tile], below) for t in words},
+        ),
         "total": total,
+        "differ": dict(PICTURE_DIFFERS if words is PLOT_TILES else VALUES_DIFFER),
         "column": {"variable": "This run", "keys": keys, "resolved": True, "cells": cells},
         "locations": sorted(cells),
     }
@@ -217,15 +271,37 @@ def run_outcomes(db: "DatabaseManager", summary: "RunSummary", graph) -> dict:
     return out
 
 
-def _tiles(counts: Counter, recorded: bool) -> list[dict]:
+def _saved_below(graph, order: list[str], level: list[str]) -> list[str]:
+    """The keys the results are saved per, below the ones the step runs per."""
+    kept = {
+        k for saved in graph.outputs.values() for _t, rid in saved
+        for k, v in graph.locations.get(rid, {}).items() if v is not None
+    }
+    return [k for k in order if k in kept and k not in level]
+
+
+def _saved_text(entries: "list[Entry]", below: list[str]) -> str:
+    """``29 trials``: how many results the calls saved, named by the key they
+    are saved per; "" for a step that saves one per call."""
+    from scidb.provenance.status import _plural
+
+    n = sum(e.saved for e in entries if e.tile in _SAVED and e.part != SKIPPED)
+    if not below or not n:
+        return ""
+    if len(below) == 1:
+        return f"{n} {below[0] if n == 1 else _plural(below[0])}"
+    return f"{_n(n, 'result')}, per {', '.join(below[:-1])} and {below[-1]}"
+
+
+def _tiles(counts: Counter, recorded: bool, tiles: "tuple[Tile, ...]", saved: "dict[str, str]") -> list[dict]:
     out = []
-    for t in TILES:
+    for t in tiles:
         n = sum(c for (tile, _part), c in counts.items() if tile == t.tile)
         if not n and t.tile in _ONLY_WHEN_USED:
             continue
         out.append({
             "tile": t.tile, "label": t.label, "glyph": t.glyph, "tone": t.tone, "meaning": t.meaning,
-            "count": n,
+            "count": n, "saved": saved.get(t.tile, ""),
             "recorded": recorded or n > 0 or t.tile not in (MISSING_DATA, EXCLUDED),
             "parts": [
                 {"part": part, "label": label, "count": counts[(t.tile, part)]}
@@ -241,9 +317,36 @@ def _tiles(counts: Counter, recorded: bool) -> list[dict]:
 # ---------------------------------------------------------------------------
 
 
-def _saved(db, summary, graph, level: list[str], not_saved: dict):
+def place_changes(db: "DatabaseManager", summary: "RunSummary", graph, location: dict) -> dict:
+    """``{"entries": [{label, text, result}]}``: what the run saved at one
+    combination and what was there before, however many the run compared.
+    For the row clicked in a run too large to compare up front."""
+    from scidb.provenance.run_coverage import place_of
+
+    level = _level_of(db, summary, graph)
+    place = place_of(location, level)
+    return {"entries": [
+        {"label": e.label(tiles_of(summary.function_name)), "text": e.text, "result": e.result}
+        for _p, e in _saved(db, summary, graph, level, {}, only=place)
+    ]}
+
+
+def _level_of(db, summary, graph) -> list[str]:
+    """The keys the step ran per, in the dataset's order."""
+    from scidb.provenance.query import iteration_levels_batch
+
+    order = list(db.dataset_schema_keys)
+    level = summary.notes.get("level")
+    if level is None:
+        levels = iteration_levels_batch(db._duck, list(graph.outputs))
+        level = next(iter(levels.values()), order)
+    return [k for k in order if k in level]
+
+
+def _saved(db, summary, graph, level: list[str], not_saved: dict, only: "tuple | None" = None):
     """``(place, entry)`` per call that computed a value. A call that read
-    files covers every file, so it is one entry per place."""
+    files covers every file, so it is one entry per place. *only*: one place,
+    its values compared whatever the run's size."""
     from scidb.provenance.query import earlier_results, input_changes
     from scidb.provenance.run_coverage import place_of
     from scidb.provenance.run_summary import run_local_start
@@ -260,7 +363,9 @@ def _saved(db, summary, graph, level: list[str], not_saved: dict):
     calls: dict[tuple, list[tuple[str, str]]] = {}
     for inv, saved in graph.outputs.items():
         for out_type, rid in saved:
-            calls.setdefault((inv, place_of(graph.locations.get(rid, {}), level)), []).append((out_type, rid))
+            place = place_of(graph.locations.get(rid, {}), level)
+            if only is None or place == only:
+                calls.setdefault((inv, place), []).append((out_type, rid))
     start = run_local_start(summary)
     earlier = {} if start is None else earlier_results(
         db._duck, summary.function_name,
@@ -270,24 +375,138 @@ def _saved(db, summary, graph, level: list[str], not_saved: dict):
         (inv, was["invocation_id"]) for (inv, _p), found in earlier.items() for was in found
         if not (was["same_inputs"] and was["same_options"])
     ])
+    pictures = None
+    if start is not None and function_role(summary.function_name) == "plot":
+        from scidb.run.pictures import pictures_changed
+
+        pictures = pictures_changed(
+            db._duck, [p for found in earlier.values() for f in found for p in f["pairs"]], start.isoformat()
+        )
+    compared = _values_compared(db._duck, earlier, changes, COMPARE_MAX if only is None else None)
+    below = _saved_below(graph, list(db.dataset_schema_keys), level)
+    at = {
+        rid: ", ".join(f"{k} {loc[k]}" for k in below if loc.get(k) is not None)
+        for rid, loc in graph.locations.items()
+    } if below else {}
     for (inv, place), outs in calls.items():
         types = {t for t, _rid in outs}
         if dropped.get(place) and expected - types:
             dropped[place] -= 1
             yield place, Entry(ERROR, "user_value", texts[place])
         else:
-            yield place, _compared(inv, types, earlier.get((inv, place), []), changes)
+            n_saved = max(Counter(t for t, _rid in outs).values())
+            entry = _compared(inv, types, earlier.get((inv, place), []), changes, compared, pictures, at, only is not None)
+            yield place, replace(entry, saved=n_saved)
     for place, n in dropped.items():
         for _ in range(n):
             yield place, Entry(ERROR, "user_value", texts[place])
 
 
-def _compared(inv: str, types: set, found: list[dict], changes: dict) -> Entry:
+#: A run comparing more results than this shows before and now only for the
+#: row that is clicked (:func:`place_changes`).
+COMPARE_MAX = 200
+NEWER = "newer data"
+
+
+def _values_compared(duck, earlier: dict, changes: dict, limit: "int | None" = COMPARE_MAX) -> dict:
+    """``{(earlier record, new record): what differs}`` of every changed input
+    and of every result that differs; {} when there are more than *limit*."""
+    from scidb.provenance.value_changes import value_changes
+
+    by_type: dict[str, dict] = {}
+    for found in changes.values():
+        for c in found:
+            for pair in c.pairs:
+                by_type.setdefault(c.variable, {})[pair] = None
+    for found in earlier.values():
+        for f in found:
+            if not f["same_values"]:
+                for pair in f["pairs"]:
+                    by_type.setdefault(f["type"], {})[pair] = None
+    n = sum(len(p) for p in by_type.values())
+    if limit is not None and n > limit:
+        Log.info(f"[changes] {n} results to compare, more than {limit}: before and now only on the row clicked")
+        return {}
+    out: dict = {}
+    for variable, pairs in by_type.items():
+        out.update(value_changes(duck, variable, list(pairs)))
+    return out
+
+
+def _input_texts(found: list, compared: dict) -> "tuple[list[str], tuple[str, ...]]":
+    """What changed in a call's inputs, one text per change, and the variables
+    that did; the arguments
+    fed by one variable are said together, and one whose columns did not
+    change is not listed."""
+    from scidb.provenance.value_changes import changes_text, of_columns
+
+    texts = [c.text for c in found if c.text]
+    by_variable: dict[tuple, list[str]] = {}
+    unchanged: dict[str, list[str]] = {}
+    for c in found:
+        if c.text:
+            continue
+        if not c.pairs or any(p not in compared for p in c.pairs):
+            by_variable.setdefault((c.variable, NEWER), []).append(c.param)
+            continue
+        differ = [of_columns(compared[p], c.selector) for p in c.pairs]
+        if all(d == [] and compared[p] for d, p in zip(differ, c.pairs, strict=True)):
+            unchanged.setdefault(c.variable, []).append(c.param)
+            continue
+        real = [d for d in differ if d or d is None]
+        if len(c.pairs) == 1:
+            said = changes_text(differ[0])
+        elif len(real) == 1:
+            said = f"1 of {len(c.pairs)} results differs: {changes_text(real[0])}"
+        else:
+            said = f"{len(real)} of {len(c.pairs)} results differ"
+        by_variable.setdefault((c.variable, said), []).append(c.param)
+    changed = tuple(dict.fromkeys(v for v in (*(c.variable for c in found if c.text), *(v for v, _s in by_variable)) if v))
+    for (variable, said), params in by_variable.items():
+        texts.append(f"{variable} → {', '.join(params)}: {said}")
+    if not texts:
+        texts = [
+            f"{variable} was saved again; what {', '.join(params)} read{'s' if len(params) == 1 else ''} from it did not change"
+            for variable, params in unchanged.items()
+        ]
+    return texts, changed
+
+
+def _result_text(found: list[dict], compared: dict, at: "dict[str, str]", every: bool) -> str:
+    """This step's result before and now: ``91 → 130``; "" when nothing
+    differs or it was not compared. *at*: where a result is saved below the
+    step's level (``minute 6``), per record. *every*: list them all."""
+    from scidb.provenance.value_changes import changes_text
+
+    said = []
+    for f in found:
+        if f["same_values"] or any(p not in compared for p in f["pairs"]):
+            continue
+        differ = [(at.get(p[1], ""), compared[p]) for p in f["pairs"] if compared[p] or compared[p] is None]
+        if len(f["pairs"]) == 1:
+            text = changes_text(compared[f["pairs"][0]])
+        elif not differ:
+            text = "a different number of results"
+        else:
+            text = f"{len(differ)} of {len(f['pairs'])} results differ"
+            if len(differ) == 1 or every:
+                text += ": " + "; ".join(f"{place}: {changes_text(d)}" if place else changes_text(d) for place, d in differ)
+        said.append(f"{f['type']}: {text}" if len(found) > 1 else text)
+    return "; ".join(said)
+
+
+def _compared(inv: str, types: set, found: list[dict], changes: dict, compared: "dict | None" = None,
+              pictures: "dict | None" = None, at: "dict | None" = None, every: bool = False) -> Entry:
     """One call against what was there: *found* has an entry per output that
-    had a result. An output with none makes the call new."""
+    had a result. An output with none makes the call new. *pictures*: for a
+    ``plot_`` step, what decides the part (``pictures_changed``)."""
     if types - {f["type"] for f in found}:
         return Entry(NEW)
-    part = SAME if all(f["same_values"] for f in found) else DIFFER
+    if pictures is None:
+        part = SAME if all(f["same_values"] for f in found) else DIFFER
+    else:
+        seen = {pictures.get(p) for f in found for p in f["pairs"]} or {None}
+        part = DIFFER if True in seen else UNSURE if None in seen else SAME
     tiles = {
         (CHANGED_BOTH if not f["same_code"] else CHANGED_INPUTS)
         if not (f["same_inputs"] and f["same_options"])
@@ -295,14 +514,18 @@ def _compared(inv: str, types: set, found: list[dict], changes: dict) -> Entry:
         for f in found
     }
     tile = min(tiles, key=_FIRST.__getitem__)
+    result = _result_text(found, compared or {}, at or {}, every)
     if tile == MATCHES:
-        text = "" if part == SAME else (
+        why = "" if part != DIFFER else (
+            "The same inputs and code drew another picture: something random, a file it reads, or the "
+            "drawing library changed." if pictures is not None else
             "The same inputs and code gave another value: something random, or a file it reads, changed."
         )
-        return Entry(tile, part, text)
+        return Entry(tile, part, result or why, result, more=why if result else "")
     if tile == CHANGED_CODE:
-        return Entry(tile, part)
-    return Entry(tile, part, "; ".join(changes[(inv, tiles[tile]["invocation_id"])]))
+        return Entry(tile, part, result, result)
+    texts, changed = _input_texts(changes[(inv, tiles[tile]["invocation_id"])], compared or {})
+    return Entry(tile, part, "; ".join(texts), result, changed=changed)
 
 
 # ---------------------------------------------------------------------------
@@ -317,9 +540,12 @@ def _total(db, summary, graph, entries: dict, level: list[str], n_never_started:
     part of the run, outside the total ("" when there are none)."""
     n = sum(len(es) for es in entries.values())
     if not complete:
+        # Results deleted since have no entry; the run counted them itself.
+        ran = max(n, summary.computed + summary.up_to_date + summary.failed + summary.no_data)
         return {
             "count": None, "combos": None, "repeats": 0, "unaccounted": 0, "others": "",
-            "text": "Total: not recorded for this run",
+            "text": f"{_combos(ran)} ran. This run is from before SciStack recorded what a run leaves out. "
+                    f"Run it again for a full total.",
         }
     from scidb.provenance.query import any_output_deleted
 
@@ -381,8 +607,11 @@ def _others(db, summary, covered: set) -> str:
     n = sum(counts.values())
     if not n:
         return ""
+    steps = (summary.notes.get("left_out_before") or {}).get("steps") or []
     why = [f"{counts[k]} {words}" for k, words in (("not_selected", "not selected"), ("added_since", "added since")) if counts[k]]
-    return f"{n} other{' wasn' if n == 1 else 's weren'}'t part of this run: {', '.join(why)}"
+    return f"{n} other{' wasn' if n == 1 else 's weren'}'t part of this run: {', '.join(why)}" + (
+        f" (left out by {' and '.join(steps)})" if steps else ""
+    )
 
 
 def _fill_from_counts(summary: "RunSummary", entries: dict, n_never_started: int) -> None:
@@ -407,20 +636,26 @@ def _fill_from_counts(summary: "RunSummary", entries: dict, n_never_started: int
         entries.setdefault((), []).extend(nowhere)
 
 
-def _cell(entries: list[Entry], left_out: list[str]) -> dict:
+def _cell(entries: list[Entry], left_out: list[str], tiles: "tuple[Tile, ...]", below: list[str]) -> dict:
     """One location's cell: the first tile that fits; its hover names them all."""
     ranked = sorted(Counter(entries).items(), key=lambda kv: (_FIRST[kv[0].tile], kv[0].part, kv[0].text))
     top = ranked[0][0]
-    kind = _BY_TILE[top.tile]
+    kind = next(t for t in tiles if t.tile == top.tile)
+    saved = _saved_text(entries, below)
     detail = [
-        e.label + (f" ×{n}" if n > 1 else "") + (f": {e.text}" if e.text else "") for e, n in ranked
+        e.label(tiles) + (f" ×{n}" if n > 1 else "") + (f": {e.text}" if e.text else "") + (f". {e.more}" if e.more else "")
+        + (f"\n  result: {e.result}" if e.result and e.result not in e.text else "") for e, n in ranked
     ]
     if left_out:
         detail.append(f"Ran without {len(left_out)} excluded: " + "; ".join(left_out[:10]))
     return {
-        "state": top.tile, "glyph": kind.glyph, "label": top.label, "tone": kind.tone,
-        "text": top.text, "detail": "\n".join(detail),
-        "note": f"{len(left_out)} excluded" if left_out else "",
+        "state": top.tile, "glyph": kind.glyph, "label": top.label(tiles), "tone": kind.tone,
+        "changed": list(dict.fromkeys(v for e in entries for v in e.changed)),
+        "text": top.text, "result": top.result if top.result not in top.text else "",
+        # Differs, and the run was too large to say how: ask for this row (place_changes).
+        "compare": any((e.part == DIFFER and not e.result and tiles is TILES) or NEWER in e.text for e, _c in ranked),
+        "detail": "\n".join(detail),
+        "note": " · ".join(x for x in (saved, f"{len(left_out)} excluded" if left_out else "") if x),
         "rank": len(_FIRST) - _FIRST[top.tile], "record_ids": [],
         "outcomes": list(dict.fromkeys(e.key for e, _n_ in ranked)),
     }

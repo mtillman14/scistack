@@ -34,6 +34,7 @@ from scidb.run.foreach_common import (
 # Hoisted from function bodies (grug follow-up): no cycle, and already
 # loaded by `import scidb`, so this changes neither import order risk nor cost.
 from scidb.artifact_stamp import stamp_artifact
+from scidb.run.pictures import take_picture
 from scidb.model.exceptions import ForColumnsNoColumnsError
 from scidb.model.variant import pin_loads_uncollapsed
 from scidb.store.database import get_database
@@ -84,7 +85,8 @@ def _stamp_db_name(db: Any) -> "str | None":
 
 
 def _build_stamp_blob(
-    *, fn_name: str, inputs_map: dict, schema: dict, db: Any, record_id: "str | None"
+    *, fn_name: str, inputs_map: dict, schema: dict, db: Any, record_id: "str | None",
+    picture: "str | None" = None,
 ) -> dict:
     """The provenance blob embedded in endpoint artifacts (D4).
 
@@ -108,6 +110,8 @@ def _build_stamp_blob(
         # The figure hooks that finished this artifact (name, code hash,
         # options): a branded file says which branding.
         blob["hooks"] = hooks
+    if picture:
+        blob["picture"] = picture  # what is drawn (scidb.run.pictures)
     if record_id is not None:
         blob["record_id"] = str(record_id)
     else:
@@ -161,6 +165,7 @@ def _stamp_draft_endpoint_artifacts(
             schema=schema,
             db=db,
             record_id=None,
+            picture=take_picture(apath),
         )
         _stamp_files(state, apath, blob)
         stamped += 1
