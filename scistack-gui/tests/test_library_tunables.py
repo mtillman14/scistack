@@ -227,7 +227,7 @@ class TestPathInputs:
             message = json.dumps(out[0])
         except StageFailed as e:  # refused by raising is fine too, if it says why
             message = str(e)
-        assert "EmgFile" in message and "Data location" in message, message[:3000]
+        assert "EmgFile" in message and "Root Folder" in message, message[:3000]
 
     def test_after_setting_the_root_it_runs(self, chain):
         pid, _ = self._setup(chain, "pia3")

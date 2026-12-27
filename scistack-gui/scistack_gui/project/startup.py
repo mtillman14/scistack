@@ -228,7 +228,7 @@ def check_path_input_folders() -> "StartupError | None":
         kind="path_input_folders",
         message=(
             f"{len(by_folder)} data folder(s) are not set on this computer. Select one of the "
-            f"path inputs below on the canvas and choose its folder."
+            f"path inputs below on the canvas and type its folder under Root Folder."
         ),
         details="\n".join(
             f"  {folder}\n    -> used by {', '.join(sorted(names))}" for folder, names in sorted(by_folder.items())

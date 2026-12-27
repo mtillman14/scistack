@@ -3307,8 +3307,8 @@ def run_pipeline(
     roots = missing_roots(db, pipeline_id)
     if roots:
         raise ValueError(
-            f"PathInput(s) {', '.join(roots)} have no data folder on this computer yet: "
-            "select each on the canvas and choose it under Data location, then run"
+            f"PathInput(s) {', '.join(roots)} have no root folder on this computer yet: "
+            "select each on the canvas and type it under Root Folder, then run"
         )
     refuse_unrunnable_steps(db, pipeline_id)
     built: dict = {}

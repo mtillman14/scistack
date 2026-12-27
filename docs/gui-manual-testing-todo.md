@@ -7021,10 +7021,10 @@ Setup: a NEW project database with schema keys `subject` only, a PathInput `{sub
 None of this was checked in a running GUI when it was written (tests only).
 
 - [ ] Open the project on a computer where its `root_folder` is another system's path: ONE startup notice lists each such folder once, with the PathInputs using it.
-- [ ] Select one of them. **Data location** shows "Another folder". Choose the folder: the confirmation lists the others that move too. Save. The notice is gone after a reload, `scistack_entities.toml` says `root_folder = "{...}"`, and `~/.scistack/machine.toml` has the folder.
+- [ ] Select one of them. **Root Folder** shows that path in a text box. Type this computer's folder and press Enter: the confirmation lists the others that move too. Save. The notice is gone after a reload, `scistack_entities.toml` says `root_folder = "{...}"`, and `~/.scistack/machine.toml` has the folder.
 - [ ] Repeat with **Only this one** ticked: the others keep their folder.
 - [ ] Without running anything, the loader's step view looks in the new folder (no "can't be read").
-- [ ] A PathInput with data in the project folder: "In the project folder", no notice. Choose a folder inside the project: the template gains the sub-folder and no root is made.
+- [ ] A PathInput with data in the project folder: the **Root Folder** box is empty, no notice. Type a folder inside the project: the template gains the sub-folder and no root is made.
 - [ ] A PathInput with `key_regex` task=6MWT, folder away, **Show everything**: ROM reads "not loaded by this step: … only covers task=6MWT".
 - [ ] Run a loader: The Diff's input row says "read from <folder>". Not for data in the project folder.
 - [ ] Ctrl Z after choosing a folder for a PathInput that already had a root: the folder stays (it is the computer's setting) and the edit before it is undone.

@@ -153,7 +153,7 @@ MATLAB code in a library is added to MATLAB's path for you; call it as `emg_tool
 Click **⚙** on a placed library pipeline to see what you can tune:
 
 - **Parameters** (like `CUTOFF`) are project-wide. **Your project's value always wins**: if your project already declares `CUTOFF`, the library uses your value, and its default is only shown beside it. Edit them in the sidebar.
-- **Path inputs** say which file template they read and whether they still **need a data folder**. A library never carries one: select the path input on the canvas and choose yours under **Data location**. A run before it's set says which path input needs one.
+- **Path inputs** say which file template they read and whether they still **need a root folder**. A library never carries one: select the path input on the canvas and type yours under **Root Folder**. A run before it's set says which path input needs one.
 - **Step values** are a step's own settings that no Parameter feeds (`emg_tools.filter_emg.gain`). They belong to this placement: two placements of the same library keep their own. Type a new value to change it; the next run uses it. **P** (*Make this a Parameter*) creates a project Parameter holding the current value and points this placement at it.
 
 Under **Libraries**, **Tunables of placed libraries** lists every placement in the project, nested ones included, with the same rows.

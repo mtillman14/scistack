@@ -53,6 +53,6 @@ test('the summary counts what needs attention', () => {
   }
   assert.equal(
     tunableSummary(t),
-    '1 Parameter(s) · 1 PathInput(s), 1 need a data folder · 1 step value(s), 1 changed',
+    '1 Parameter(s) · 1 PathInput(s), 1 need a root folder · 1 step value(s), 1 changed',
   )
 })

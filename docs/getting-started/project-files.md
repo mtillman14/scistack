@@ -78,7 +78,7 @@ Machine roots work in every path setting of `scistack.toml` (`modules`, `entitie
 RAW_FILE = { template = "{subject}/raw.csv", root_folder = "{lab}/study/raw" }
 ```
 
-Data that lives in the project folder needs no `root_folder` and no root. For data anywhere else, the GUI does this for you: select the path input, and under **Data location** pick **Another folder**. The project gets a name such as `{my_study_raw}`, and the folder is saved in this computer's `machine.toml`. On another computer, pick that computer's folder the same way; every path input in the same folder follows.
+Data that lives in the project folder needs no `root_folder` and no root. For data anywhere else, the GUI does this for you: select the path input, and type the folder's full path under **Root Folder** (empty means the project folder). The project gets a name such as `{my_study_raw}`, and the folder is saved in this computer's `machine.toml`. On another computer, type that computer's folder the same way; every path input in the same folder follows.
 
 The `root_folder` is kept as you wrote it (`{lab}/...`), in the entities file, the GUI and the run history. Only finding the files uses this computer's `lab`. If `lab` isn't mapped here, the path input finds no files, and the log says once which root is missing and where to add it.
 

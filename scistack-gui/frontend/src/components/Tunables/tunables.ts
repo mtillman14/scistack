@@ -90,7 +90,7 @@ export function tunableSummary(t: Tunables): string {
   if (t.parameters.length) parts.push(`${t.parameters.length} Parameter(s)`)
   const roots = t.path_inputs.filter(p => p.needs_root).length
   if (t.path_inputs.length) {
-    parts.push(`${t.path_inputs.length} PathInput(s)${roots ? `, ${roots} need a data folder` : ''}`)
+    parts.push(`${t.path_inputs.length} PathInput(s)${roots ? `, ${roots} need a root folder` : ''}`)
   }
   const changed = t.step_values.filter(isChanged).length
   if (t.step_values.length) {

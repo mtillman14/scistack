@@ -259,7 +259,7 @@ export default function PathInputSettingsPanel({ id, label, template, root_folde
         )}
       </section>
 
-      <PathInputDataFolder name={label} version={version} onChanged={folderChanged} />
+      <PathInputDataFolder key={label} name={label} version={version} onChanged={folderChanged} />
 
       <PathInputLocations
         name={label}

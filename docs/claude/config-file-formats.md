@@ -481,7 +481,7 @@ rto = "Y:/"                  # on the Linux box: "/home/mtillman/mnt/rto"
   Dedup and `remove_path` compare resolved paths, so the `{root}` form and an
   absolute path to the same folder are one entry.
 - **PathInput `root_folder`**: normally absent (data in the project folder),
-  else a root's name, `"{gait_data}"`. The GUI's **Data location** section and a
+  else a root's name, `"{gait_data}"`. The GUI's **Root Folder** box and a
   bundle import only ever write the name; the folder goes to this file
   (`path_input_service.set_data_folder`, `bundle._rewrite_path_inputs`). A full
   path in `root_folder` still works, and becomes a root the first time a folder

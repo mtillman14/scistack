@@ -46,11 +46,11 @@ export default function TunableRow(props: Props) {
   if (props.kind === 'path_input') {
     const p = props.item
     return (
-      <div style={styles.row} title="A project PathInput: select it on the canvas to choose its data folder">
+      <div style={styles.row} title="A project PathInput: select it on the canvas to set its root folder">
         <span style={styles.name}>{p.name}</span>
         <span style={styles.value}>{p.template ?? '—'}</span>
         <span style={p.needs_root ? styles.warn : styles.source}>
-          {p.needs_root ? 'needs a data folder' : (p.root_folder ?? 'in the project folder')}
+          {p.needs_root ? 'needs a root folder' : (p.root_folder ?? 'in the project folder')}
         </span>
       </div>
     )

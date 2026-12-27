@@ -1,6 +1,6 @@
-"""Choosing a data folder in the PathInput panel, in a real browser.
+"""Typing a root folder in the PathInput panel, in a real browser.
 
-Two PathInputs declared in another system's folder: choosing this computer's
+Two PathInputs declared in another system's folder: typing this computer's
 folder for one lists the other, moves both, and leaves no folder in the
 project's files. Opt-in: see gui_e2e.py.
 """
@@ -60,11 +60,13 @@ def test_choosing_a_folder_moves_the_path_inputs_sharing_it(page, opened):  # no
 
     section = page.get_by_test_id("path-input-data-folder")
     section.wait_for()
-    assert "Q:\\lab\\raw" in section.inner_text()
-    section.get_by_role("button", name="Choose folder…").click()
-    asked = page.get_by_test_id("app-dialog-input")
-    asked.fill(str(data))
-    page.get_by_test_id("app-dialog-ok").click()
+    box = page.get_by_test_id("path-input-folder")
+    assert box.input_value() == "Q:\\lab\\raw"
+    box.fill(str(data / "typo"))
+    box.press("Escape")
+    assert box.input_value() == "Q:\\lab\\raw", "Escape puts the saved folder back"
+    box.fill(str(data))
+    box.press("Enter")
 
     confirm = page.get_by_test_id("path-input-folder-confirm")
     confirm.wait_for()
@@ -75,12 +77,28 @@ def test_choosing_a_folder_moves_the_path_inputs_sharing_it(page, opened):  # no
         page.evaluate("fetch('/api/refresh', {method: 'POST'})")
     g.wait_canvas_settled(page)
     assert confirm.is_visible()
+    assert box.input_value() == str(data), "nor what was typed"
     confirm.get_by_role("button", name="Save").click()
 
-    page.get_by_test_id("path-input-folder").get_by_text(str(data)).wait_for()
+    confirm.wait_for(state="detached")
+    section.get_by_text("saved for this computer only").wait_for()
+    assert box.input_value() == str(data)
     g.screenshot(page, srv, "data_folder_saved")
     text = entities.read_text()
     assert "Q:" not in text and str(data) not in text
     assert text.count('root_folder = "{') == 2
     assert str(data) in machine.read_text()
+
+    # A folder that is not here is refused and stays typed; empty is the project.
+    machine_before = machine.read_text()
+    box.fill(str(data / "typo"))
+    box.press("Enter")
+    confirm.get_by_role("button", name="Save").click()
+    section.get_by_text("no such folder").wait_for()
+    assert box.input_value() == str(data / "typo") and machine.read_text() == machine_before
+    box.fill("")
+    box.press("Enter")
+    confirm.get_by_role("button", name="Save").click()
+    confirm.wait_for(state="detached")
+    assert box.input_value() == "" and "root_folder" not in entities.read_text()
     assert page.smoke_errors == [], page.smoke_errors

@@ -1,15 +1,18 @@
 /**
- * "Data location": where a PathInput's files are on THIS computer. In the
- * project folder (the default, nothing to set), or another folder, which is
- * saved for this computer only (~/.scistack/machine.toml) while the project
- * keeps just its name. PathInputs in the same folder move with it unless
- * "Only this one" is ticked; they are listed before anything is saved.
+ * "Root Folder": one text box saying where a PathInput's files are on THIS
+ * computer; empty is the project folder. What is typed is saved for this
+ * computer only (~/.scistack/machine.toml) while the project keeps just the
+ * folder's name: `path_input_service.set_data_folder` decides all of that.
+ * PathInputs in the same folder move with it unless "Only this one" is
+ * ticked; they are listed before anything is saved.
+ *
+ * Give it `key={name}`: another PathInput starts it afresh.
  */
 
 import { useCallback, useEffect, useState } from 'react'
-import { callBackend, pickOpenPath } from '../../api'
+import { callBackend } from '../../api'
 import {
-  folderLine, lockedLine, rootLine, sharedLine, type DataFolder, type SetFolderResult,
+  boxText, lockedLine, rootLine, sharedLine, type DataFolder, type SetFolderResult,
 } from './pathInputFolderText'
 
 interface Props {
@@ -21,22 +24,24 @@ interface Props {
 
 export default function PathInputDataFolder({ name, version, onChanged }: Props) {
   const [info, setInfo] = useState<DataFolder | null>(null)
+  /** What is typed and not saved yet; null shows the saved folder. A canvas
+   *  refresh re-reads `info` and must not take the typing away. */
+  const [draft, setDraft] = useState<string | null>(null)
   const [error, setError] = useState('')
   const [note, setNote] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [onlyThis, setOnlyThis] = useState(false)
-  /** Chosen, waiting for Save because other PathInputs would move too. */
+  /** Typed, waiting for Save because other PathInputs would move too. */
   const [pending, setPending] = useState<{ folder: string | null } | null>(null)
 
-  const load = useCallback(() => {
-    callBackend('get_path_input_folder', { name })
-      .then(res => setInfo(res as DataFolder))
-      .catch(err => setError((err as Error).message))
+  const load = useCallback(async () => {
+    try {
+      setInfo((await callBackend('get_path_input_folder', { name })) as DataFolder)
+    } catch (err) {
+      setError((err as Error).message)
+    }
   }, [name])
   useEffect(() => { load() }, [load, version])
-  // Only another PathInput drops a choice waiting for Save: a canvas refresh
-  // changes `version` too, and took the confirmation away under the cursor.
-  useEffect(() => { setPending(null); setOnlyThis(false); setError(''); setNote(null) }, [name])
 
   const save = async (folder: string | null, only: boolean) => {
     setBusy(true)
@@ -49,7 +54,8 @@ export default function PathInputDataFolder({ name, version, onChanged }: Props)
       setNote(lockedLine(res))
       setPending(null)
       setOnlyThis(false)
-      load()
+      await load()
+      setDraft(null)
       onChanged()
     } catch (err) {
       setError((err as Error).message)
@@ -58,54 +64,42 @@ export default function PathInputDataFolder({ name, version, onChanged }: Props)
     }
   }
 
-  const choose = (folder: string | null) => {
-    setError('')
-    if (info?.shared_with.length) setPending({ folder })
-    else save(folder, false)
-  }
-
-  const pick = async () => {
-    try {
-      const folder = await pickOpenPath({
-        folders: true, title: `Folder with the files of ${name}`, openLabel: 'Use this folder',
-        defaultPath: info?.folder ?? undefined,
-      })
-      if (folder) choose(folder)
-    } catch (err) {
-      setError((err as Error).message)
-    }
-  }
-
   if (!info) return error ? <div style={styles.error}>{error}</div> : null
-  const inProject = info.written === null
-  const disabled = busy || !info.editable
+  const saved = boxText(info)
   const grey = rootLine(info)
+
+  const reset = () => { setDraft(null); setPending(null); setOnlyThis(false); setError('') }
+  const commit = () => {
+    if (draft === null || busy) return
+    const folder = draft.trim()
+    if (folder === saved) { reset(); return }
+    setError('')
+    if (info.shared_with.length) setPending({ folder: folder || null })
+    else save(folder || null, false)
+  }
 
   return (
     <section style={styles.section} data-testid="path-input-data-folder">
-      <div style={styles.title}>Data location</div>
-      <label style={styles.choice}>
-        <input type="radio" checked={inProject} disabled={disabled}
-               onChange={() => choose(null)} />
-        In the project folder
-      </label>
-      <label style={styles.choice}>
-        <input type="radio" checked={!inProject} disabled={disabled} onChange={pick} />
-        Another folder
-      </label>
-      {!inProject && (
-        <div style={styles.where}>
-          <div style={styles.folder} data-testid="path-input-folder">{folderLine(info)}</div>
-          {grey && <div style={styles.grey}>{grey}</div>}
-          {info.missing && info.folder && <div style={styles.error}>{info.missing}</div>}
-          <button type="button" style={styles.button} disabled={disabled} onClick={pick}>
-            {info.folder && !info.missing ? 'Change…' : 'Choose folder…'}
-          </button>
-        </div>
-      )}
+      <div style={styles.title}>Root Folder</div>
+      <input
+        style={info.editable ? styles.input : styles.inputLocked}
+        data-testid="path-input-folder"
+        aria-label="Root Folder"
+        value={draft ?? saved}
+        disabled={!info.editable || busy}
+        placeholder="(the project folder)"
+        onChange={e => { setDraft(e.target.value); setPending(null); setError(''); setNote(null) }}
+        onBlur={commit}
+        onKeyDown={e => {
+          // Enter saves by blurring, so it saves once.
+          if (e.key === 'Enter') e.currentTarget.blur()
+          if (e.key === 'Escape') reset()
+        }}
+      />
+      {draft === null && grey && <div style={styles.grey}>{grey}</div>}
+      {draft === null && info.missing && <div style={styles.error}>{info.missing}</div>}
       {pending && (
         <div style={styles.confirm} data-testid="path-input-folder-confirm">
-          <div>New location: {pending.folder ?? 'the project folder'}</div>
           {!onlyThis && <div>{sharedLine(info.shared_with)}</div>}
           <label style={styles.choice}>
             <input type="checkbox" checked={onlyThis} disabled={busy}
@@ -114,8 +108,7 @@ export default function PathInputDataFolder({ name, version, onChanged }: Props)
           </label>
           <button type="button" style={styles.button} disabled={busy}
                   onClick={() => save(pending.folder, onlyThis)}>Save</button>{' '}
-          <button type="button" style={styles.button} disabled={busy}
-                  onClick={() => { setPending(null); setOnlyThis(false) }}>Cancel</button>
+          <button type="button" style={styles.button} disabled={busy} onClick={reset}>Cancel</button>
         </div>
       )}
       {note && <div style={styles.grey}>{note}</div>}
@@ -124,14 +117,20 @@ export default function PathInputDataFolder({ name, version, onChanged }: Props)
   )
 }
 
+const box: React.CSSProperties = {
+  width: '100%', background: '#1a1a2e', border: '1px solid #333', borderRadius: 3, color: '#ccc',
+  fontFamily: 'monospace', fontSize: 11, padding: '3px 6px', minWidth: 0, boxSizing: 'border-box',
+}
 const styles: Record<string, React.CSSProperties> = {
   section: { marginBottom: 16 },
-  title: { fontSize: 11, fontWeight: 600, marginBottom: 6, opacity: 0.8 },
+  title: {
+    fontSize: 10, fontWeight: 700, color: '#666', textTransform: 'uppercase', letterSpacing: 0.8, marginBottom: 6,
+  },
+  input: box,
+  inputLocked: { ...box, background: '#15151f', color: '#777', cursor: 'not-allowed' },
   choice: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, marginTop: 2 },
-  where: { marginLeft: 20, marginTop: 4 },
-  folder: { fontSize: 12, fontFamily: 'monospace', wordBreak: 'break-all' },
-  grey: { fontSize: 11, opacity: 0.6, marginTop: 2 },
+  grey: { fontSize: 10, color: '#666', marginTop: 4, overflowWrap: 'anywhere' },
   confirm: { fontSize: 12, marginTop: 8, padding: 8, border: '1px solid #8886', borderRadius: 4, overflowWrap: 'anywhere' },
   button: { fontSize: 12, padding: '3px 8px', marginTop: 4, cursor: 'pointer' },
-  error: { fontSize: 12, marginTop: 4, color: '#dc2626' },
+  error: { fontSize: 11, marginTop: 6, color: '#f87171', overflowWrap: 'anywhere' },
 }

@@ -1,4 +1,4 @@
-/** What the "Data location" section says; the rules are the backend's
+/** What the "Root Folder" box says; the rules are the backend's
  *  (`path_input_service.data_folder` / `set_data_folder`). */
 
 /** `get_path_input_folder`'s answer. */
@@ -20,13 +20,13 @@ export interface SetFolderResult {
   locked?: string[]
 }
 
-export function folderLine(f: DataFolder): string {
-  if (f.written === null) return 'In the project folder'
-  if (f.folder === null) return 'Not set on this computer'
-  return f.folder
+/** The saved folder as the box shows it: the real folder, its name when this
+ *  computer has none for it, or nothing for the project folder. */
+export function boxText(f: DataFolder): string {
+  return f.folder ?? f.written ?? ''
 }
 
-/** The grey line under the folder: its name, when it has one. */
+/** The grey line under the box: its name, when it has one. */
 export function rootLine(f: DataFolder): string | null {
   if (f.written === null) return null
   if (f.root === null) return 'Written out in full in the project, so it is the same on every computer.'

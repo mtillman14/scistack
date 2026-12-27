@@ -1,24 +1,24 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { folderLine, lockedLine, rootLine, type DataFolder } from './pathInputFolderText.js'
+import { boxText, lockedLine, rootLine, type DataFolder } from './pathInputFolderText.js'
 
 const base: DataFolder = {
   written: null, root: null, folder: null, missing: null, shared_with: [], editable: true,
 }
 
-test('data in the project folder says so and names no root', () => {
-  assert.equal(folderLine(base), 'In the project folder')
+test('data in the project folder is an empty box and names no root', () => {
+  assert.equal(boxText(base), '')
   assert.equal(rootLine(base), null)
 })
 
 test('a root shows its real folder, with the name underneath', () => {
   const f = { ...base, written: '{lab}', root: 'lab', folder: '/Volumes/lab' }
-  assert.equal(folderLine(f), '/Volumes/lab')
+  assert.equal(boxText(f), '/Volumes/lab')
   assert.match(rootLine(f) ?? '', /^\{lab\}/)
 })
 
-test('a root without a folder here is not shown as a path', () => {
-  assert.equal(folderLine({ ...base, written: '{lab}', root: 'lab', missing: 'x' }), 'Not set on this computer')
+test('a root without a folder here shows its name, so clearing the box is a change', () => {
+  assert.equal(boxText({ ...base, written: '{lab}', root: 'lab', missing: 'x' }), '{lab}')
 })
 
 test('PathInputs declared in code are named when they stay behind', () => {
