@@ -63,6 +63,30 @@ classdef TestForEachSchemaKeys < matlab.unittest.TestCase
             testCase.verifyEqual(height(result), 4);
         end
 
+        function test_a_record_without_a_trial_is_saved_without_one(testCase)
+        %   A blank key reaches MATLAB as null and comes back as []. It was
+        %   saved as the text '[]' (2026-12-26), which then blocked every
+        %   step that read trials from the database.
+            RawSignal().save(1.0, 'subject', 1, 'session', 'A', 'trial', 1);
+            RawSignal().save(2.0, 'subject', 2, 'session', 'A');
+
+            scidb.for_each(@double_values, ...
+                struct('x', RawSignal()), ...
+                {ProcessedSignal()}, ...
+                schema_keys=["subject", "session", "trial"]);
+
+            duck = py.getattr(scidb.get_database(), '_duck');
+            rows = cell(duck.fetchall( ...
+                "SELECT COALESCE(CAST(s.trial AS VARCHAR), 'blank') FROM _record r " + ...
+                "JOIN _schema s USING (schema_id) WHERE r.type = 'ProcessedSignal' ORDER BY 1"));
+            trials = strings(numel(rows), 1);
+            for i = 1:numel(rows)
+                row = cell(rows{i});
+                trials(i) = string(row{1});
+            end
+            testCase.verifyEqual(trials, ["1"; "blank"]);
+        end
+
         function test_schema_keys_subset_is_aggregation(testCase)
         %   schema_keys naming fewer than all schema keys aggregates over
         %   the rest.

@@ -1565,12 +1565,22 @@ def _append_changed_declared_names(duck, declared_edges: dict) -> int:
 def _log_replaced(duck, run_id: str) -> None:
     """Say which older results this run just put out of date by running with
     other run options. A WARNING when the run had no Within and replaced
-    results saved within one: that is one tab's run hiding another tab's."""
+    results saved within one (one tab's run hiding another tab's), or results
+    at key values it saved nothing at (``for_each(..., task=["STS"])`` put
+    every 6MWT result out of date; user decision D2, 2026-12-26)."""
     from scidb.provenance import query as pq
 
     newly = pq.newly_replaced_by(duck, run_id)
     for replaced in pq.run_option_replacements(duck, newly) if newly else ():
         others = [s for s in replaced.old_scopes if s]
+        elsewhere = {} if replaced.scope else pq.replaced_elsewhere(duck, run_id, replaced.record_ids)
+        for key, (here, there) in elsewhere.items():
+            shown = ", ".join(there[:5]) + (f" and {len(there) - 5} more" if len(there) > 5 else "")
+            logger.warning(
+                "[replaced] run %s saved only at %s = %s, but had no Within, so results at %s = %s are now "
+                "out of date too. To keep them, run each part inside scidb.within_key_scope({%r: %r}).",
+                run_id, key, ", ".join(here[:5]), key, shown, key, here[:5],
+            )
         if others and not replaced.scope:
             logger.warning(
                 "[replaced] run %s had no Within but replaced results saved within %s: %s",

@@ -140,7 +140,7 @@ its comparison. Exactly one owner each, in the lowest layer that can host it:
 |---|---|---|
 | `columns` | `{"columns": [...], "iterate": bool}`, `None` = whole variable | scidb (merging `provenance_save.compute_input_selectors` + the GUI's `column_selection.normalize`) |
 | `run_options` | `distribute` / `as_table` / `iterate` | `scidb.run.foreach_config` |
-| `schema_location` | which levels iterate, which are pinned | the location-filter owner (`docs/claude/location-filter-semantics.md`) |
+| `schema_location` | which levels iterate, which are pinned; per tab on a submodule (`tab-scope.md`) | the location-filter owner (`docs/claude/location-filter-semantics.md`) |
 | `wiring` | which source feeds which parameter | `scidb`, alongside the input-binding shape (`docs/claude/input-binding-round-trip.md`) |
 | `hidden` | which call sites / values / edges are excluded | scidb (it already stores `excluded` on records) |
 | `constants` | pending and recorded constant values | `scidb.run.foreach_config` |

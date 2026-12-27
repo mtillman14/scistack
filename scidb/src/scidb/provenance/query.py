@@ -3731,9 +3731,12 @@ def _drop_distribute_targets(keys, populated, targets) -> list[str]:
     return [k for k in keys if k in populated and k not in targets]
 
 
-def variable_schema_keys(duck, type_names, schema_keys) -> dict[str, list[str]]:
+def variable_schema_keys(duck, type_names, schema_keys, *, within=None) -> dict[str, list[str]]:
     """``{type_name: [schema keys its records populate, in dataset order]}``
-    — a variable's inherent LEVEL, read off its records.
+    — a variable's LEVEL, read off its records that still have data and lie
+    inside the key scope *within* (None: the one the caller runs in). One
+    variable can hold trials on the 6MWT tab and none on 5x STS; until
+    2026-12-26 each tab got both tabs' keys.
 
     A subject-level variable answers ``["subject"]``; a cycle-level one every
     key; a DATASET-level one (saved with no keys at all) ``[]``. A type with
@@ -3741,17 +3744,23 @@ def variable_schema_keys(duck, type_names, schema_keys) -> dict[str, list[str]]:
     level, "no records" is no information. Batched over *type_names* in one
     query, because a canvas render asks this for every input of every node.
     """
+    from scidb.store import key_scope
+    from scidb.store.deleted_records import has_data_sql
+
     keys = list(schema_keys or [])
     names = sorted({n for n in (type_names or []) if n})
     if not keys or not names:
         return {}
+    scope = key_scope.current() if within is None else key_scope.normalize(within)
+    inside, params = key_scope.sql_predicate({k: v for k, v in scope.items() if k in keys})
     cols = ", ".join(f'MAX(CASE WHEN s."{k}" IS NOT NULL THEN 1 ELSE 0 END)' for k in keys)
     rows = _chunked_in(
         duck,
         f"SELECT r.type, {cols} "  # noqa: S608 - keys are the dataset's own
         "FROM _record r LEFT JOIN _schema s ON s.schema_id = r.schema_id "
-        "WHERE r.type IN ({ph}) GROUP BY r.type",
+        f"WHERE r.type IN ({{ph}}) AND {has_data_sql('r')} AND {inside} GROUP BY r.type",
         names,
+        params,
     )
     return {
         type_name: [k for k, flag in zip(keys, flags) if flag]
@@ -5001,6 +5010,37 @@ def newly_replaced_by(duck, run_id: str) -> set:
     return {
         rid for rid, out_type, scope in stale
         if (out_type, scope) in since and saved.get(rid, "") > since[(out_type, scope)]
+    }
+
+
+def replaced_elsewhere(duck, run_id: str, record_ids) -> "dict[str, tuple[list[str], list[str]]]":
+    """``{key: (values run *run_id* saved at, values it did not)}`` for each
+    schema key where some of *record_ids*, which the run put out of date, sit
+    at a value it saved nothing at: ``{"task": (["STS"], ["6MWT"])}``."""
+    keys = [
+        c for (c,) in duck.fetchall(
+            "SELECT column_name FROM duckdb_columns() WHERE table_name = '_schema'"
+        ) if c != "schema_id"
+    ]
+    if not keys or not record_ids:
+        return {}
+
+    def values(where: str, params: list) -> dict[str, set]:
+        cols = ", ".join(f'list(DISTINCT CAST(s."{k}" AS VARCHAR))' for k in keys)
+        row = duck.fetchall(
+            f"SELECT {cols} FROM _record r JOIN _schema s ON s.schema_id = r.schema_id WHERE {where}",  # noqa: S608
+            params,
+        )[0]
+        return {k: {v for v in found or [] if v is not None} for k, found in zip(keys, row)}
+
+    here = values(
+        "r.record_id IN (SELECT io.output_record_id FROM _run_invocation ri "
+        "JOIN _invocation_output io USING (invocation_id) WHERE ri.run_id = ?)", [run_id],
+    )
+    there = values("r.record_id IN (SELECT unnest(?::VARCHAR[]))", [sorted(record_ids)])
+    return {
+        k: (sorted(here[k]), sorted(there[k] - here[k]))
+        for k in keys if here[k] and there[k] - here[k]
     }
 
 

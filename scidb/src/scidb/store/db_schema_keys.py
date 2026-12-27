@@ -133,6 +133,19 @@ class SchemaKeysMixin:
                 version[key] = value
         return {"schema": schema, "version": version}
 
+    def _refuse_listed_keys(self: "DatabaseManager", schema: dict, type_name: str) -> None:
+        """A record is at ONE value of each key it names. A list is a query's
+        spelling (``load(trial=[1, 2])``); saved, it became the text ``'[]'``
+        and stopped every later step that read trials (2026-12-26)."""
+        from scidb.model.exceptions import SchemaKeyTypeError
+
+        for key, value in schema.items():
+            if isinstance(value, (list, tuple, set)) or getattr(value, "ndim", 0):
+                raise SchemaKeyTypeError(
+                    f"{type_name} was not saved: schema key '{key}' got {value!r}, and a record "
+                    f"needs one value. Leave '{key}' out (or pass None) when it is not recorded."
+                )
+
     @property
     def dataset_schema_key_order(self: "DatabaseManager") -> dict[str, list[str]]:
         """``{schema key: [levels]}`` from the project's ``[schema_keys]``, LIVE.

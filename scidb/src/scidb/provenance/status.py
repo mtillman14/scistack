@@ -224,6 +224,9 @@ class VariableStatus:
     #: Expected locations the step's own selection leaves out (:func:`_not_selected`),
     #: and those with no input data because an earlier step's does (``left_out``).
     not_selected: list[dict] = field(default_factory=list, repr=False)
+    #: Planned locations with nothing to run: an earlier step leaves them out,
+    #: or the step's own derived-key filter keeps nothing there.
+    nothing_owed: int = 0
 
     @property
     def counts(self) -> dict[str, int]:
@@ -1511,7 +1514,14 @@ def variable_status(
             f"cover, e.g. {_location_words(ruled_out[0][0])}: {ruled_out[0][1]}"
         )
     vs.locations.extend(_new_files(step, keys, unloaded or [], at_loc, planned, location_filter))
-    vs.saved_keys = saved_keys(keys, mine, schema_keys)
+    vs.nothing_owed = len(filtered_out) + len(left_out_before)
+    # Only this tab's records: another tab's trials are not missing here.
+    from scidb.store import key_scope
+
+    tab = key_scope.current()
+    vs.saved_keys = saved_keys(
+        keys, {r: at for r, at in mine.items() if key_scope.matches(at, tab)}, schema_keys
+    )
     if vs.saved_keys != keys:
         vs.locations = _at_saved_keys(db, vs, step, keys, location_filter)
     if left_out_before:
@@ -1859,7 +1869,11 @@ def verdict_of(
     stopped: bool = False,
     ever_ran: bool = True,
 ) -> StepVerdict:
-    """THE verdict rule over some outputs' location states."""
+    """THE verdict rule over some outputs' location states.
+
+    *ever_ran* is the step's history anywhere, so it cannot say "done here":
+    with nothing to count, only locations left out on purpose (excluded,
+    filtered, or left out by an earlier step) mean nothing needs running."""
     v = StepVerdict(function_name=fn_name, word=NOT_COMPLETE, outputs=outputs)
     if not outputs or not all(o.resolved for o in outputs):
         v.reasons = [Reason(NOT_RUN, None)]
@@ -1868,6 +1882,7 @@ def verdict_of(
             v.notes.extend(o.notes)
         return v
     merged = _merge_locations(outputs)
+    never_here = False
     counts = {s: 0 for s in STATES}
     where: dict[str, list[dict]] = {}
     by: dict[str, int] = {CODE_CHANGED: 0, INPUTS_CHANGED: 0}
@@ -1899,11 +1914,14 @@ def verdict_of(
     if v.counted == 0 and not v.reasons:
         # Nothing to count: never "0 of 0 succeeded".
         v.reasons = [Reason(NOT_RUN, v.new or None, where.get(NEW, [])[:20])]
+        never_here = not counts[EXCLUDED] and not any(o.nothing_owed for o in outputs)
+        if never_here:
+            Log.info(f"[status] {fn_name}: nothing to count here: not run (needs_running=True)")
     if not v.reasons:
         v.word = SUCCEEDED
     v.needs_running = bool(
         counts[FAILED] or counts[NOT_RUN] or counts[NEW] or counts[OUTDATED]
-        or not ever_ran
+        or not ever_ran or never_here
     )
     return v
 

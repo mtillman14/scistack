@@ -133,3 +133,30 @@ class TestBridgeSchemaKeys:
                 {"subject": [1]},
                 db=db, schema_keys=["subject"],
             )
+
+
+@pytest.mark.parametrize("blank", [[], np.array([])])
+def test_a_blank_key_handed_back_by_matlab_is_saved_blank(db, blank, caplog):
+    """MATLAB reads JSON null as [] and returns it; it was saved as '[]'."""
+    from scimatlab.bridge import for_each_save
+
+    Raw = register_matlab_variable("RawBlank")
+    register_matlab_variable("OutBlank")
+    db.save_variable(Raw, np.array([1.0]), subject=1, session="A", trial=1)
+    db.save_variable(Raw, np.array([2.0]), subject=2, session="A")  # no trial
+    prep = for_each_prepare(
+        "fn", "h", {"x": _var_spec("RawBlank")}, ["OutBlank"], {}, schema_keys=SCHEMA, db=db
+    )
+    combos = [dict(c) for c in prep["full_combos"]]
+    assert any(c["trial"] is None for c in combos), combos
+    rows = pd.DataFrame(
+        [{**c, "trial": blank if c["trial"] is None else c["trial"], "OutBlank": 1.0} for c in combos]
+    )
+    with caplog.at_level("INFO"):
+        for_each_save(prep["handle"], [rows])
+    got = db._duck.fetchall(
+        "SELECT s.subject, s.trial FROM _record r JOIN _schema s USING (schema_id) "
+        "WHERE r.type = 'OutBlank' ORDER BY 1"
+    )
+    assert [(str(s), t and str(t)) for s, t in got] == [("1", "1"), ("2", None)]
+    assert 'read as "not recorded": [\'trial\']' in caplog.text

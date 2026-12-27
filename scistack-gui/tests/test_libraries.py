@@ -236,6 +236,28 @@ def test_user_edits_inside_a_library_pipeline_are_refused(library):
     assert ps.get_manual_nodes(db, pid) == nodes  # nothing changed
 
 
+def test_a_library_steps_settings_are_the_librarys_on_every_tab(library):
+    """A submodule you built has a level per tab; a library's is read-only and
+    ships its own, so every tab reads that one (docs/claude/tab-scope.md)."""
+    from scistack_gui.domain.tabs import settings_tab, within_tab
+    from scistack_gui.services.library_service import sync_libraries
+    from scistack_gui.stores.library_lock import library_writes
+
+    db = get_db()
+    sync_libraries(db)
+    pid = _root(library[1])
+    fn = next(n for n, m in ps.get_manual_nodes(db, pid).items() if m["type"] == "functionNode")
+    other = ps.create_hypothesis(db, "Other")
+    for tab in ("main", other):
+        _invoke("add_pipeline_use", parent_pipeline_id=tab, child_pipeline_id=pid, binding=None, x=0, y=0)
+    with library_writes():
+        ps.update_node_config(db, fn, {"schemaLevel": ["subject"]})
+    for tab in ("main", other, None):
+        with within_tab(tab):
+            assert ps.get_node_config(db, fn)["schemaLevel"] == ["subject"], tab
+            assert settings_tab(db, fn) is None
+
+
 def test_the_project_still_places_binds_and_moves_it(library):
     from scistack_gui.services.library_service import sync_libraries
 

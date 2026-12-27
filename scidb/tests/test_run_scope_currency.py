@@ -220,3 +220,90 @@ def test_a_load_says_which_run_replaced_what_it_leaves_out(db, caplog):
     assert "left out 7 replaced result(s): 7 the function since ran with other run options" in caplog.text
     assert "7 RsNorm result(s) at 7 place(s), saved by rs_norm" in caplog.text  # both tasks: no Within
     assert "with no Within, so it reaches every place" in caplog.text
+
+
+# -- each tab reads only its own records (plan-per-tab-step-settings, stage 2) --
+
+
+def test_an_inputs_level_is_read_inside_the_scope(db):
+    def level(**scope):
+        return pq.variable_schema_keys(db._duck, ["RsRaw"], KEYS, within=scope)["RsRaw"]
+
+    assert level(task="6MWT") == PER_CYCLE
+    assert level(task="STS") == PER_TRIAL
+    assert level() == PER_CYCLE, "no Within: every record counts"
+    with scidb.within_key_scope({"task": "STS"}):
+        assert pq.variable_schema_keys(db._duck, ["RsRaw"], KEYS)["RsRaw"] == PER_TRIAL
+
+
+def test_deleted_records_give_no_level(db):
+    from scidb.store.clear_data import clear_data
+
+    clear_data(db, "test")
+    RsRaw.save(1.0, subject="01", task="6MWT", trial="1", cycle="1")
+    assert pq.variable_schema_keys(db._duck, ["RsRaw"], KEYS, within={"task": "STS"}) == {}
+    assert pq.variable_schema_keys(db._duck, ["RsRaw"], KEYS)["RsRaw"] == PER_CYCLE
+
+
+def test_another_tabs_finer_records_are_not_missing_here(db):
+    """The STS step showed 6MWT's cycles as places it had not saved at."""
+    two_tabs(db)
+    with scidb.within_key_scope({"task": "STS"}):
+        verdict = step_status(db, rs_norm, outputs=["RsNorm"])
+    assert verdict.outputs[0].saved_keys == PER_TRIAL
+    assert (verdict.word, verdict.counted) == ("succeeded", 2), verdict
+
+
+def test_a_step_run_only_on_another_tab_needs_running_here(db):
+    """preprocess_emg was green on 5x STS, where nothing in it had run."""
+    run(rs_norm, {"raw": RsRaw}, RsNorm, PER_CYCLE, "6MWT")
+    with scidb.within_key_scope({"task": "ROM"}):  # a tab with no data yet
+        verdict = step_status(db, rs_norm, outputs=["RsNorm"])
+    assert verdict.counted == 0 and verdict.reasons[0].kind == "not_run"
+    assert verdict.needs_running
+
+
+@pytest.mark.parametrize("state, owed, needs", [
+    (None, 0, True), (None, 2, False), ("excluded", 0, False),
+])
+def test_nothing_to_count_needs_running_unless_left_out_on_purpose(state, owed, needs):
+    from scidb.provenance.status import LocationStatus, VariableStatus, verdict_of
+
+    out = VariableStatus(variable="V", function_name="f", keys=["subject"], nothing_owed=owed)
+    if state:
+        out.locations.append(LocationStatus(location={"subject": "01"}, state=state))
+    assert verdict_of("f", [out], ever_ran=True).needs_running is needs
+    assert verdict_of("f", [out], ever_ran=False).needs_running
+
+
+# -- two tasks in plain code (docs: "One analysis on two tasks") ----------------
+
+
+def test_two_tasks_each_inside_its_own_within_keep_both(db, caplog):
+    caplog.set_level("INFO")
+    with scidb.within_key_scope({"task": ["6MWT"]}):
+        for_each(rs_norm, {"raw": RsRaw}, [RsNorm], **{k: [] for k in PER_CYCLE})
+    with scidb.within_key_scope({"task": ["STS"]}):
+        for_each(rs_norm, {"raw": RsRaw}, [RsNorm], **{k: [] for k in PER_TRIAL})
+    assert replaced_lines(caplog) == []
+    assert (n(RsNorm, task="6MWT"), n(RsNorm, task="STS")) == (5, 2)
+
+
+def test_naming_the_task_without_a_within_warns_that_the_other_task_is_replaced(db, caplog):
+    caplog.set_level("INFO")
+    for_each(rs_norm, {"raw": RsRaw}, [RsNorm], subject=[], task=["6MWT"], trial=[], cycle=[])
+    caplog.clear()
+    for_each(rs_norm, {"raw": RsRaw}, [RsNorm], subject=[], task=["STS"], trial=[])
+    warned = [line for level, line in replaced_lines(caplog) if level.startswith("WARN")]
+    assert len(warned) == 1
+    assert "saved only at task = STS" in warned[0] and "results at task = 6MWT" in warned[0]
+    assert "within_key_scope({'task': ['STS']})" in warned[0]
+    assert n(RsNorm, task="6MWT") == 0, "what the warning says"
+
+
+def test_a_run_over_every_value_does_not_warn(db, caplog):
+    caplog.set_level("INFO")
+    run(rs_norm, {"raw": RsRaw}, RsNorm, PER_CYCLE)
+    caplog.clear()
+    run(rs_norm, {"raw": RsRaw}, RsNorm, PER_TRIAL)
+    assert [level for level, _ in replaced_lines(caplog)] == ["INFO"]

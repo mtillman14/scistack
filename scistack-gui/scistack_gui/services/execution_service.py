@@ -30,7 +30,7 @@ from scidb.provenance.graph import constants_identity_key
 from scifor.failures import ActionableError
 
 from scistack_gui.domain.edge_view import effective_edges, run_scope
-from scistack_gui.domain.tabs import asked_from_its_tab
+from scistack_gui.domain.tabs import asked_from_its_tab, settings_tab
 from scistack_gui.ids import (
     FN_ID_PREFIX,
     ROOT_SCOPE,
@@ -2427,6 +2427,7 @@ def default_schema_level(
     node_id: "str | None" = None,
     route: str = "",
     levels_out: "list | None" = None,
+    _asking: frozenset = frozenset(),
 ):
     """``(SchemaLevel, rule)`` — which schema keys a run of *function_name*
     iterates. Every run route calls this, and so does the settings panel
@@ -2446,6 +2447,10 @@ def default_schema_level(
     * the bound inputs — variable types and PathInput objects (alternate
       templates included) from the targets' bindings.
 
+    An input with no data in this tab yet takes the level planned for the step
+    that makes it (:func:`_planned_input_level`; *_asking*: the steps already
+    being asked, so a cycle ends).
+
     ``as_table`` plays NO part: it is the format inputs arrive in (tables
     keeping their schema-key columns), never how many calls there are. The
     Python Run used to read "as_table, no level" as one call over the whole
@@ -2456,7 +2461,7 @@ def default_schema_level(
     that iterates the wrong keys says why.
     """
     from scidb.provenance import query as _pq
-    from scidb.run.schema_level import input_levels, resolve_schema_level
+    from scidb.run.schema_level import RULE_RECORDED, input_levels, resolve_schema_level
     from scistack_gui.project import registry
     from scistack_gui.services import key_scope_service
     from scistack_gui.domain.edge_resolver import (
@@ -2468,15 +2473,17 @@ def default_schema_level(
 
     schema_keys = list(db.dataset_schema_keys)
 
+    # The tab this is asked from: another tab's runs and records of a shared
+    # step do not set the level here.
+    within = key_scope_service.node_values(db, node_id)
+
     call_ids = {t.get("call_id") for t in targets or [] if t.get("call_id")}
     recorded = None
     if call_ids:
         try:
-            # Within the tab this is asked from: another tab's run of a
-            # shared step does not set the level here.
             recorded = _pq.recorded_schema_keys(
                 db._duck, function_name, schema_keys, call_ids=call_ids,
-                within=key_scope_service.node_values(db, node_id),
+                within=within,
             )
         except Exception:
             logger.warning(
@@ -2501,7 +2508,8 @@ def default_schema_level(
                     registry_pis[n] for n in path_input_names(ref) if n in registry_pis
                 )
     try:
-        levels = input_levels(db._duck, type_names, path_inputs, schema_keys)
+        levels = input_levels(db._duck, type_names, path_inputs, schema_keys, within=within,
+                              planned=lambda name: _planned_input_level(db, name, node_id, _asking))
     except Exception:
         logger.warning(
             "[schema-level] '%s': input level lookup failed",
@@ -2513,22 +2521,97 @@ def default_schema_level(
     level, rule = resolve_schema_level(
         schema_keys, stated, recorded, levels, tree=db.schema_tree
     )
+    if rule == RULE_RECORDED and (finer := [
+        k for k in schema_keys if k not in level.keys and any(k in lv for lv in levels)
+    ]):
+        # What a planned level that was too coarse leaves behind; also any
+        # step that aggregates without saying so.
+        logger.info(
+            "[schema-level] %s last ran once per %s, but its inputs also vary by %s here. "
+            "If it should run once per %s, tick it under Schema Level.",
+            function_name, level.describe(), finer, finer[-1],
+        )
     if levels_out is not None:
         levels_out.extend(levels)  # the panel's offered keys read the same inputs
     logger.info(
         "[schema-level] %s node=%s stated=%s -> iterating %s (%s) via %s "
-        "[call sites %d, recorded %s, input levels %s]",
+        "[within %s, call sites %d, recorded %s, input levels %s]",
         function_name,
         node_id or "-",
         "unset" if stated is None else stated,
         level.describe(),
         rule,
         route or "?",
+        within or "no scope",
         len(call_ids),
         recorded,
         levels,
     )
     return level, rule
+
+
+def _planned_input_level(db, variable: str, node_id: "str | None", asking: frozenset) -> "list[str] | None":
+    """The level *variable* will be saved at by the step that makes it in
+    *node_id*'s tab, or None when no step there does (or its own level is
+    unknown). Every level of a pipeline run is chosen before its first step
+    runs, so on a new tab a step's input has no record to read a level from
+    (2026-12-26: renameFields on 5x STS would have iterated every key)."""
+    from scidb.run.schema_level import RULE_NOTHING, output_level
+    from scistack_gui.domain.edge_resolver import (
+        BINDING_MERGE,
+        BINDING_PATHINPUT,
+        BINDING_VARIABLE,
+        resolve_function_edges,
+    )
+    from scistack_gui.domain.tabs import canvases_under, tab_for, within_tab
+    from scistack_gui.ids import strip_placement
+    from scistack_gui.services import key_scope_service
+    from scistack_gui.stores import pipeline_store
+
+    canvas = run_scope(db, node_id)
+    if canvas is None:
+        return None
+    uses = pipeline_store.get_pipeline_uses(db)
+    tab = tab_for(db, canvas, uses)
+    if tab is None:
+        return None
+    asking = asking | {str(strip_placement(node_id))}
+    here = canvases_under(tab, uses)
+    order = list(db.dataset_schema_keys)
+    found: "set[str] | None" = None
+    with within_tab(tab):
+        view = effective_edges(db, canvas, caller="planned_input_level")
+        for maker, meta in view.manual_nodes.items():
+            if (
+                meta.get("type") != "functionNode"
+                or str(strip_placement(maker)) in asking
+                or view.visibility.canvas_of_node(maker) not in here
+            ):
+                continue
+            outputs = resolve_function_edges({maker}, view.wiring_list, view.manual_nodes, {}).output_types
+            if variable not in outputs:
+                continue
+            config = pipeline_store.get_node_config(db, maker) or {}
+            targets = derive_target_for_node(db, maker)
+            level, rule = default_schema_level(
+                db, meta["label"], targets, stated=config.get("schemaLevel"), node_id=maker,
+                route=f"planned for {variable}", _asking=asking,
+            )
+            if rule == RULE_NOTHING:
+                continue
+            kinds = {b.get("kind") for t in targets for b in (t.get("bindings") or {}).values()}
+            keys = output_level(
+                db, level.iterate_keys(), [variable],
+                loader=BINDING_PATHINPUT in kinds and not kinds & {BINDING_VARIABLE, BINDING_MERGE},
+                distribute=RunOptions.from_config(config.get("runOptions")).distribute,
+                scope=key_scope_service.node_values(db, maker),
+            )
+            logger.info(
+                "[schema-level] %s has no data in this tab yet: level planned from %s: %s",
+                variable, meta["label"], keys,
+            )
+            found = (found or set()) | set(keys)
+    return None if found is None else [k for k in order if k in found]
 
 
 def node_schema_level(
@@ -2580,6 +2663,8 @@ def node_schema_level(
         # for_each refuses any other name).
         "distribute_targets": distribute_target_choices(db.dataset_schema_keys, level.keys),
         "iterate_label": role_label_for("iterate", "process"),
+        # Which tab this level, the locations and the filters are for.
+        "settings_tab": settings_tab(db, node_id),
     }
 
 

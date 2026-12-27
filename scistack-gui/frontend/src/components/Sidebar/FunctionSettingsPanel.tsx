@@ -55,7 +55,7 @@ import {
 import PanelHeader, { SECTION_ATTR, SectionBadges } from './PanelHeader'
 import { badgesFor, functionBadges } from './sidebarBadges'
 import { useRunOptionDefaults } from '../../hooks/useRunOptionDefaults'
-import { levelBoxes } from './schemaLevelBoxes'
+import { levelBoxes, settingsTabText, type SettingsTab } from './schemaLevelBoxes'
 import {
   CHOOSE_A_KEY,
   type DistributeValue,
@@ -78,6 +78,8 @@ interface ResolvedSchemaLevel {
   disabled?: Record<string, string>
   /** Keys the Distribute target dropdown offers (scifor.distribute_target_choices). */
   distribute_targets?: string[]
+  /** Which tab these settings are for, when several tabs hold this step. */
+  settings_tab?: SettingsTab
 }
 
 interface VariantRow {
@@ -780,6 +782,8 @@ export default function FunctionSettingsPanel({ id, label, variants, constantNam
   // default_schema_level), so this panel cannot show a level the run then
   // ignores. null until loaded.
   const [resolvedLevel, setResolvedLevel] = useState<ResolvedSchemaLevel | null>(null)
+  // Several tabs hold this step's submodule and none is open: nothing to set.
+  const noTab = resolvedLevel?.settings_tab?.name === null
   const schemaLevelKey = schemaLevel === null ? 'unset' : JSON.stringify(schemaLevel)
   useEffect(() => {
     let cancelled = false
@@ -1266,8 +1270,12 @@ export default function FunctionSettingsPanel({ id, label, variants, constantNam
           (by key), or pick locations one by one. Everything runs until you
           say otherwise.
         </div>
+        {settingsTabText(resolvedLevel?.settings_tab) && (
+          <div style={styles.hint} data-testid="settings-tab">{settingsTabText(resolvedLevel?.settings_tab)}</div>
+        )}
         <button
           style={styles.locationBtn}
+          disabled={noTab}
           onClick={() => setPickerOpen(true)}
           type="button"
         >
@@ -1314,7 +1322,7 @@ export default function FunctionSettingsPanel({ id, label, variants, constantNam
                     <input
                       type="checkbox"
                       checked={checked}
-                      disabled={box.disabled}
+                      disabled={box.disabled || noTab}
                       onChange={() => toggleSchemaLevel(key)}
                       style={styles.checkbox}
                     />

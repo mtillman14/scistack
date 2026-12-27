@@ -509,6 +509,7 @@ class BatchSaveMixin:
             # record; the edges themselves travel typed on the GraphRecord.
             flat_meta_cleaned = {k: v for k, v in flat_meta.items() if k != "__branch_params"}
             nested = self._split_metadata(flat_meta_cleaned)
+            self._refuse_listed_keys(nested["schema"], rows.variable_class.__name__)
             all_nested.append(nested)
             combo_key = self._schema_combo_key(nested.get("schema", {}))
             if combo_key is not None and combo_key not in unique_schema_combos:

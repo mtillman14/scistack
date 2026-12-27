@@ -166,8 +166,10 @@ every key but `trial`, so it covers any trial there, and the step reads ✅.
   and moving used keys are built since 2026-12-06: `branched-schema-keys.md`.) The hidden Expected Locations feature (`expectation.py`,
   `sharing = per_parent`) holds a ragged-like idea of its own; it stays
   hidden and must read `key_roles` if it is ever shown again.
-- The MATLAB loop uses the same Python masks, but no MATLAB test passes a
-  missing combo value (cases 19-21 are Python only).
+- The MATLAB loop uses the same Python masks. A blank key reaches MATLAB as
+  `[]` (JSON null) and comes back so; `bridge/entry.py` `_blank_keys_as_none`
+  makes it `None` again. A list is refused as a record's key value on save
+  (`_refuse_listed_keys`): until 2026-12-26 one was saved as the text `[]`.
 
 ## A loader and the keys its path does not name (2026-12-24)
 

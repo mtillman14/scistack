@@ -957,6 +957,10 @@ def duplicate_pipeline(pipeline_id: str, new_name: str) -> dict:
     db = get_db()
     new_pid = ps.create_pipeline(db, new_name)
     _old_to_new, n_nodes, n_edges = _clone_nodes(db, pipeline_id, None, new_pid)
+    # The submodules on it are shared, not copied; its settings for them are.
+    from scistack_gui.stores import intent_store
+
+    intent_store.copy_tab_settings(db, pipeline_id, new_pid)
 
     # Sanity-check: the copy must compile like any other pipeline. A
     # failure here means something in the copy was inconsistent — clean up
@@ -999,7 +1003,10 @@ def duplicate_placement(use_id: str, new_name: str) -> dict:
     use = next((u for u in ps.get_pipeline_uses(db) if u["use_id"] == use_id), None)
     if use is None:
         raise ValueError(f"no placement {use_id!r}")
-    new_pid = duplicate_pipeline(use["child_pipeline_id"], new_name)["pipeline_id"]
+    from scistack_gui.domain.tabs import within_tab_of
+
+    with within_tab_of(db, use["parent_pipeline_id"]):  # this tab's settings are copied
+        new_pid = duplicate_pipeline(use["child_pipeline_id"], new_name)["pipeline_id"]
     ps.set_use_child(db, use_id, new_pid, new_name)
     logger.info(
         "[scope_service] duplicate_placement: %s now places '%s' (%s), a copy of %s",

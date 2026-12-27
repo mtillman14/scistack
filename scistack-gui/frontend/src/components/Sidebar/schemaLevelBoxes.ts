@@ -42,3 +42,16 @@ export function levelBoxes(
       return isDisabled ? { key, disabled: true, reason } : { key, disabled: false }
     })
 }
+
+/** The tab a step's settings are for (`tabs.settings_tab`): null when the step
+ *  has one set of them; `name` null when several tabs do and none is open. */
+export type SettingsTab = { name: string | null } | null | undefined
+
+/** The line above a submodule step's level, locations and filters. */
+export function settingsTabText(tab: SettingsTab): string | null {
+  if (!tab) return null
+  if (tab.name === null) {
+    return 'Each tab has its own level, locations and filters for this step. Open the submodule from a tab to set them.'
+  }
+  return `Level, locations and filters apply to the ${tab.name} tab only.`
+}

@@ -126,8 +126,11 @@ class CanvasFacts:
     def on(self, canvas: "str | None") -> dict:
         """What ``scidb.store.canvas_facts`` takes, for a run on *canvas*; {}
         when it cannot be read (the declaration alone then decides)."""
+        from scistack_gui.domain.tabs import within_tab_of
+
         try:
-            return {k: v for k, v in (("unused", self.unused(canvas)), ("fed_by", self.fed_by), ("arguments", self.arguments), ("makers", self.makers)) if v}
+            with within_tab_of(self._db, canvas):  # each tab selects its own locations
+                return {k: v for k, v in (("unused", self.unused(canvas)), ("fed_by", self.fed_by), ("arguments", self.arguments), ("makers", self.makers)) if v}
         except Exception:
             logger.warning("[canvas_facts] not read; only declared values decide", exc_info=True)
             return {}

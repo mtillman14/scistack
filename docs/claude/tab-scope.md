@@ -38,6 +38,33 @@ a tab with none behaves exactly as before.
   puts its older results out of date only inside the tab's scope
   (`iteration-level-identity.md`, "A run replaces results only inside its key scope").
 
+## What each tab has of its own on a shared submodule (2026-12-26)
+
+Rule: **another tab's history or settings never answer for this tab.**
+
+| Question | Owner | Read inside the tab |
+|---|---|---|
+| a step's stated level, locations, where-filters | `intent_store._location_statements` (scope spelling: `domain.tabs.settings_scopes`) | kept under `<submodule>@<tab>`; a library submodule's stay on its canvas |
+| an input's level | `scidb.run.schema_level.input_levels` | live records inside the Within |
+| that level before the input exists | `execution_service._planned_input_level` | the level planned for the step that makes it, plus `distribute` and what a loader takes from the Within (`schema_level.output_level`) |
+| the keys an output is saved at | `status.saved_keys` | records inside the Within |
+| has it run here | `status.verdict_of` | nothing to count = not run, unless left out on purpose |
+
+Wiring, run options, column choices and output names stay shared.
+
+- **Placing or pasting** a submodule on a further tab starts automatic. **Duplicating a tab**
+  copies its settings (`copy_tab_settings`). A submodule set up before it is placed keeps
+  them on its first tab (`settle_new_placement`).
+- **No tab named** (several hold it): the settings read as unset and setting one is refused
+  (`TabNotNamed`).
+- An export's statement carries `tab` (`canvas_snapshot`), so each tab's settings travel.
+- **Limit:** a function that returns a table with a further key column saves finer than its
+  plan. The step after it then runs too coarse, and keeps that level, because the level it
+  last ran at outranks its inputs. The log says which key to tick (`last ran once per`).
+- In the log: `[tab_settings]`, `[schema-level] ... within ...`, `level planned from`.
+
+In code there are no tabs: `docs/guide/two-tasks.md`.
+
 ## Using another task's data in a scoped tab
 
 The case: a tab scoped to `task = 6MWT` normalizes its EMG by a reference

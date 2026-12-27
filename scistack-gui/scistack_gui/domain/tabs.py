@@ -87,6 +87,56 @@ def tab_for(db, canvas: str, uses: "list | None" = None) -> "str | None":
     return next(iter(tabs)) if len(tabs) == 1 else None
 
 
+def settings_scopes(db, canvas: str, uses: "list | None" = None) -> "dict[str, str]":
+    """``{tab: scope}``: where each tab keeps its level, location selection and
+    where-filters for the steps on *canvas* (``intent_store``'s
+    ``schema_location``). THE owner of that spelling.
+
+    A tab's own canvas keeps them under its own id. A submodule's steps and
+    wiring are one instance on every tab, but these three are each tab's own
+    (user decision 2026-12-26: 6MWT has trials, 5x STS has none), kept under
+    ``<submodule>@<tab>``. A library submodule cannot be edited here, so every
+    tab uses the settings it ships with, kept on its canvas."""
+    from scistack_gui.stores import pipeline_store as ps
+
+    tabs = tabs_placing(db, canvas, uses)
+    if not tabs:
+        return {canvas: canvas}
+    if ps.library_owner(db, canvas) is not None:
+        return dict.fromkeys(tabs, canvas)
+    return {tab: f"{canvas}@{tab}" for tab in tabs}
+
+
+def settings_scope(db, canvas: str, uses: "list | None" = None) -> "str | None":
+    """:func:`settings_scopes` for the tab this is asked from; ``None`` when
+    several tabs hold *canvas*, each with its own, and none was named."""
+    scopes = settings_scopes(db, canvas, uses)
+    if len(set(scopes.values())) == 1:
+        return next(iter(scopes.values()))
+    return scopes.get(tab_for(db, canvas, uses) or "")
+
+
+def settings_tab(db, node_id: "str | None") -> "dict | None":
+    """For the settings panel: ``{"name"}`` of the tab a step's level, locations
+    and filters are for, when other tabs have their own; ``name`` None when no
+    tab was named, so they cannot be set. ``None``: the step has one set."""
+    from scistack_gui.stores import intent_store
+    from scistack_gui.stores import pipeline_store as ps
+
+    if not node_id:
+        return None
+    canvas = intent_store.scope_of_node(db, node_id)
+    if len(set(settings_scopes(db, canvas).values())) < 2:
+        return None
+    tab = tab_for(db, canvas)
+    return {"name": next((p["name"] for p in ps.list_pipelines(db) if p["pipeline_id"] == tab), tab)}
+
+
+def canvas_of_settings(scope: str) -> str:
+    """The canvas a statement's scope is about (``pre@tab`` -> ``pre``)."""
+    return scope.split("@", 1)[0]
+
+
 def canvases_under(tab: str, uses: list) -> set[str]:
     """*tab* and every submodule placed on it, at any depth."""
     children: dict[str, list[str]] = {}

@@ -483,7 +483,8 @@ def _strip_locations(snap) -> None:
                 if not value:
                     continue
                 s = {**s, "value": value}
-            statements.append(s)
+            # A library's settings are one for every tab.
+            statements.append({k: v for k, v in s.items() if k != "tab"})
         n.statements = statements
 
 
@@ -961,11 +962,14 @@ def switch_project(db, plan: LibraryPlan, report: AuthoringReport) -> None:
     project_names.clear_cache()
     reload_registries_from_disk(db_path)
 
+    from scistack_gui.stores import intent_store
+
     hashes = {d["name"]: definition_hash(d) for d in plan.documents}
     owned = []
     for pid, doc_name, doc_pid in plan.owners:
         if doc_name not in hashes or ps.get_pipeline(db, pid) is None:
             continue
+        intent_store.settings_to_library(db, pid)
         ps.set_library_owner(db, pid, plan.library, doc_name, doc_pid, hashes[doc_name])
         owned.append(pid)
 

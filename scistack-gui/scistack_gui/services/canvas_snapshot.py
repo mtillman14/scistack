@@ -59,7 +59,9 @@ class NodeSnap:
     #: are the authority for everything else.
     config: dict = field(default_factory=dict)
     #: Intent statements about the node, minus subject and scope:
-    #: ``{subject_kind, aspect, key, value, surface, stated_at}``.
+    #: ``{subject_kind, aspect, key, value, surface, stated_at}``, and ``tab``
+    #: for a submodule step's level, locations and filters, which each tab has
+    #: its own of (``domain.tabs.settings_scopes``).
     statements: list[dict] = field(default_factory=list)
 
 
@@ -178,6 +180,27 @@ def _statement_dict(st) -> dict:
     }
 
 
+def _captured_statements(db, node_id: str, canvas: str, captured_tabs: "dict[str, str]") -> list[dict]:
+    """*node_id*'s statements as data. *captured_tabs* (``{tab: scope}``): the
+    captured tabs that keep their own settings for *canvas*; each travels.
+    With none captured (a submodule on its own) the asking tab's do."""
+    from scidb.provenance.intent import ASPECT_SCHEMA_LOCATION
+    from scistack_gui.ids import strip_placement
+    from scistack_gui.stores import intent_store
+
+    out = [_statement_dict(st) for st in intent_store.resolved_statements(db, node_id, canvas)]
+    if not captured_tabs:
+        return out
+    out = [s for s in out if s["aspect"] != ASPECT_SCHEMA_LOCATION]
+    tab_of = {scope: tab for tab, scope in captured_tabs.items()}
+    for st in intent_store.load_statements(
+        db, aspect=ASPECT_SCHEMA_LOCATION, subject_refs=[strip_placement(node_id)], scopes=list(tab_of)
+    ):
+        if st.scope in tab_of:
+            out.append({**_statement_dict(st), "tab": tab_of[st.scope]})
+    return out
+
+
 def capture(db, pipeline_ids: list[str], node_ids: "list[str] | None" = None) -> CanvasSnapshot:
     """Read the canvas of each pipeline in *pipeline_ids* (its OWN content,
     never recursing; pass the closure to get submodules too).
@@ -196,8 +219,14 @@ def capture(db, pipeline_ids: list[str], node_ids: "list[str] | None" = None) ->
         raise ValueError("capture: a node selection needs exactly one pipeline")
     wanted = None if node_ids is None else set(node_ids)
 
+    from scistack_gui.domain.tabs import settings_scopes
+
     snap = CanvasSnapshot()
     for pid in pipeline_ids:
+        captured_tabs = {
+            tab: scope for tab, scope in settings_scopes(db, pid).items()
+            if tab in pipeline_ids and scope != pid
+        }
         # Structure only: the step verdicts are most of a build, and unread here.
         graph = get_pipeline_graph(db, pid, run_states=False)
         # Read AFTER the graph build: building graduates manual nodes onto
@@ -253,10 +282,7 @@ def capture(db, pipeline_ids: list[str], node_ids: "list[str] | None" = None) ->
                     has_position=pos is not None,
                     manual=nid in manual or bare in manual,
                     config=_blob_leftovers(configs.get(bare, {})),
-                    statements=[
-                        _statement_dict(st)
-                        for st in intent_store.resolved_statements(db, nid, pid)
-                    ],
+                    statements=_captured_statements(db, nid, pid, captured_tabs),
                 )
             )
             captured.add(nid)
@@ -337,7 +363,7 @@ def apply(
     pipeline's re-sync must write the same ids every time:
     ``ids.library_node_id`` / ``ids.library_use_id``).
     """
-    from scidb.provenance.intent import SURFACE_STORE, Statement
+    from scidb.provenance.intent import ASPECT_SCHEMA_LOCATION, SURFACE_STORE, Statement
 
     from scistack_gui import ids
     from scistack_gui.stores import intent_store
@@ -357,22 +383,27 @@ def apply(
         ps.write_manual_node(db, new_id, n.node_type, n.label, target_pid)
         if n.config:
             ps.update_node_config(db, new_id, n.config)
-        rows = [
-            Statement(
+        rows, settings = [], []
+        for s in n.statements:
+            tab = pipeline_map.get(s.get("tab"))
+            st = Statement(
                 subject_kind=s["subject_kind"],
                 subject_ref=new_id,
                 aspect=s["aspect"],
                 value=s["value"],
                 key=s.get("key"),
-                scope=target_pid,
+                scope=f"{target_pid}@{tab}" if tab else target_pid,
                 surface=s.get("surface") or SURFACE_STORE,
                 stated_at=s.get("stated_at"),
             )
-            for s in n.statements
-        ]
+            # A library's are its canvas's, one for every tab.
+            per_tab = st.aspect == ASPECT_SCHEMA_LOCATION and not tab and node_id_for is None
+            (settings if per_tab else rows).append(st)
         if rows:
             intent_store.put_statements(db, rows)
-            n_statements += len(rows)
+        n_statements += len(rows)
+        if settings:
+            n_statements += intent_store.put_locations_on(db, target_pid, settings)
         layout_store.write_node_position(new_id, n.x + dx, n.y + dy, pipeline_id=target_pid)
 
     for u in snap.uses:
@@ -458,6 +489,7 @@ def signature(snap: CanvasSnapshot, pipeline_id: str, child_identity: "dict[str,
         stmts = sorted(
             _canon({k: s.get(k) for k in ("subject_kind", "aspect", "key", "value")})
             for s in n.statements
+            if not s.get("tab")  # a tab's own settings are not the submodule's content
         )
         nodes.add((n.node_type, n.label, _canon(n.config), tuple(stmts)))
     uses = set()

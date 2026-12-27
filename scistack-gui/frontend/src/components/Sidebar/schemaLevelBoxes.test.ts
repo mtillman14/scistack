@@ -10,7 +10,7 @@ import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-import { levelBoxes } from './schemaLevelBoxes.js'
+import { levelBoxes, settingsTabText } from './schemaLevelBoxes.js'
 
 interface Case {
   id: number
@@ -65,4 +65,10 @@ test('a payload with no offered/disabled shows every key, enabled', () => {
 test('a ticked key is never disabled', () => {
   const boxes = levelBoxes(ALL, { disabled: { location: 'why' } }, ['location'])
   assert.equal(boxes.find(b => b.key === 'location')?.disabled, false)
+})
+
+test('a step on several tabs says which tab its settings are for', () => {
+  assert.equal(settingsTabText(null), null)
+  assert.equal(settingsTabText({ name: '5x STS' }), 'Level, locations and filters apply to the 5x STS tab only.')
+  assert.match(settingsTabText({ name: null })!, /Open the submodule from a tab/)
 })

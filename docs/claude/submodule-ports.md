@@ -107,6 +107,8 @@ submodules would be stored differently.
 
 ## One wiring per tab
 
+(A step's level, locations and filters are each tab's own too: `tab-scope.md`.)
+
 What a submodule's ports are connected to belongs to the TAB it is placed on
 (user decision 2026-12-23, replacing "one wiring per submodule" of 2026-11-03).
 Its steps are shared. So 5x STS feeds `preprocess_emg` from `emgPath_STS` while

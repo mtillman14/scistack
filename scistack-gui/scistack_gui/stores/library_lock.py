@@ -85,6 +85,11 @@ def library_writes():
         _permit.reset(token)
 
 
+def writing_library() -> bool:
+    """Is a library's own content being written (:func:`library_writes`)?"""
+    return _permit.get()
+
+
 def internal(fn):
     """Mark a store operation as INTERNAL bookkeeping (graduating a node onto
     its history twin, rebasing ids, migrating config between ids): it runs

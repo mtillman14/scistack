@@ -314,3 +314,195 @@ def test_a_run_thread_keeps_the_tab(client):
     with within_tab("sts"):
         _start_run_thread("r1", body, db=None)
     assert done.wait(10) and seen == ["sts"]
+
+
+# ---------------------------------------------------------------------------
+# Level, locations and filters are each tab's own
+# (.claude/plan-per-tab-step-settings.md, stage 4)
+# ---------------------------------------------------------------------------
+
+SETTINGS = {
+    "schemaLevel": ["subject"],
+    "schemaSelection": [{"subject": "3"}],
+    "whereFilters": [{"kind": "test"}],
+}
+
+
+def _config(tab, node_id="loader"):
+    with within_tab(tab):
+        return ps.get_node_config(get_db(), node_id)
+
+
+def _set(tab, config, node_id="loader"):
+    with within_tab(tab):
+        ps.update_node_config(get_db(), node_id, config)
+
+
+def _panel(tab, stated=None):
+    from scistack_gui.services.execution_service import node_schema_level
+
+    with within_tab(tab):
+        return node_schema_level(get_db(), "loader", "load_emg", stated)
+
+
+class TestEachTabHasItsOwnSettings:
+    @pytest.mark.parametrize("key", sorted(SETTINGS))
+    def test_a_setting_made_on_one_tab_is_not_on_the_other(self, two_tabs, key):
+        _set(two_tabs["sts"], {key: SETTINGS[key]})
+        assert _config(two_tabs["sts"])[key] == SETTINGS[key]
+        assert key not in _config("main")
+        _set("main", {key: []})
+        assert _config(two_tabs["sts"])[key] == SETTINGS[key]
+
+    def test_run_options_stay_shared(self, two_tabs):
+        _set(two_tabs["sts"], {"runOptions": {"as_table": True}})
+        assert _config("main")["runOptions"] == {"as_table": True}
+
+    def test_with_no_tab_named_they_read_unset_and_cannot_be_set(self, two_tabs):
+        from scistack_gui.stores.intent_store import TabNotNamed
+
+        _set(two_tabs["sts"], SETTINGS)
+        assert not set(SETTINGS) & set(_config(None))
+        with pytest.raises(TabNotNamed, match="Open the submodule from the tab"):
+            _set(None, {"schemaLevel": ["subject"]})
+        # The panel sends every setting on each save: another one still saves.
+        _set(None, {"runOptions": {"as_table": True}, "schemaLevel": None, "whereFilters": []})
+        assert _config(None)["runOptions"] == {"as_table": True}
+        assert _config(two_tabs["sts"])["schemaLevel"] == ["subject"]
+
+    def test_the_panel_names_the_tab(self, client, two_tabs):
+        _ok(_connect_sts(client, two_tabs))
+        assert _panel(two_tabs["sts"])["settings_tab"] == {"name": "5x STS"}
+        assert _panel(None)["settings_tab"] == {"name": None}
+
+    def test_a_submodule_on_one_tab_names_none(self, client, two_tabs):
+        _ok(client.delete(f"/api/pipeline-uses/{two_tabs['u_sts']}"))
+        assert _panel("main")["settings_tab"] is None
+
+    def test_settings_from_before_are_not_used(self, two_tabs):
+        """D1: a statement on the submodule itself names no tab."""
+        from scidb.provenance.intent import ASPECT_SCHEMA_LOCATION, SUBJECT_CALL_SITE, Statement
+        from scistack_gui.stores import intent_store
+
+        intent_store.put_statements(get_db(), [Statement(
+            subject_kind=SUBJECT_CALL_SITE, subject_ref="loader", aspect=ASPECT_SCHEMA_LOCATION,
+            value=SETTINGS, scope=two_tabs["pre"],
+        )])
+        for tab in ("main", two_tabs["sts"], None):
+            assert not set(SETTINGS) & set(_config(tab)), tab
+
+    def test_which_locations_a_step_selects_is_the_tabs(self, client, two_tabs):
+        from scistack_gui.services.canvas_facts_service import CanvasFacts
+
+        _ok(_connect_sts(client, two_tabs))
+        _set(two_tabs["sts"], {"schemaSelection": [{"subject": "3"}]})
+        facts = lambda tab: CanvasFacts(get_db()).on(tab).get("makers", {})
+        assert facts("main") == {}
+        assert facts(two_tabs["sts"])["LoadedEMG"][0]["locations"] == [{"subject": "3"}]
+
+
+class TestSettingsFollowTheTab:
+    def test_a_submodule_set_up_before_it_is_placed_keeps_its_settings(self, client):
+        new = lambda n: client.post("/api/pipelines", json={"name": n}).json()["pipeline_id"]
+        inner, outer = new("inner"), new("outer")
+        _place(client, "loader", "functionNode", "load_emg", inner)
+        _set(None, SETTINGS)
+        _use(client, outer, inner)
+        assert _config(None)["schemaLevel"] == ["subject"]
+        _use(client, "main", outer)
+        assert _config("main")["schemaLevel"] == ["subject"]
+        other = client.post("/api/hypotheses", json={"name": "other"}).json()["pipeline_id"]
+        _use(client, other, outer)
+        assert "schemaLevel" not in _config(other), "a further tab starts automatic"
+        assert _config("main")["schemaLevel"] == ["subject"]
+
+    def test_duplicating_a_tab_copies_its_settings(self, client, two_tabs):
+        from scistack_gui.services.scope_service import duplicate_hypothesis
+
+        _set(two_tabs["sts"], SETTINGS)
+        copy = duplicate_hypothesis(two_tabs["sts"], "copy")["pipeline_id"]
+        assert _config(copy)["schemaLevel"] == ["subject"]
+        _set(copy, {"schemaLevel": ["session"]})
+        assert _config(two_tabs["sts"])["schemaLevel"] == ["subject"]
+        assert "schemaLevel" not in _config("main")
+
+    def test_making_one_placement_independent_keeps_that_tabs_settings(self, client, two_tabs):
+        from scistack_gui.services.scope_service import duplicate_placement
+
+        _set(two_tabs["sts"], SETTINGS)
+        _set("main", {"schemaLevel": ["session"]})
+        new = duplicate_placement(two_tabs["u_sts"], "own")["pipeline_id"]
+        node = next(i for i, m in ps.get_manual_nodes(get_db(), new).items() if m["label"] == "load_emg")
+        assert _config(two_tabs["sts"], node)["schemaLevel"] == ["subject"]
+        assert _config("main")["schemaLevel"] == ["session"]
+
+    def test_a_step_extracted_to_a_submodule_keeps_its_settings(self, client):
+        from scistack_gui.services.scope_service import extract_to_submodule
+
+        _place(client, "a", "variableNode", "RawA", "main")
+        _place(client, "step", "functionNode", "load_emg", "main")
+        _place(client, "b", "variableNode", "OutB", "main")
+        _edge(client, "e1", "a", "step", target_handle="in__path")
+        _edge(client, "e2", "step", "b")
+        _set("main", SETTINGS, "step")
+        new = extract_to_submodule("main", ["step"], "sub")["pipeline_id"]
+        node = next(i for i, m in ps.get_manual_nodes(get_db(), new).items() if m["label"] == "load_emg")
+        assert _config("main", node)["schemaLevel"] == ["subject"]
+
+    def test_an_export_carries_each_tabs_settings(self, two_tabs):
+        from scistack_gui.services import canvas_snapshot
+
+        db = get_db()
+        _set(two_tabs["sts"], SETTINGS)
+        _set("main", {"schemaLevel": ["session"]})
+        pids = [p["pipeline_id"] for p in ps.list_pipelines(db)]
+        snap = canvas_snapshot.CanvasSnapshot.from_dict(canvas_snapshot.capture(db, pids).to_dict())
+        there = {p: ps.create_pipeline(db, f"copy of {p}") for p in pids}
+        ids = canvas_snapshot.apply(db, snap, there)
+        assert _config(there[two_tabs["sts"]], ids["loader"])["schemaLevel"] == ["subject"]
+        assert _config(there["main"], ids["loader"])["schemaLevel"] == ["session"]
+
+
+class TestLevelsOfAChainThatHasNotRun:
+    """Every level of a run is chosen before its first step runs."""
+
+    @pytest.fixture
+    def chain(self, client, two_tabs, monkeypatch):
+        from scidb import BaseVariable
+        from scistack_gui.project import registry
+
+        class RenamedEMG(BaseVariable):
+            pass
+
+        def rename_emg(emg):
+            return emg
+
+        monkeypatch.setitem(registry._functions, "rename_emg", rename_emg)
+        _place(client, "rename", "functionNode", "rename_emg", two_tabs["pre"])
+        _place(client, "renamed", "variableNode", "RenamedEMG", two_tabs["pre"])
+        _ok(_edge(client, "i3", "loaded", "rename", target_handle="in__emg"))
+        _ok(_edge(client, "i4", "rename", "renamed"))
+        _ok(_connect_sts(client, two_tabs))
+        return two_tabs
+
+    def _level(self, tab):
+        from scistack_gui.services.execution_service import node_schema_level
+
+        with within_tab(tab):
+            return node_schema_level(get_db(), "rename", "rename_emg")["keys"]
+
+    def test_it_is_the_level_planned_for_the_step_before(self, chain, caplog):
+        with caplog.at_level("INFO"):
+            assert self._level(chain["sts"]) == ["subject", "session"]
+        assert "level planned from load_emg" in caplog.text
+        _set(chain["sts"], {"schemaLevel": ["subject"]})
+        assert self._level(chain["sts"]) == ["subject"]
+        assert self._level("main") == ["subject", "session"], "the other tab's plan is its own"
+
+    def test_a_distribute_target_is_part_of_the_plan(self, chain):
+        _set(chain["sts"], {"schemaLevel": ["subject"], "runOptions": {"distribute": "session"}})
+        assert self._level(chain["sts"]) == ["subject", "session"]
+
+    def test_a_cycle_ends(self, client, chain):
+        _edge(client, "i5", "renamed", "loader", target_handle="in__path")
+        assert isinstance(self._level(chain["sts"]), list)

@@ -14,6 +14,8 @@ from gui_e2e import require_playwright  # noqa: E402
 
 require_playwright()
 
+from playwright.sync_api import expect  # noqa: E402
+
 from gui_e2e import (  # noqa: E402,F401
     STEP_TIMEOUT_MS, api_get, api_post, fit_view, gui_server, node, open_canvas, page, screenshot, seed,
 )
@@ -135,3 +137,36 @@ def test_an_input_made_in_a_submodule_opens_it(page, server):  # noqa: F811
     # While the panel is open, a click on the submodule follows.
     page.locator('[data-testid="node-submodule"][data-label="sub"]').click(position={"x": 60, "y": 8})
     _name(page, "submodule-name", "sub")
+
+
+def test_a_level_set_on_one_tab_stays_on_that_tab(page, server):  # noqa: F811
+    """.claude/plan-per-tab-step-settings.md: one submodule, two tabs."""
+    other = api_post(server, "hypotheses", {"name": "Other tab"})["pipeline_id"]
+    main = next(h["name"] for h in api_get(server, "hypotheses")["hypotheses"] if h["pipeline_id"] == "main")
+    sub_id = next(p["pipeline_id"] for p in api_get(server, "pipelines")["pipelines"] if p["name"] == "sub")
+    api_post(server, f"pipelines/{other}/uses", {"child_pipeline_id": sub_id})
+    open_canvas(page, server, min_nodes=2)
+
+    def subject_box(tab: str):
+        page.get_by_text(tab, exact=True).first.click()
+        sub = page.locator('[data-testid="node-submodule"][data-label="sub"]')
+        sub.wait_for(timeout=STEP_TIMEOUT_MS)
+        fit_view(page)
+        sub.dblclick(position={"x": 60, "y": 8})
+        step = node(page, "function", "sv_double")
+        step.wait_for(timeout=STEP_TIMEOUT_MS)
+        fit_view(page)
+        step.click(position={"x": 40, "y": 8})  # the header: the counts open the Data window
+        page.get_by_test_id("settings-tab").filter(has_text=f"apply to the {tab} tab only").wait_for(
+            timeout=STEP_TIMEOUT_MS)
+        return page.get_by_role("checkbox", name="subject", exact=True)
+
+    box = subject_box("Other tab")
+    expect(box).to_be_checked()
+    with page.expect_response(lambda r: r.url.endswith("/config") and r.request.method == "PUT") as saved:
+        box.click()
+    assert saved.value.ok
+    expect(box).not_to_be_checked()
+    expect(subject_box(main)).to_be_checked()  # the first tab keeps its automatic level
+    expect(subject_box("Other tab")).not_to_be_checked()
+    screenshot(page, server, "settings_per_tab")

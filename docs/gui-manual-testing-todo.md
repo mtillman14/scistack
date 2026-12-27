@@ -7148,3 +7148,14 @@ Checked in a browser on a small two-step project, not on real MATLAB steps.
 - [ ] Click a step's line, go back up, then **Open on the canvas**: the canvas goes into the submodule with that step selected.
 - [ ] Run the first step named under "Starts at": the bar, the list and the table all move on to the next step.
 - [ ] The same submodule on the 5x STS tab shows that tab's own bar.
+
+## Level, locations and filters per tab — added 2026-12-26
+
+Checked in a browser on a small project, not on real MATLAB steps.
+
+- [ ] afl project, 5x STS, inside `preprocess_emg`: every step is Automatic, `renameFields` ticks subject, session and task, and the panel says the settings apply to the 5x STS tab only.
+- [ ] The same steps on the 6MWT tab still tick trial.
+- [ ] Before running it on 5x STS the submodule is red; after running it, green, and its Step view has no trial column.
+- [ ] Pick locations on one tab: the other tab's step still says everything.
+- [ ] Duplicate the 6MWT tab: the copy has its settings; changing one there leaves 6MWT's alone.
+- [ ] MATLAB: a run over data where only some records have a trial saves blank trials as blank (`—`), never `[]`.

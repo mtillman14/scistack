@@ -12,6 +12,7 @@ jobs, filtering, and exporting results.
 - [Tracking Lineage](lineage.md)
 - [Caching Computations](caching.md)
 - [Batch Processing (for_each)](for_each.md)
+- [One analysis on two tasks](two-tasks.md)
 - [Filtering & Selection](filters.md)
 - [Browsing & Exporting](browsing.md)
 - [Reading your log](reading-your-log.md)

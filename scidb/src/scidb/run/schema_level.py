@@ -189,11 +189,16 @@ def path_input_level(pi: Any, schema_keys) -> "list[str] | None":
     return None
 
 
-def input_levels(duck, variable_types, path_inputs, schema_keys) -> list[list[str]]:
-    """Each bound input's level: a variable's is the keys its records
-    populate (``provenance_query.variable_schema_keys``; a type with no
-    records has none), a PathInput's the keys its template names. An EMPTY
-    level is a real answer (dataset-level / no placeholder)."""
+def input_levels(duck, variable_types, path_inputs, schema_keys, *, within=None, planned=None) -> list[list[str]]:
+    """Each bound input's level: a variable's is the keys its live records
+    inside the key scope *within* populate (``provenance_query.
+    variable_schema_keys``; a type with none there has none), a PathInput's the
+    keys its template names. An EMPTY level is a real answer (dataset-level /
+    no placeholder).
+
+    *planned*: ``f(variable) -> level | None`` for a variable with no live
+    record there: the level its maker will save it at (:func:`output_level`).
+    Asked only then; a record always wins over a plan."""
     levels: list[list[str]] = []
     for pi in path_inputs or []:
         level = path_input_level(pi, schema_keys)
@@ -201,10 +206,39 @@ def input_levels(duck, variable_types, path_inputs, schema_keys) -> list[list[st
             levels.append(level)
     names = sorted({t for t in (variable_types or []) if t})
     if names:
-        levels.extend(
-            provenance_query.variable_schema_keys(duck, names, schema_keys).values()
-        )
+        found = provenance_query.variable_schema_keys(duck, names, schema_keys, within=within)
+        for name in names:
+            level = found.get(name)
+            if level is None and planned is not None:
+                level = planned(name)
+            if level is not None:
+                levels.append(level)
     return levels
+
+
+def scope_keys_saved(db, iterated, outputs, distribute, scope) -> list[str]:
+    """The keys of *scope* a LOADER saves although it does not iterate them:
+    those the scope holds at one value and other records of *outputs* name.
+    Left blank, the new records would sit at "not recorded" beside them
+    (2026-12-24). An output no record of which names the key keeps its own
+    level: demographics loaded per subject on a task's tab stay per subject."""
+    from scidb.store.unrecorded import named_keys
+
+    missing = [k for k, values in scope.items() if k not in iterated and len(values) == 1 and k != distribute]
+    if not missing or not outputs or db is None:
+        return []
+    return sorted(named_keys(db, outputs, missing))
+
+
+def output_level(db, iterated, outputs, *, loader: bool, distribute, scope) -> list[str]:
+    """The keys a step iterating *iterated* will save *outputs* at, before it
+    has run: its own, its ``distribute`` target, and what a loader takes from
+    the scope. A function that returns a table with a further key column saves
+    finer than this; nothing says so until it runs."""
+    keys = {*iterated, *([distribute] if isinstance(distribute, str) else [])}
+    if loader:
+        keys.update(scope_keys_saved(db, iterated, outputs, distribute, scope))
+    return [k for k in db.dataset_schema_keys if k in keys]
 
 
 # ---------------------------------------------------------------------------

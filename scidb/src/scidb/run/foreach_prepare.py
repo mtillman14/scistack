@@ -691,24 +691,12 @@ def _add_scoped_key_the_output_names(
     metadata_iterables: dict, output_names: "list[str] | None", distribute: "bool | str", db
 ) -> None:
     """A loader on a tab within ONE value of a key (``task = STS``) that does
-    not iterate that key saves it anyway, when the output's other records name
-    it. Left blank, the new records sit at "not recorded" beside them and the
-    tab's next step finds nothing (2026-12-24).
+    not iterate that key saves it anyway, by ``schema_level.scope_keys_saved``'s
+    rule."""
+    from scidb.run.schema_level import scope_keys_saved
 
-    An output no record of which names the key keeps its own level:
-    demographics loaded per subject on a task's tab stay per subject.
-    """
-    missing = [
-        k
-        for k, values in key_scope.current().items()
-        if k not in metadata_iterables and len(values) == 1 and k != distribute
-    ]
     db = db if db is not None else database_or_none()
-    if not missing or not output_names or db is None:
-        return
-    from scidb.store.unrecorded import named_keys
-
-    for key in sorted(named_keys(db, output_names, missing)):
+    for key in scope_keys_saved(db, metadata_iterables, output_names, distribute, key_scope.current()):
         metadata_iterables[key] = []
         Log.info(
             f"[loader] {key!r} added from the scope: other records of "

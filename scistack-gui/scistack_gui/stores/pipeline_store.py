@@ -1493,6 +1493,7 @@ def add_pipeline_use(
             f"placing this pipeline would create a dependency cycle "
             f"('{child_pipeline_id}' already reaches '{parent_pipeline_id}')"
         )
+    first_placement = _stands_alone(db, child_pipeline_id)
     use_id = use_id or f"use_{uuid.uuid4().hex[:12]}"
     # A use id is placed once (the old primary key refused a second row).
     if _current(db, USES, "use_id = ?", [use_id]):
@@ -1519,7 +1520,22 @@ def add_pipeline_use(
         use_id,
         binding or {},
     )
+    if first_placement:
+        _settle_settings(db, child_pipeline_id)
     return use_id
+
+
+def _stands_alone(db, pipeline_id: str) -> bool:
+    """Is *pipeline_id* placed nowhere?"""
+    return not any(u["child_pipeline_id"] == pipeline_id for u in get_pipeline_uses(db))
+
+
+def _settle_settings(db, pipeline_id: str) -> None:
+    from scistack_gui.stores import intent_store, library_lock
+
+    # A library's own submodules keep the settings on their canvases.
+    if not library_lock.writing_library():
+        intent_store.settle_new_placement(db, pipeline_id)
 
 
 def remove_pipeline_use(db, use_id: str) -> None:
@@ -1583,12 +1599,15 @@ def set_use_child(db, use_id: str, child_pipeline_id: str, child_name: str) -> N
 
     parent = _use_parent(db, use_id)
     library_lock.check_scope(db, parent, "changing a submodule")
+    first_placement = _stands_alone(db, child_pipeline_id)
     _set_columns(
         db, USES, "use_id = ?", [use_id], {"child_pipeline_id": child_pipeline_id},
         "set_use_child",
     )
     _upsert_node(db, use_id, "pipelineNode", child_name, parent)
     logger.info("[pipeline_store] set_use_child: %s -> %s", use_id, child_pipeline_id)
+    if first_placement:
+        _settle_settings(db, child_pipeline_id)
 
 
 def update_use_binding(db, use_id: str, binding: dict) -> None:

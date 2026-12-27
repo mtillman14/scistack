@@ -475,3 +475,15 @@ class TestKeyAddedLater:
             f"knee_height '—'; got {len(planned_a)}"
         )
         assert len(outputs_a) == 12, f"every record processed once; got {len(outputs_a)}"
+
+
+@pytest.mark.parametrize("value", [[], ["1"], np.array([])])
+def test_a_list_is_refused_as_a_records_key_value(db, value):
+    """2026-12-26: a blank trial from MATLAB was saved as the text '[]'."""
+    from scidb import SchemaKeyTypeError
+
+    before = db._duck.fetchall("SELECT count(*) FROM _record")
+    with pytest.raises(SchemaKeyTypeError, match="'trial'"):
+        UkRaw.save(np.array([1.0]), subject="P1", task="A", eyes=EYES[0], trial=value)
+    assert db._duck.fetchall("SELECT count(*) FROM _record") == before
+    assert UkRaw.load(subject="P3", trial=list(TRIALS)), "a list is still a query"

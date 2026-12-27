@@ -22,9 +22,10 @@ answers. This is the one shape:
   (:func:`rekey_subject`) covers every aspect instead of one migration per
   table.
 * ``scope`` is on every row. Resolution walks ``scope -> global`` and
-  nothing else; a duplicated hypothesis COPIES rows (:func:`copy_scope`)
+  nothing else; a duplicated hypothesis COPIES rows (``canvas_snapshot``)
   rather than inheriting them, so editing the copy can never reach the
-  original.
+  original. ``schema_location`` on a submodule is kept per tab
+  (``domain.tabs.settings_scopes``).
 * ``origin`` records which surface a statement came from, so precedence is
   data rather than convention (``scidb.provenance.intent``).
 
@@ -43,6 +44,8 @@ from __future__ import annotations
 import json
 import logging
 from datetime import datetime
+
+from scifor.failures import ActionableError
 
 from scidb.store import tables
 from sciduckdb import append_log
@@ -203,8 +206,11 @@ def load_statements(
     subject_kind: str | None = None,
     key: str | None = None,
     ref_prefix: str | None = None,
+    every_tab_of: str | None = None,
 ) -> list[Statement]:
-    """Statements, filtered in SQL rather than in Python.
+    """Statements, filtered in SQL rather than in Python. *every_tab_of*: made
+    on that canvas or kept for it by any tab (``domain.tabs.settings_scopes``),
+    plus ``global``.
 
     Filtering here and indexing once
     (``scidb.provenance.intent.index_statements``) is what keeps resolution off the N+1
@@ -234,6 +240,9 @@ def load_statements(
         wanted_scopes = sorted(set(wanted_scopes) | {GLOBAL_SCOPE})
         clauses.append(f"scope IN ({', '.join('?' * len(wanted_scopes))})")
         params.extend(wanted_scopes)
+    if every_tab_of:
+        clauses.append("(scope IN (?, ?) OR starts_with(scope, ?))")
+        params.extend([GLOBAL_SCOPE, every_tab_of, f"{every_tab_of}@"])
     if clauses:
         sql += " WHERE " + " AND ".join(clauses)
 
@@ -442,12 +451,125 @@ def resolved_statements(db, subject_ref: str, scope: str) -> list[Statement]:
     """
     from scistack_gui.ids import strip_placement
 
+    bare = strip_placement(subject_ref)
     resolved: dict[tuple[str, str | None], Statement] = {}
-    for st in _in_scope_order(
-        load_statements(db, subject_refs=[strip_placement(subject_ref)], scopes=[scope])
+    for st in _in_scope_order(load_statements(db, subject_refs=[bare], scopes=[scope])):
+        if st.aspect != ASPECT_SCHEMA_LOCATION:
+            resolved[(st.aspect, st.key)] = st
+    return [*resolved.values(), *_location_statements(db, scope, [bare])]
+
+
+def _location_statements(db, canvas: str, refs=None) -> list[Statement]:
+    """The ``schema_location`` statements in force for the steps on *canvas*
+    (*refs*: only these), from the tab this is asked from
+    (``domain.tabs.settings_scope``). THE read of that aspect.
+
+    For a submodule nothing stands in for a tab's own statement: not another
+    tab's, nor one on the submodule itself or ``global`` from before
+    2026-12-26. Such a step is automatic."""
+    from scistack_gui.domain.tabs import settings_scope
+
+    rows = load_statements(
+        db, aspect=ASPECT_SCHEMA_LOCATION, subject_kind=SUBJECT_CALL_SITE, subject_refs=refs,
+        every_tab_of=canvas,
+    )
+    if not rows:
+        return []  # no tab to work out: most canvases state nothing
+    if canvas == GLOBAL_SCOPE:
+        return rows
+    scope = settings_scope(db, canvas)
+    accepted = {GLOBAL_SCOPE, canvas} if scope == canvas else {scope}
+    used = {st.subject_ref: st for st in _in_scope_order([st for st in rows if st.scope in accepted])}
+    logger.debug(
+        "[tab_settings] canvas %s: level/locations/filters from %s for %d step(s); %d statement(s) of "
+        "other tabs not used",
+        canvas, scope or "no tab (several hold it, none named)", len(used), len(rows) - len(used),
+    )
+    return list(used.values())
+
+
+def put_locations_on(db, canvas: str, statements: list[Statement]) -> int:
+    """Write ``schema_location`` *statements* for steps on *canvas*: in the tab
+    this is asked from, or in every tab holding it when none was named."""
+    from dataclasses import replace
+
+    from scistack_gui.domain.tabs import settings_scope, settings_scopes
+
+    one = settings_scope(db, canvas)
+    scopes = [one] if one else sorted(set(settings_scopes(db, canvas).values()))
+    rows = [replace(st, scope=scope) for st in statements for scope in scopes]
+    put_statements(db, rows)
+    return len(rows)
+
+
+def _move_settings(db, moves: "list[tuple[str, str]]", why: str, *, refs=None, keep: bool = False) -> int:
+    """Move (*keep*: copy) every ``schema_location`` statement from one scope
+    to another, for each ``(from, to)`` of *moves*. A scope may go to several."""
+    from dataclasses import replace
+
+    moves = [(a, b) for a, b in moves if a != b]
+    if not moves:
+        return 0
+    by_scope: dict[str, list[Statement]] = {}
+    for st in load_statements(
+        db, aspect=ASPECT_SCHEMA_LOCATION, subject_refs=refs, scopes=[a for a, _ in moves]
     ):
-        resolved[(st.aspect, st.key)] = st
-    return list(resolved.values())
+        by_scope.setdefault(st.scope, []).append(st)
+    rows = [replace(st, scope=b) for a, b in moves for st in by_scope.get(a, ())]
+    if not rows:
+        return 0
+    with _duck(db).transaction("intent_store.move_settings"):
+        put_statements(db, rows)
+        for a in ({a for a, _ in moves} if not keep else ()):
+            for st in by_scope.get(a, ()):
+                clear_aspect(db, st.subject_ref, ASPECT_SCHEMA_LOCATION, a)
+    logger.info("[tab_settings] %s: %d statement(s) %s", why, len(rows), moves)
+    return len(rows)
+
+
+def settle_new_placement(db, canvas: str) -> int:
+    """*canvas* was just placed for the FIRST time: what was set on it, and on
+    the submodules inside it, while it stood alone now belongs to the tab(s)
+    it is on. A canvas already on a tab is not touched: a further tab starts
+    automatic."""
+    from scistack_gui.domain.tabs import canvases_under, settings_scopes, tabs_placing
+    from scistack_gui.stores import pipeline_store as ps
+
+    uses = ps.get_pipeline_uses(db)
+    tabs = tabs_placing(db, canvas, uses)
+    moves = []
+    for c in sorted(canvases_under(canvas, uses)):
+        alone = c if c == canvas else f"{c}@{canvas}"
+        moves += [(alone, s) for tab, s in settings_scopes(db, c, uses).items() if tab in tabs]
+    return _move_settings(db, moves, f"{canvas} placed")
+
+
+def copy_tab_settings(db, source: str, copy: str) -> int:
+    """*copy* is a duplicate of canvas *source*, holding the same submodules:
+    give it the settings *source*'s tab has for them."""
+    from scistack_gui.domain.tabs import canvases_under, tab_for
+    from scistack_gui.stores import pipeline_store as ps
+
+    uses = ps.get_pipeline_uses(db)
+    tab = tab_for(db, source, uses)
+    if tab is None:
+        return 0
+    inside = sorted(canvases_under(copy, uses) - {copy})
+    return _move_settings(
+        db, [(f"{c}@{tab}", f"{c}@{copy}") for c in inside], f"{copy} duplicates {source}", keep=True
+    )
+
+
+def settings_to_library(db, canvas: str) -> int:
+    """*canvas* is about to become a library's, whose settings are one for
+    every tab: those of the tab this is asked from."""
+    from scistack_gui.domain.tabs import settings_scope
+
+    scope = settings_scope(db, canvas)
+    if scope is None:
+        logger.info("[tab_settings] %s shared as a library from no one tab: its steps are automatic", canvas)
+        return 0
+    return _move_settings(db, [(scope, canvas)], f"{canvas} shared as a library", keep=True)
 
 
 def copy_subject(
@@ -481,7 +603,8 @@ def copy_subject(
         replace(st, subject_ref=dst_ref, scope=dst_scope)
         for st in resolved_statements(db, src_ref, src_scope)
     ]
-    put_statements(db, rows)
+    put_statements(db, [st for st in rows if st.aspect != ASPECT_SCHEMA_LOCATION])
+    put_locations_on(db, dst_scope, [st for st in rows if st.aspect == ASPECT_SCHEMA_LOCATION])
     if rows:
         logger.info(
             "[intent_store] copied %d statement(s): %s@%s -> %s@%s",
@@ -510,6 +633,13 @@ def move_subject_scope(db, node_id: str, src_scope: str, dst_scope: str) -> int:
     if src_scope == dst_scope:
         return 0
     bare = strip_placement(node_id)
+    # Each tab's level, locations and filters follow on that tab.
+    from scistack_gui.domain.tabs import settings_scopes
+
+    before, after = settings_scopes(db, src_scope), settings_scopes(db, dst_scope)
+    n_settings = _move_settings(
+        db, [(before[tab], after[tab]) for tab in before if tab in after], f"{bare} moved", refs=[bare]
+    )
     # load_statements adds `global` to any scope filter, so narrow it here.
     rows = [
         st
@@ -517,7 +647,7 @@ def move_subject_scope(db, node_id: str, src_scope: str, dst_scope: str) -> int:
         if st.scope == src_scope
     ]
     if not rows:
-        return 0
+        return n_settings
     # A move is appends plus tombstones, in one transaction (plan §3.1).
     with _duck(db).transaction("intent_store.move_subject_scope"):
         put_statements(db, [replace(st, scope=dst_scope) for st in rows])
@@ -532,7 +662,7 @@ def move_subject_scope(db, node_id: str, src_scope: str, dst_scope: str) -> int:
         dst_scope,
         sorted({st.aspect for st in rows}),
     )
-    return len(rows)
+    return len(rows) + n_settings
 
 
 def move_edge_hides(db, src_scope: str, dst_scope: str, is_moved) -> list[str]:
@@ -661,6 +791,10 @@ def _now() -> str:
 #: location-related settings under their own names — one owner for the
 #: spelling is the panel, and re-spelling them here would only add a seam.
 SCHEMA_LOCATION_KEYS = ("schemaSelection", "schemaLevel", "whereFilters")
+
+
+class TabNotNamed(ActionableError, ValueError):
+    """A setting that is each tab's own, saved without saying for which tab."""
 
 
 def scope_of_node(db, node_id: str) -> str:
@@ -892,9 +1026,24 @@ def set_schema_location(
     """
     from scistack_gui.ids import strip_placement
 
+    from scistack_gui.domain.tabs import settings_scope
+
     bare = strip_placement(node_id)
-    scope = scope or scope_of_node(db, node_id)
+    canvas = scope or scope_of_node(db, node_id)
     value = {k: v for k, v in (location or {}).items() if k in SCHEMA_LOCATION_KEYS}
+    scope = settings_scope(db, canvas)
+    if scope is None:
+        # Read as unset too (_location_statements), so a save of the node's
+        # OTHER settings carries nothing here.
+        if any(v is not None and v != [] for k, v in value.items() if k != "schemaLevel") or (
+            value.get("schemaLevel") is not None
+        ):
+            logger.warning("[tab_settings] refused for %s: canvas %s is on several tabs, none named", bare, canvas)
+            raise TabNotNamed(
+                "This step's submodule is on several tabs, and each tab has its own level, "
+                "locations and filters. Open the submodule from the tab you want to set them for."
+            )
+        return
     statements = [
         Statement(
             subject_kind=SUBJECT_CALL_SITE,
@@ -1022,11 +1171,7 @@ def node_config_overlay(db, scope: str = GLOBAL_SCOPE) -> dict[str, dict]:
             formats = normalize_pathoutput_formats(by_param)
             if formats:
                 out[ref][PATH_OUTPUT_FORMATS_KEY] = formats
-    for st in _in_scope_order(
-        load_statements(
-            db, aspect=ASPECT_SCHEMA_LOCATION, subject_kind=SUBJECT_CALL_SITE, scopes=wanted
-        )
-    ):
+    for st in _location_statements(db, wanted[0]):
         if isinstance(st.value, dict):
             entry = out.setdefault(st.subject_ref, {})
             for k in SCHEMA_LOCATION_KEYS:
@@ -1048,7 +1193,9 @@ def node_config_overlay_every_scope(db) -> dict[str, dict]:
     from scistack_gui.ids import ROOT_SCOPE, placement_id
 
     out = dict(node_config_overlay(db, ROOT_SCOPE))
-    for scope in scopes(db):
+    from scistack_gui.domain.tabs import canvas_of_settings
+
+    for scope in sorted({canvas_of_settings(s) for s in scopes(db)}):
         if scope in (GLOBAL_SCOPE, ROOT_SCOPE):
             continue
         for bare, cfg in node_config_overlay(db, scope).items():

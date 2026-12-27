@@ -8,6 +8,19 @@ by adding a new entry that supersedes it, not by editing the old one.
 
 ---
 
+## D-2026-12-26-1 — A submodule step's level, locations and filters belong to the tab
+
+**Context.** `preprocess_emg` is one submodule on 6MWT (trials) and 5x STS (none). Its
+hand-set level, and every automatic one, was 6MWT's, and it was green on 5x STS where
+nothing had run.
+**Decision (user, D1a and D2a of `.claude/plan-per-tab-step-settings.md`).** Those three
+settings are each tab's own; unset is automatic, never another tab's. Statements made on the
+submodule before this are not read (they name no tab). In code, `task=["STS"]` with no Within
+still replaces results everywhere, and now warns: treating it as a Within would leave
+`subject=["P1"]`'s other subjects current at the old options.
+
+**Full account:** `tab-scope.md`.
+
 ## D-2026-12-23-2 — A run replaces older results only inside its key scope
 
 **Context.** Run options (the keys iterated, `distribute`, ...) were judged per function

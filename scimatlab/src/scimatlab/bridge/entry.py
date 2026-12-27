@@ -1195,6 +1195,35 @@ def _run_db(db):
     return database_or_none()
 
 
+def _blank_keys_as_none(df, schema_keys):
+    """*df* with every empty array in a schema-key column as ``None``.
+
+    A combination that leaves a key blank goes to MATLAB as JSON ``null``,
+    which MATLAB reads as ``[]`` and hands back. ``None`` is Python's one
+    spelling of "not recorded" (``scidb.store.unrecorded``). 2026-12-26:
+    ``RenamedEMG`` was saved at ``trial='[]'``."""
+    import pandas as pd
+    from scidb.model.log import Log as _Log
+
+    def empty(value) -> bool:
+        return not isinstance(value, (str, bytes)) and hasattr(value, "__len__") and len(value) == 0
+
+    if not isinstance(df, pd.DataFrame):
+        return df
+    found = {}
+    for key in schema_keys:
+        if key in df.columns and df[key].dtype == object:
+            blank = [empty(v) for v in df[key]]
+            if any(blank):
+                found[key] = pd.Series(
+                    [None if b else v for v, b in zip(df[key], blank)], index=df.index, dtype=object
+                )
+    if found:
+        _Log.info(f'[bridge] blank key value(s) from MATLAB read as "not recorded": {sorted(found)}')
+        df = df.assign(**found)
+    return df
+
+
 def _save_matlab_results(handle, cached: dict, recorder, result_dataframes, save, introspect):
     """:func:`for_each_save`'s save phase. *recorder*: the run's, when its
     MATLAB loop reached its summary, else None."""
@@ -1229,6 +1258,7 @@ def _save_matlab_results(handle, cached: dict, recorder, result_dataframes, save
         # Positions stay aligned with state.output_names: a None (nothing
         # returned for that output) is handled by _merge_output_tables.
         dfs = list(result_dataframes)
+    dfs = [_blank_keys_as_none(df, state.current_schema_keys or []) for df in dfs]
 
     if reverse_map:
         dfs = [
