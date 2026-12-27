@@ -1,14 +1,9 @@
 """
-Tests for execution_service's hidden-constant-value filtering (see
-.claude/plan-constant-source-of-truth-26-08-22.md item 3).
-
-The ConstantNode.tsx checkbox persists a hidden (const_name, value) pair
-via pipeline_store.hide_parameter_value. This must actually stop the
-combo(s) it implies from running, not just hide it from display -- both
-derive_fn_targets (name-scoped, used for pipeline Run and the node_id-less
-per-node Run) and derive_target_for_node (node-scoped, used for the
-node_id-specific per-node Run and pipeline compilation) must filter it out,
-for both a combo with real DB history and one that's never been run.
+Unticking a Parameter's value stops the combination(s) it implies from
+running, not only from showing: both derive_fn_targets (name-scoped, a Run with
+no node_id) and derive_target_for_node (one node, and pipeline compilation),
+for a combination with recorded history and one that never ran. The rule itself
+is tests/test_parameter_values_per_tab.py.
 """
 
 from __future__ import annotations
@@ -20,6 +15,7 @@ import pytest
 from scidb import BaseVariable, Parameter
 
 from scistack_gui.stores import pipeline_store
+from tests.parameter_ticks import tick, untick
 from scistack_gui.runtime.db import get_db
 from scistack_gui.services.execution_service import (
     derive_fn_targets,
@@ -34,17 +30,17 @@ class TestDeriveFnTargetsHiddenConstantValues:
         assert targets[0]["constants"] == {"low_hz": 20}
 
     def test_hidden_value_excludes_matching_target(self, populated_db):
-        pipeline_store.hide_parameter_value(populated_db, "low_hz", "20")
+        untick(populated_db, "low_hz", "20")
         assert derive_fn_targets(populated_db, "bandpass_filter") == []
 
     def test_hidden_unrelated_value_keeps_target(self, populated_db):
-        pipeline_store.hide_parameter_value(populated_db, "low_hz", "99")
+        untick(populated_db, "low_hz", "99")
         targets = derive_fn_targets(populated_db, "bandpass_filter")
         assert len(targets) == 1
 
     def test_unhide_restores_target(self, populated_db):
-        pipeline_store.hide_parameter_value(populated_db, "low_hz", "20")
-        pipeline_store.unhide_parameter_value(populated_db, "low_hz", "20")
+        untick(populated_db, "low_hz", "20")
+        tick(populated_db, "low_hz", "20")
         assert len(derive_fn_targets(populated_db, "bandpass_filter")) == 1
 
 
@@ -55,7 +51,7 @@ class TestDeriveTargetForNodeHiddenConstantValues:
         assert targets[0]["constants"] == {"low_hz": 20}
 
     def test_hidden_value_excludes_matching_target(self, populated_db, bp_node_id):
-        pipeline_store.hide_parameter_value(populated_db, "low_hz", "20")
+        untick(populated_db, "low_hz", "20")
         assert derive_target_for_node(populated_db, bp_node_id) == []
 
 
@@ -108,7 +104,7 @@ class TestNeverRunComboHiddenConstantValue:
         targets = derive_target_for_node(db, "mf_bp2")
         assert targets and targets[0]["constants"] == {"low_hz": 20}
 
-        pipeline_store.hide_parameter_value(db, "low_hz", "20")
+        untick(db, "low_hz", "20")
         assert derive_target_for_node(db, "mf_bp2") == []
 
 

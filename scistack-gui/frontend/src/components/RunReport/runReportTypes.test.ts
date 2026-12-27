@@ -79,6 +79,7 @@ test('unticked, only a step where nothing ran opens it', () => {
   const failed = summary({ run_id: 'bad', computed: 0, failed: 4, verdict: 'failed' })
   assert.equal(opensByItself(false, rows(summary(), zero, failed)), true)
   assert.equal(opensByItself(false, rows(summary(), failed)), false)
+  assert.equal(opensByItself(false, runRows([entry('refused', [], 'no value yet')], [])), true, 'it never started')
   // A summary that could not be read opens nothing.
   assert.equal(opensByItself(false, runRows([entry('f', ['gone'])], [])), false)
 })

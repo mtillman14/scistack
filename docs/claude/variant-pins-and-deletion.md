@@ -193,7 +193,7 @@ value is unticked. `replaced_value_records` follows it up a record's chain.
 |---|---|
 | What each Parameter holds now | `project.entities.declared_parameters` (the entities file; the GUI gives its registry) |
 | Which Parameter a step recorded | `_invocation_input.declared_name` |
-| Which Parameter is wired in now, which values are unticked, and which arguments each function takes now (a value passed to a removed argument is not in use, 2026-12-17) | `store.canvas_facts`, stated by `scistack_gui.services.canvas_facts_service` wherever it enters the tab's key scope. A script states none of them |
+| Which Parameter is wired in now, which values are not used for each variable (`parameter-values-per-tab.md`), and which arguments each function takes now (a value passed to a removed argument is not in use, 2026-12-17) | `store.canvas_facts`, stated by `scistack_gui.services.canvas_facts_service` wherever it enters the tab's key scope. A script states none of them |
 
 - It judges by Parameter, never by `fn.argument`: two `read_excel` steps fed by
   two Parameters share `read_excel.sheet_name`.

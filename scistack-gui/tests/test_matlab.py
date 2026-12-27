@@ -2309,6 +2309,13 @@ class TestCollectSweepParams:
     the scan, so the MATLAB generators and the Python execution path agree on
     what a given canvas means."""
 
+    def _values(self, declared):
+        from scidb import Parameter
+
+        from scistack_gui.domain.parameter_values import ParameterValues
+
+        return ParameterValues({name: Parameter(*vs) for name, vs in declared.items()})
+
     def _edge(self, source, target, target_handle):
         return {"source": source, "target": target, "targetHandle": target_handle}
 
@@ -2319,7 +2326,7 @@ class TestCollectSweepParams:
 
         edges = [self._edge("param__low_hz", "fn__bandpass_filter", "in__low_hz")]
         result = _collect_sweep_params(
-            "bandpass_filter", {"low_hz": [10, 20, 30]}, edges, {}
+            "bandpass_filter", self._values({"low_hz": [10, 20, 30]}), edges, {}
         )
         assert result == {"low_hz": [10, 20, 30]}
 
@@ -2332,7 +2339,7 @@ class TestCollectSweepParams:
 
         edges = [self._edge("param__test", "fn__bandpass_filter", "in__low_hz")]
         result = _collect_sweep_params(
-            "bandpass_filter", {"test": [10, 20]}, edges, {}
+            "bandpass_filter", self._values({"test": [10, 20]}), edges, {}
         )
         assert result == {"low_hz": [10, 20]}
 
@@ -2343,7 +2350,7 @@ class TestCollectSweepParams:
 
         edges = [self._edge("param__low_hz", "fn__other_fn", "in__low_hz")]
         result = _collect_sweep_params(
-            "bandpass_filter", {"low_hz": [10, 20, 30]}, edges, {}
+            "bandpass_filter", self._values({"low_hz": [10, 20, 30]}), edges, {}
         )
         assert result == {}
 
@@ -2354,7 +2361,7 @@ class TestCollectSweepParams:
 
         edges = [self._edge("var__low_hz", "fn__bandpass_filter", "in__low_hz")]
         result = _collect_sweep_params(
-            "bandpass_filter", {"low_hz": [10, 20, 30]}, edges, {}
+            "bandpass_filter", self._values({"low_hz": [10, 20, 30]}), edges, {}
         )
         assert result == {}
 
@@ -2365,7 +2372,7 @@ class TestCollectSweepParams:
 
         edges = [self._edge("param__unknown", "fn__bandpass_filter", "in__low_hz")]
         result = _collect_sweep_params(
-            "bandpass_filter", {"low_hz": [10, 20, 30]}, edges, {}
+            "bandpass_filter", self._values({"low_hz": [10, 20, 30]}), edges, {}
         )
         assert result == {}
 
@@ -2385,7 +2392,7 @@ class TestCollectSweepParams:
             )
         ]
         result = _collect_sweep_params(
-            "bandpass_filter", {"low_hz": [10]}, edges, {}
+            "bandpass_filter", self._values({"low_hz": [10]}), edges, {}
         )
         assert result == {"low_hz": [10]}
 

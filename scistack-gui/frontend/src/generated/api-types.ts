@@ -221,7 +221,6 @@ export interface ApiParams {
   get_variable_plot_data: VariableName
   get_variable_records: VariableName
   hide_combo: HideComboRequest
-  hide_parameter_value: ParameterValueInScope
   history_recent: RecentQuery
   history_redo: ChangeRef
   history_undo: ChangeRef
@@ -231,7 +230,6 @@ export interface ApiParams {
   inventory_row_override: InventoryRow
   library_placement_check: LibraryPipelineRef
   list_hidden_combos: FunctionRef
-  list_hidden_parameter_values: ScopeQuery
   list_runs: ListRunsQuery
   make_library_copy: CopyRequest
   mark_expectation: ExpectationMark
@@ -315,7 +313,6 @@ export interface ApiParams {
   set_note: NoteUpdate
   set_output_folder: PathBody
   set_output_ports: OutputPorts
-  set_parameter_group_checked: ParameterGroupChecked
   set_path_input_folder: PathInputFolder
   set_port_default: PortDefault
   set_schema_key_type: SchemaKeyTypeUpdate
@@ -349,7 +346,6 @@ export interface ApiParams {
   stop_watching_matlab_run: RunRef
   unhide_combo: NodeRef
   unhide_edge: EdgeInScope
-  unhide_parameter_value: ParameterValueInScope
   unhide_pipeline: PipelineRef
   unmark_expectation: ExpectationUnmark
   update_hypothesis: HypothesisUpdate
@@ -884,15 +880,6 @@ export interface HideComboRequest {
   function_name: string
   node_id?: string | null
   variant_key: object
-}
-/**
- * This interface was referenced by `ApiParams`'s JSON-Schema
- * via the `definition` "ParameterValueInScope".
- */
-export interface ParameterValueInScope {
-  name: string
-  pipeline_id?: string | null
-  value: string
 }
 /**
  * This interface was referenced by `ApiParams`'s JSON-Schema
@@ -2198,16 +2185,6 @@ export interface OutputPorts {
   }
 }
 /**
- * This interface was referenced by `ApiParams`'s JSON-Schema
- * via the `definition` "ParameterGroupChecked".
- */
-export interface ParameterGroupChecked {
-  checked?: boolean
-  name: string
-  pipeline_id?: string | null
-  values?: string[]
-}
-/**
  * Where a PathInput's files are on this computer. ``folder`` None is the
  * project folder. ``only_this`` leaves the PathInputs sharing its folder.
  *
@@ -2558,9 +2535,12 @@ export interface HypothesisUpdate {
  * via the `definition` "ParameterUpdate".
  */
 export interface ParameterUpdate {
+  action?: string | null
   description?: string | null
   group?: object | null
   name: string
+  old?: number | string | boolean | null
+  pipeline_id?: string | null
   values?: (number | string | boolean)[]
 }
 /**

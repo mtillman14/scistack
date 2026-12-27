@@ -392,14 +392,22 @@ def _run_emitter(run_id: str) -> Callable[[str], None]:
     return emit
 
 
-def _end_run_early(run_id: str, error: str, why: str, **fields) -> None:
-    """A run that stops before its first target: run_done, then unregister."""
+def _end_run_early(run: "_SingleRun", error: str, why: str, **fields) -> None:
+    """A run that stops before its first target: run_done, then unregister.
+    It is reported like any run that stored nothing, so the step view opens
+    and says why (2026-12-27: it was only in the Runs list)."""
+    from scistack_gui.services.run_report_service import reports_wire
+
+    run_id = run.run_id
     push_message(
         {
             "type": "run_done",
             "run_id": run_id,
             "success": False,
             "error": error,
+            "reports": reports_wire([
+                {"node_id": run.node_id, "function_name": run.function_name, "reason": error}
+            ]),
             **fields,
         }
     )
@@ -508,7 +516,7 @@ def _resolve_function(run: _SingleRun):
         logger.warning(
             "[run_thread] Function not found: %s (run_id=%s)", e, run.run_id
         )
-        _end_run_early(run.run_id, str(e), "function not found", cancelled=False)
+        _end_run_early(run, str(e), "function not found", cancelled=False)
         return None
     logger.debug("[run_thread] Function found: %s (run_id=%s)", fn, run.run_id)
     return fn
@@ -567,7 +575,7 @@ def _prepare_run(
                 run.db, run.node_id, route="python run"
             )
         except ValueError as exc:
-            _end_run_early(run_id, str(exc), "unusable where= filter", cancelled=False)
+            _end_run_early(run, str(exc), "unusable where= filter", cancelled=False)
             return None
 
     logger.info(
@@ -646,7 +654,7 @@ def _derive_targets(run: _SingleRun) -> "list[dict] | None":
         run_id,
         error,
     )
-    _end_run_early(run_id, error, "no targets")
+    _end_run_early(run, error, "no targets")
     return None
 
 
@@ -811,7 +819,7 @@ def _resolve_level(run: _SingleRun, unique_targets: list[dict], schema_level):
     )
     if problem:
         _end_run_early(
-            run.run_id, f"'{run.function_name}' can't run: {problem}.", "preflight"
+            run, f"'{run.function_name}' can't run: {problem}.", "preflight"
         )
         return None
     if not is_empty(run.schema_selection):

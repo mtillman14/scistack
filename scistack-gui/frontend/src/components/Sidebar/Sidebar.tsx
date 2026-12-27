@@ -68,6 +68,8 @@ interface FnNodeData {
 interface ParameterNodeData {
   label: string
   values: ParameterValue[]
+  problem?: string | null
+  missing?: string[]
   source_kind?: 'constant' | 'sweep'
 }
 
@@ -163,7 +165,7 @@ export default function Sidebar() {
 
     const cNames = constantNodes.map(n => n.data.label)
     const cValueLists = constantNodes.map(n =>
-      (n.data.values ?? []).map((v: ParameterValue) => v.value)
+      (n.data.values ?? []).filter((v: ParameterValue) => v.checked).map((v: ParameterValue) => v.value)
     )
 
     // Multi-variable input axes: find in__ handles with >1 variable source
@@ -277,6 +279,8 @@ export default function Sidebar() {
             id={selectedNode.id}
             label={(selectedNode.data as ParameterNodeData).label}
             values={(selectedNode.data as ParameterNodeData).values}
+            problem={(selectedNode.data as ParameterNodeData).problem}
+            missing={(selectedNode.data as ParameterNodeData).missing}
           />
         )}
         {isVariableNode(selectedNode) && (

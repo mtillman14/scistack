@@ -325,9 +325,9 @@ export default function PipelineDAG() {
     )
     callBackend('report_canvas_refresh', { ...report, ...placement }).catch(() => {})
 
-    // Constant node values already carry backend-computed `checked` (from
-    // persisted hide/unhide-constant-value state — see
-    // graph_builder.build_constant_nodes) — no client-side default here
+    // Parameter values already carry backend-computed `checked` (what this
+    // tab uses — see
+    // graph_builder.build_parameter_nodes) — no client-side default here
     // anymore. `checked: true` only backfills a value the backend somehow
     // omitted it for (defensive, shouldn't happen).
     const initialised = data.nodes.map((node: Node) => {

@@ -759,22 +759,26 @@ def promote_step_value(db, use_id: str, key: str, parameter: str) -> dict:
     return {"ok": True, **tunables(db, use_id)}
 
 
-def resolved_binding_params(params: "dict | None") -> dict:
+def resolved_binding_params(params: "dict | None", values) -> dict:
     """A binding's ``params`` as the backend binds them: a Parameter
     REFERENCE (``{"parameter": name}``, E5) becomes the project's Parameter
-    (an ``EachOf``, so every value runs); plain values pass through."""
-    from scistack_gui.project import registry
+    holding the values its tab uses (*values*, ``domain.parameter_values``; an
+    ``EachOf``, so each runs); plain values pass through."""
+    from scistack_gui.domain.parameter_values import ParameterValueError
 
     out = {}
     for key, value in (params or {}).items():
         if isinstance(value, dict) and "parameter" in value:
-            p = registry.get_parameters_registry().get(value["parameter"])
-            if p is None:
+            name = value["parameter"]
+            if name not in values.declared:
                 raise ValueError(
-                    f"step value {key} follows the Parameter {value['parameter']!r}, "
+                    f"step value {key} follows the Parameter {name!r}, "
                     "which this project does not declare"
                 )
-            out[key] = p
+            if problem := values.problem(name):
+                raise ParameterValueError(f"step value {key}: {problem}")
+            values.log(f"step value {key}", name)
+            out[key] = values.parameter(name)
         else:
             out[key] = value
     return out

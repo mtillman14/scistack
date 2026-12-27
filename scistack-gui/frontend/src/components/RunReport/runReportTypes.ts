@@ -302,11 +302,11 @@ export function runRows(entries: ReportEntry[], summaries: RunSummary[]): RunRow
 /**
  * Whether the step view opens by itself when a run ends: with "Open after
  * every run" ticked (the default, user decision 2026-12-23), always.
- * Unticked, only for a step whose verdict is "Nothing ran": nothing else on
+ * Unticked, only for a step that never started or whose verdict is "Nothing ran": nothing else on
  * screen says why (user decision 2026-12-21).
  */
 export function opensByItself(enabled: boolean, rows: RunRow[]): boolean {
-  return rows.length > 0 && (enabled || rows.some(r => r.summary?.verdict === 'nothing_ran'))
+  return rows.length > 0 && (enabled || rows.some(r => r.runId === null || r.summary?.verdict === 'nothing_ran'))
 }
 
 /** Problems first, then notes; the backend's order within each. */

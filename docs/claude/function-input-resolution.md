@@ -145,9 +145,8 @@ same shape regardless of which source produced them:
 Uniformity is the point — `build_run_inputs` must not need to know which
 branch it came from.
 
-Two things that consume this dict and are easy to forget when widening it:
-`variant_resolver.deduplicate_variants` and
-`filter_hidden_constant_value_targets`. `wiring_id` is computed from
+One consumer of this dict is easy to forget when widening it:
+`variant_resolver.deduplicate_variants`. `wiring_id` is computed from
 `input_types`/`output_type` only, so the binding keys don't perturb node
 identity.
 
@@ -177,56 +176,26 @@ Order of operations:
 2. `constants` → merged in as concrete scalars;
 3. `path_input_params` → registry lookup **by declared name**, bound under
    the param name;
-4. `parameter_params` → same, then filtered through `_apply_hidden_values`.
+4. `parameter_params` → same, holding the values this tab uses.
 
 A declared name missing from the registry logs a WARNING and leaves the
 parameter unbound — the declaration can legitimately have been deleted from
 source after the edge was drawn. It must never raise mid-run.
 
-### Hidden values use the declared name — in BOTH filters
+### Which values: `ParameterValues`
 
-The per-value checkbox on a Parameter node writes the **declared** name into
-the hidden-value store, while a target's `constants` are keyed by the
-**parameter** name. Two separate places have to translate between them, and
-both got this wrong originally:
+A Parameter's values for a run are the ones its tab uses
+(`parameter-values-per-tab.md`). Both routes to a run ask the same object by the
+**declared** name, so they can't differ:
 
-- `filter_hidden_constant_value_targets` (`domain/variant_resolver.py`) —
-  drops whole targets whose constants carry a hidden value. It translates via
-  the target's own `parameter_params`, defaulting to the param name.
-- `_apply_hidden_values` (`execution_service.py`) — trims values off a
-  Parameter that is being handed to `for_each` whole. It is called with the
-  declared name.
+- fanned out at derivation: `ParameterValues.combinations` makes one target per
+  value, with a scalar under the argument name;
+- handed over whole: `build_run_inputs` passes `ParameterValues.parameter(name)`,
+  a Parameter holding only those values.
 
-Both are needed because a Parameter reaches execution by **two different
-routes**, and which one applies is easy to get wrong when reading the code:
-
-| | Fanned out at derivation | Handed over whole |
-|---|---|---|
-| When | The wiring materializes it — `parameter_values.combinations` expands every declared value into its own target | The param is bound in `build_run_inputs` from `parameter_params` and never entered `constants` |
-| Shape | N targets, each with a **scalar** under the param name | 1 target, one `Parameter` object fanned out **inside scidb** |
-| Filtered by | `filter_hidden_constant_value_targets` | `_apply_hidden_values` |
-
-Same runs either way. But in the first route the GUI's hidden state is
-checked against target dicts; in the second it is invisible to the GUI
-entirely once `for_each` has the object, which is why the trimming must
-happen before handover. Unchecking *every* value raises rather than running
-the full set — both silent alternatives produce exactly the records the user
-asked not to produce.
-
-Both filters share `variant_resolver.is_hidden_value` for the **value**
-comparison, which matches a number against both its int and float spelling.
-`ParameterCreate.values` is `list[float | int | str | bool]` and preserves
-the distinction deliberately, so `5` and `5.0` both occur in practice; when
-the two filters had their own comparisons, the checkbox worked on one route
-and silently did nothing on the other depending on how the value was
-written.
-
-**The recurring trap in this subsystem:** one concept represented two ways —
-a Parameter's *name* (declared vs. parameter) and a Parameter's *value*
-(int vs. float spelling) — with the translation present at one of the two
-places that need it and missing at the other. Both known bugs of this shape
-are now fixed and tested; expect a third if another execution route is
-added.
+Until 2026-12-27 each route had its own filter over a list of unticked values, and
+both had matched the wrong name (argument vs declared) or spelling (`5` vs `5.0`)
+at least once.
 
 ---
 

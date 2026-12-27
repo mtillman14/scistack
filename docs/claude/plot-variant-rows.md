@@ -361,7 +361,7 @@ versions as a dropdown defaulting to `latest`.
 
 **The trap it is built around.** On the canvas, a `ParameterNode` checkbox is
 *execution* state — unchecking a value excludes it from future `for_each`
-fan-outs (`pipeline_store.hide_constant_value`). In the popup the identical
+fan-outs (`parameter-values-per-tab.md`). In the popup the identical
 widget is *display* state. Binding one to the other would make looking at a plot
 quietly rewrite the run configuration.
 

@@ -13,6 +13,7 @@ from scidb.run.foreach_config import RunOptions
 from scidb.provenance.graph import constants_identity_key
 from scifor.failures import ActionableError
 
+from scistack_gui.domain.parameter_values import ParameterValues
 from scistack_gui.domain.tabs import asked_from_its_tab
 from scistack_gui.services import canvas_facts_service, key_scope_service, where_service
 
@@ -228,7 +229,7 @@ def _resolve_matlab_wiring(
 
 def _collect_sweep_params(
     function_name: str,
-    saved_sweeps: dict,
+    parameter_values: ParameterValues,
     manual_edges: list[dict],
     manual_nodes: dict,
     node_id: "str | None" = None,
@@ -243,15 +244,16 @@ def _collect_sweep_params(
     DB-variants-then-edges resolution ``path_input_params`` needs. Shared
     between ``generate_matlab_command`` (single function) and
     ``generate_matlab_pipeline_command`` (whole pipeline, called per node).
+    *parameter_values*: the ones the tab this runs from uses.
 
     Keyed by parameter name, looked up by declared name — the two differ
     whenever a Parameter feeds a parameter of another name.
     """
     resolved = _resolve_matlab_wiring(function_name, manual_edges, manual_nodes, node_id)
     return {
-        param_name: saved_sweeps[decl_name]
+        param_name: now
         for param_name, decl_name in resolved.parameter_params.items()
-        if decl_name in saved_sweeps
+        if (now := parameter_values.values(decl_name))
     }
 
 
@@ -320,6 +322,7 @@ def _collect_glue_chains(
     manual_edges: list[dict],
     manual_nodes: dict,
     node_id: "str | None" = None,
+    parameter_values: "ParameterValues | None" = None,
 ) -> dict[str, list[dict]]:
     """``{param_name: [{"name", "language", "source_file"}, ...]}`` for every
     glue chain wired into *function_name*, in application order.
@@ -347,7 +350,7 @@ def _collect_glue_chains(
     from scistack_gui.services.glue_service import list_glue_nodes
 
     by_name = {entry["name"]: entry for entry in list_glue_nodes()}
-    all_extras = resolved.glue_extras
+    all_extras = (parameter_values or ParameterValues.load(None, None)).with_glue_values(resolved.glue_extras)
 
     out: dict[str, list[dict]] = {}
     for param, names in resolved.glue_chains.items():
@@ -829,12 +832,12 @@ def generate_matlab_command(function_name: str, db, params: dict) -> dict:
 
     # Collect Parameter mappings (registry + edges only — no DB-history
     # source, see _collect_sweep_params).
-    saved_sweeps = {
-        name: list(sw.alternatives)
-        for name, sw in registry.get_parameters_registry().items()
-    }
+    parameter_values = (
+        ParameterValues.for_node(db, params["node_id"], view)
+        if params.get("node_id") else ParameterValues.load(db, None)
+    )
     sweep_params = _collect_sweep_params(
-        function_name, saved_sweeps, manual_edges, manual_nodes, _node_id
+        function_name, parameter_values, manual_edges, manual_nodes, _node_id
     )
 
     # Bindings come from the same `_targets` derived above, and are only
@@ -853,7 +856,7 @@ def generate_matlab_command(function_name: str, db, params: dict) -> dict:
     # silently dropped — the MATLAB half of the feature was built, but nothing
     # ever filled in the ``glue`` option (2026-09-10).
     glue_chains = _collect_glue_chains(
-        function_name, manual_edges, manual_nodes, _node_id
+        function_name, manual_edges, manual_nodes, _node_id, parameter_values
     )
 
     # Infer output types from manual edges when no DB variants exist.
@@ -1236,9 +1239,7 @@ def generate_matlab_pipeline_command(pipeline_id: str, db, params: dict) -> dict
         name: path_input_display(obj)
         for name, obj in _reg.get_path_inputs_registry().items()
     }
-    saved_sweeps = {
-        name: list(sw.alternatives) for name, sw in _reg.get_parameters_registry().items()
-    }
+    parameter_values = ParameterValues.for_canvas(db, pipeline_id)
     from scistack_gui.domain.edge_view import effective_edges
 
     unapplied = unapplied_bindings(db, pipeline_id)
@@ -1344,7 +1345,7 @@ def generate_matlab_pipeline_command(pipeline_id: str, db, params: dict) -> dict
         _drop_project_root_folder(path_input_params, project_root)
 
         sweep_params = _collect_sweep_params(
-            fn_label, saved_sweeps, manual_edges, manual_nodes, node_id
+            fn_label, parameter_values, manual_edges, manual_nodes, node_id
         )
         # A pipeline step IS one specific node, and its targets already carry
         # the resolved bindings (history's selectors, the node's own
@@ -1387,7 +1388,8 @@ def generate_matlab_pipeline_command(pipeline_id: str, db, params: dict) -> dict
                 # Glue rides on the step's input bindings exactly as on a
                 # single-node command; the pipeline script used to drop it,
                 # so a glued step ran on unreshaped input (cleanup-audit F17).
-                "glue": _collect_glue_chains(fn_label, manual_edges, manual_nodes, node_id)
+                "glue": _collect_glue_chains(
+                    fn_label, manual_edges, manual_nodes, node_id, parameter_values)
                 or None,
                 # This node's own location selection (cleanup-audit F36): the
                 # pipeline script used one request-wide schema_filter for

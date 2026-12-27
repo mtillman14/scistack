@@ -153,6 +153,7 @@ class GuiSection:
         globals_report = portability_service.apply_globals(
             db, payload, resolution, local, discovered=False
         )
+        portability_service.apply_parameter_choices(db, payload, resolution)
         report = {
             "pipelines": len(resolution),
             "ids_written": len(old_to_new),

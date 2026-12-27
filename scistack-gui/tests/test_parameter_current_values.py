@@ -15,12 +15,7 @@ import pytest
 from scidb import BaseVariable, Parameter, for_each
 from scidb.model.parameter import Parameter as _P
 
-from scistack_gui.domain.parameter_values import (
-    combinations,
-    current_values,
-    ran_with,
-    value_problem,
-)
+from scistack_gui.domain.parameter_values import ParameterValues, ran_with
 from scistack_gui.project import registry
 from scistack_gui.runtime.db import get_db
 from scistack_gui.services.execution_service import (
@@ -46,24 +41,24 @@ def read_sheet(signal, sheet_name):
 
 class TestTheRule:
     def test_declared_values_are_the_values(self):
-        assert current_values("hz", {"hz": Parameter(6, 10)}) == [6, 10]
-        assert value_problem("hz", {"hz": Parameter(6)}) is None
+        assert ParameterValues({"hz": Parameter(6, 10)}).values("hz") == [6, 10]
+        assert ParameterValues({"hz": Parameter(6)}).problem("hz") is None
 
     def test_no_value_is_a_problem_naming_the_parameter(self):
-        assert current_values("hz", {"hz": _P()}) == []
-        assert "'hz' has no value yet" in value_problem("hz", {"hz": _P()})
+        assert ParameterValues({"hz": _P()}).values("hz") == []
+        assert "'hz' has no value yet" in ParameterValues({"hz": _P()}).problem("hz")
 
     def test_undeclared_is_a_problem_naming_the_parameter(self):
-        assert current_values("hz", {}) == []
-        assert "'hz' is not declared" in value_problem("hz", {})
+        assert ParameterValues({}).values("hz") == []
+        assert "'hz' is not declared" in ParameterValues({}).problem("hz")
 
     def test_a_refused_declaration_says_why(self):
-        assert "schema key" in value_problem("group", {}, {"group": "named like the schema key"})
+        assert "schema key" in ParameterValues({}).problem("group", {"group": "named like the schema key"})
 
     def test_combinations_are_the_product_with_fixed_arguments(self):
-        out = combinations({"a": "pa"}, {"pa": Parameter(1, 2)}, {"b": 9})
+        out = ParameterValues({"pa": Parameter(1, 2)}).combinations({"a": "pa"}, {"b": 9})
         assert out == [{"a": 1, "b": 9}, {"a": 2, "b": 9}]
-        assert combinations({}, {}) == [{}]
+        assert ParameterValues({}).combinations({}) == [{}]
 
     def test_ran_with_takes_matlab_numbers_and_never_a_bool(self):
         assert ran_with({"a": 6.0}, {"a": 6})
@@ -130,7 +125,7 @@ class TestARunUsesItsOwnParameter:
         with caplog.at_level(logging.INFO):
             assert _values(populated_db, "fn__demo") == ["Demographics"]
         assert any(
-            "'sheet_name' gets Parameter 'sheet_name_demographics'" in r.getMessage()
+            "argument 'sheet_name': 'sheet_name_demographics' = ['Demographics'] (only value; 1 of 1 declared)" in r.getMessage()
             for r in caplog.records
         )
 
@@ -154,6 +149,45 @@ class TestARunUsesItsOwnParameter:
             "ROM": True,  # the recorded row, so it is skipped when up to date
             "ROM_UE": False,
         }
+
+
+def _step_view(client, node_id):
+    r = client.post("/api/data-view", json={"part": "step", "function_name": "read_sheet", "node_id": node_id})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+class TestTheStepViewSaysWhyItCannotRun:
+    """2026-12-27: a Parameter with no value was only in the Runs list."""
+
+    def test_a_parameter_with_no_value_before_and_after_it_gets_one(self, sheets, populated_db):
+        _node(sheets, "fn__rom", "sheet_name_ROM", "RomTable")
+        assert _step_view(sheets, "fn__rom")["cannot_run"] is None
+        registry._parameters["sheet_name_ROM"] = _P()
+        said = _step_view(sheets, "fn__rom")["cannot_run"]
+        assert "'sheet_name_ROM' has no value yet" in said
+        assert said in no_targets_message(populated_db, "read_sheet", "fn__rom"), "the run's own words"
+        _declare("sheet_name_ROM", "ROM")
+        assert _step_view(sheets, "fn__rom")["cannot_run"] is None
+
+    def test_an_input_with_no_data(self, sheets):
+        _node(sheets, "fn__rom", "sheet_name_ROM", "RomTable")
+        sheets.put("/api/layout/in_fn__rom", json={
+            "x": 0, "y": 0, "node_type": "variableNode", "label": "Demographics"})
+        assert "Demographics has no data" in _step_view(sheets, "fn__rom")["cannot_run"]
+
+    def test_a_refused_run_is_reported_on_its_step(self, monkeypatch):
+        from types import SimpleNamespace
+
+        from scistack_gui.services import run_service
+
+        sent = []
+        monkeypatch.setattr(run_service, "push_message", sent.append)
+        run = SimpleNamespace(run_id="r1", node_id="fn__rom", function_name="read_sheet")
+        run_service._end_run_early(run, "no value yet", "no targets")
+        assert sent[0]["reports"] == [
+            {"node_id": "fn__rom", "function_name": "read_sheet", "run_ids": [], "reason": "no value yet"}
+        ]
 
 
 class TestNoValueStopsTheRun:

@@ -60,17 +60,18 @@ Tests: `scistack-gui/tests/test_removed_nodes_stay_removed.py`.
 | Which stored edges are live, for any reader | `edge_view.effective_edges(db, scope).drawn` (judged per edge, independent of `scope`) |
 | What one canvas draws or runs (its own nodes, history edges) | `vis.hidden_node_ids(canvas)`, `vis.hidden_edge_ids(canvas)`, `vis.node_hidden_on(canvas, id)` |
 | May a stored row claim a wiring | `vis.hidden_rows()` (each row on its own canvas) |
-| Unticked values for a run of one node | `execution_service.hidden_values_for_node(db, node_id)` |
-| A run that names no node (name-scoped fallback) | `vis.hidden_node_ids_any_canvas()`, `vis.hidden_values_any_canvas()`: no canvas, so every canvas's |
+| A run that names no node (name-scoped fallback) | `vis.hidden_node_ids_any_canvas()`: no canvas, so every canvas's |
 
 `pipeline_store.get_hidden_node_ids` / `get_hidden_edge_ids` read one canvas's
 raw statements and refuse `None`. Only the stores and `visibility.py` call raw
-hide reads; `tests/test_visibility_owner_guard.py` enforces that, with one
-listed display exception.
+hide reads; `tests/test_visibility_owner_guard.py` enforces that.
 
 Writers state hides on the occurrence's canvas: `layout_service._hide_edge_in_its_scope`
 and `put_edge`'s unhide both use `Visibility.canvases_of_edge`, so a redraw
 always finds the hide its removal wrote.
+
+A Parameter value is not hidden: which values a tab uses is
+`parameter-values-per-tab.md`.
 
 ## Why (Chesterton's fence)
 

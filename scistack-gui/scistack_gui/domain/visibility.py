@@ -13,9 +13,10 @@ decides. So the answer for one edge is the same whichever canvas asks:
 - a connection traced through submodule ports has no canvas of its own: it is
   live when every segment is live, and a hide of the whole connection
   (adoption retires rewired connections on the function node's canvas) counts
-  on the canvas of either of its ends (:meth:`Visibility.connection_hidden`);
-- a hidden Parameter value belongs to the Parameter occurrence that feeds the
-  argument (:meth:`Visibility.hidden_values_for_node`).
+  on the canvas of either of its ends (:meth:`Visibility.connection_hidden`).
+
+Which values a Parameter runs with is not a hide: each tab chooses
+(``domain.parameter_values``).
 
 Hypothesis canvases share nothing (a duplicate copies hides when it is made).
 A submodule's inside is one canvas every placement shares, so a hide inside it
@@ -69,8 +70,6 @@ class Visibility:
     node_hides: dict
     #: canvas -> hidden connection ids (and own ids of port-less hides).
     edge_hides: dict
-    #: canvas -> {declared Parameter name: {hidden values}}.
-    value_hides: dict
     #: Hidden combos: global by design (a call_id is one computation everywhere).
     combos: frozenset
     manual_nodes: dict
@@ -119,14 +118,10 @@ class Visibility:
             edge_hide_ends.setdefault(scope, {}).setdefault(connection, []).append(
                 (hide.get("source") or "", hide.get("target") or "")
             )
-        value_hides: dict[str, dict[str, set]] = {}
-        for scope, name, value in hides["values"]:
-            value_hides.setdefault(scope, {}).setdefault(name, set()).add(value)
         uses = pipeline_store.get_pipeline_uses(db)
         vis = cls(
             node_hides={k: frozenset(v) for k, v in node_hides.items()},
             edge_hides={k: frozenset(v) for k, v in edge_hides.items()},
-            value_hides=value_hides,
             combos=frozenset(hides["combos"]),
             manual_nodes=manual_nodes,
             positions_by_scope=layout_store._positions_by_scope(db._duck),
@@ -134,11 +129,9 @@ class Visibility:
             edge_hide_ends=edge_hide_ends,
         )
         logger.debug(
-            "[visibility] loaded: node hides %s, edge hides %s, value hides %s, "
-            "%d combo(s)",
+            "[visibility] loaded: node hides %s, edge hides %s, %d combo(s)",
             {k: len(v) for k, v in vis.node_hides.items()},
             {k: len(v) for k, v in vis.edge_hides.items()},
-            {k: sum(len(s) for s in v.values()) for k, v in vis.value_hides.items()},
             len(vis.combos),
         )
         return vis
@@ -310,55 +303,3 @@ class Visibility:
             for nid, meta in self.manual_nodes.items()
             if meta.get("type") in PORT_NODE_TYPES and self.node_hidden(nid)
         }
-
-    # ------------------------------------------------------------------
-    # Parameter values
-    # ------------------------------------------------------------------
-
-    def hidden_values_on(self, canvas: str) -> dict[str, set[str]]:
-        """{declared Parameter name: hidden values} stated on *canvas*."""
-        return {k: set(v) for k, v in self.value_hides.get(canvas, {}).items()}
-
-    def hidden_values_any_canvas(self) -> dict[str, set[str]]:
-        """Every canvas's hidden values, unioned. Only for a run that names no
-        node, so has no canvas (the name-scoped fallback)."""
-        out: dict[str, set[str]] = {}
-        for by_name in self.value_hides.values():
-            for name, values in by_name.items():
-                out.setdefault(name, set()).update(values)
-        return out
-
-    def hidden_values_for_node(self, node_id: str, wiring_edges) -> dict[str, set[str]]:
-        """Hidden values for the run of one function node: each Parameter's
-        hides come from the canvas of the Parameter occurrence that feeds it
-        (*wiring_edges* is ``EdgeView.wiring_list``, traced through ports).
-        A Parameter no edge feeds (a recorded constant) takes the node's own
-        canvas."""
-        from scistack_gui.domain.graph_builder import endpoint_ref
-
-        own = self.canvas_of_node(node_id)
-        out = self.hidden_values_on(own)
-        bare = str(strip_placement(node_id))
-        from_elsewhere: dict[str, str] = {}
-        for edge in wiring_edges:
-            target = edge.get("target") or ""
-            if target != node_id and str(strip_placement(target)) != bare:
-                continue
-            source = edge.get("source") or ""
-            ref = endpoint_ref(source, self.manual_nodes)
-            if not ref.startswith("param:"):
-                continue
-            name = ref[len("param:"):]
-            canvas = self.canvas_of_node(source)
-            if canvas == own:
-                continue
-            values = self.value_hides.get(canvas, {}).get(name, set())
-            out[name] = set(values)
-            from_elsewhere[name] = canvas
-        if from_elsewhere:
-            logger.debug(
-                "[visibility] %s: Parameter value hides read from the feeding "
-                "Parameter's canvas: %s",
-                node_id, from_elsewhere,
-            )
-        return out

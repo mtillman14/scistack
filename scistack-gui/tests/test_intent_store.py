@@ -303,17 +303,14 @@ class TestHidden:
         pipeline_store.unhide_combo(populated_db, "fn__f__abc")
         assert pipeline_store.list_hidden_combos(populated_db, "f") == []
 
-    def test_hidden_parameter_values_bulk_and_single(self, populated_db):
-        pipeline_store.hide_parameter_values(populated_db, "low_hz", ["10", "20"])
-        pipeline_store.hide_parameter_value(populated_db, "low_hz", "30")
-        got = {
-            (r["const_name"], r["value"])
-            for r in pipeline_store.list_hidden_parameter_values(populated_db)
-        }
-        assert got == {("low_hz", "10"), ("low_hz", "20"), ("low_hz", "30")}
-        pipeline_store.unhide_parameter_values(populated_db, "low_hz", ["10", "30"])
-        pipeline_store.unhide_parameter_value(populated_db, "low_hz", "20")
-        assert pipeline_store.list_hidden_parameter_values(populated_db) == []
+    def test_parameter_choices_are_one_per_tab(self, populated_db):
+        from scistack_gui.domain.parameter_values import Choice
+
+        a, b = Choice((10, "x")), Choice((), kept=True)
+        intent_store.set_parameter_choices(populated_db, {("hz", "main"): a, ("hz", "t2"): b})
+        assert intent_store.parameter_choices(populated_db) == {"hz": {"main": a, "t2": b}}
+        intent_store.set_parameter_choices(populated_db, {("hz", "main"): b, ("hz", "t2"): None})
+        assert intent_store.parameter_choices(populated_db) == {"hz": {"main": b}}
 
     def test_hidden_edges_keep_their_context(self, populated_db):
         pipeline_store.hide_edge(
@@ -455,14 +452,3 @@ class TestScopeAware:
         assert pipeline_store.get_node_config(populated_db, copy)["runOptions"] == {
             "distribute": True
         }
-
-    def test_hidden_values_are_read_for_the_run_s_canvas(self, populated_db):
-        pipeline_store.hide_parameter_values(populated_db, "HZ", ["10"], "pipe_b")
-        from scistack_gui.domain.visibility import Visibility
-        from scistack_gui.services.execution_service import hidden_values_for_node
-
-        vis = Visibility.load(populated_db)
-        assert vis.hidden_values_on("pipe_b") == {"HZ": {"10"}}
-        assert vis.hidden_values_on(ROOT_SCOPE) == {}
-        # A run naming no node has no canvas: every canvas's hides.
-        assert hidden_values_for_node(populated_db, None) == {"HZ": {"10"}}

@@ -57,8 +57,8 @@ def piped_param(glue_name: str) -> "str | None":
 def extra_input(binding: dict) -> Any:
     """The object ``GlueSpec.extra_inputs`` gets for one extra's binding.
 
-    A Parameter binding becomes the declared ``scidb.Parameter``, the one a
-    function argument reads its values from (``domain.parameter_values``):
+    A Parameter binding becomes a ``scidb.Parameter`` of the ``values`` the
+    tab uses, put on the binding by ``ParameterValues.with_glue_values``:
     scidb unwraps a single value, and refuses a multi-valued one by name. Any
     other kind is resolved to the object it names (a variable class, a
     PathInput) so scidb's refusal can say what was wired. ``None`` when the
@@ -77,8 +77,9 @@ def extra_input(binding: dict) -> Any:
 
     kind, ref = binding.get("kind"), binding.get("ref")
     if kind == BINDING_PARAMETER:
-        param = registry.get_parameters_registry().get(ref)
-        return param if param is not None and param.values else None
+        from scidb import Parameter
+
+        return Parameter(*binding["values"]) if binding.get("values") else None
     if kind == BINDING_VARIABLE:
         names = ref if isinstance(ref, list) else [ref]
         return registry.get_variable_class(names[0]) if names else None

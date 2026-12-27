@@ -5,8 +5,8 @@
  * the same widgets, and they mean two completely different things:
  *
  *   - On the canvas, a ParameterNode checkbox is EXECUTION state. Unchecking a
- *     value excludes it from future for_each fan-outs (pipeline_store's
- *     hide_constant_value, and execution_service's filtering).
+ *     value excludes it from this tab's future for_each fan-outs
+ *     (docs/claude/parameter-values-per-tab.md).
  *   - In the popup, the same checkbox is DISPLAY state. It selects which
  *     already-computed records a figure draws, and must never change what a run
  *     would do.

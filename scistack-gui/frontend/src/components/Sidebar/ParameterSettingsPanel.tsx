@@ -9,10 +9,12 @@
  * `scidb.Parameter(10)` -> `scidb.Parameter(10, 20)`. There is no second
  * kind to convert to, so no conversion prompt (D6).
  *
- * Values that have run but are no longer declared in source stay listed
- * (the DB is the record of what actually ran) and are marked "history" —
- * removing one of those is a no-op against source, so the row has no
- * remove button.
+ * Source says which values exist; each TAB uses its own of them
+ * (docs/claude/parameter-values-per-tab.md). So every edit says what it does
+ * (`action`) and is made from the tab it is made in: the backend decides what
+ * that means for the declaration, and no other tab changes. The exception is
+ * editing a value in place, which changes it in every tab using it (the row
+ * says how many).
  *
  * Removing the LAST declared value is allowed. A Parameter with no values is
  * a real state — it is what "New parameter" creates, since that form collects
@@ -44,7 +46,7 @@
  */
 
 import { useMemo, useState } from 'react'
-import type { ParameterValue } from '../DAG/ParameterNode'
+import { tickRequest, usedInLabel, type ParameterValue } from '../DAG/ParameterNode'
 import PanelHeader from './PanelHeader'
 import { formatLocation, isLockedForEditing } from './sourceLocation'
 import { useEntityEditability, useSourceEdit } from './useSourceEdit'
@@ -53,20 +55,23 @@ interface Props {
   id: string
   label: string
   values: ParameterValue[]
+  /** Why a step it feeds cannot run in this tab, or null. */
+  problem?: string | null
+  /** Values this tab chose that are no longer declared. */
+  missing?: string[]
 }
 
 type GenMode = 'list' | 'range'
 type RangeKind = 'step' | 'count'
 
-/** The values source currently declares, in node order.
+/** The values this tab runs with, in node order.
  *
  *  A generated row stands for its `members`, not for its own label — the
  *  label (`0:2:20 — 11 values`) is display text and must never be written
- *  back to source as a value. Flattening here is what lets every write below
- *  keep sending the plain flat list the backend has always received. */
-function declaredValues(values: ParameterValue[]): string[] {
+ *  back to source as a value. */
+function valuesHere(values: ParameterValue[]): string[] {
   return values
-    .filter(v => v.is_current_source_value)
+    .filter(v => v.checked)
     .flatMap(v => (v.kind === 'generated' ? v.members ?? [] : [v.value]))
 }
 
@@ -113,16 +118,18 @@ function generateRange(start: number, end: number, third: number, kind: RangeKin
   return Array.from({ length: count }, (_, i) => clean(start + i * step))
 }
 
-export default function ParameterSettingsPanel({ label, values }: Props) {
+export default function ParameterSettingsPanel({ label, values, problem, missing }: Props) {
   const [draft, setDraft] = useState('')
-  const { submit, error, readOnlyAt, saving, clearError } = useSourceEdit()
+  // The row being edited in place, and what is typed there.
+  const [editing, setEditing] = useState<{ value: string; draft: string } | null>(null)
+  const { submit, error, readOnlyAt, saving, clearError, lastResult } = useSourceEdit()
   // Declared outside the entities file: every edit control is locked up
   // front rather than taking input the write would refuse.
   const editability = useEntityEditability('parameter', label)
   const locked = isLockedForEditing(editability)
   const inputsDisabled = saving || locked
 
-  const declared = declaredValues(values)
+  const here = valuesHere(values)
 
   // --- Generate section ---
   // Seeded from the generation that produced the values currently on screen,
@@ -132,7 +139,7 @@ export default function ParameterSettingsPanel({ label, values }: Props) {
   const isRangeSpec = genSpec?.step !== undefined
   const [genOpen, setGenOpen] = useState(false)
   const [genMode, setGenMode] = useState<GenMode>(isRangeSpec ? 'range' : 'list')
-  const [listDraft, setListDraft] = useState(declared.join(', '))
+  const [listDraft, setListDraft] = useState(here.join(', '))
   const [start, setStart] = useState(isRangeSpec ? String(genSpec!.start) : '0')
   const [end, setEnd] = useState(isRangeSpec ? String(genSpec!.end) : '10')
   const [third, setThird] = useState(isRangeSpec ? String(genSpec!.step) : '1')
@@ -150,34 +157,40 @@ export default function ParameterSettingsPanel({ label, values }: Props) {
     return generateRange(Number(start), Number(end), Number(third), rangeKind)
   }, [genMode, listDraft, start, end, third, rangeKind])
 
-  const write = (next: string[]) =>
-    submit('update_parameter', { name: label, values: next.map(coerce) })
+  const act = (action: string, given: string[], old?: string) =>
+    submit('update_parameter', { name: label, action, values: given.map(coerce), ...(old === undefined ? {} : { old }) })
 
   const addValue = async () => {
     const v = draft.trim()
-    if (!v || declared.includes(v)) {
+    if (!v || here.includes(v)) {
       setDraft('')
       return
     }
-    if (await write([...declared, v])) setDraft('')
+    if (await act('add', [v])) setDraft('')
   }
 
-  /** Remove one value, or — for a generated row — the whole set it stands
-   *  for. Emptying a Parameter completely is allowed: declared-with-no-value
+  /** Remove one value from this tab, or — for a generated row — the whole set
+   *  it stands for. It leaves source when no other tab uses it. Emptying a Parameter completely is allowed: declared-with-no-value
    *  is a legal state, and anything wired to it then fails loudly at run
    *  rather than running with a value nobody chose. */
   const removeValue = async (v: ParameterValue) => {
-    const gone = new Set(v.kind === 'generated' ? v.members ?? [] : [v.value])
-    await write(declared.filter(d => !gone.has(d)))
+    await act('remove', v.kind === 'generated' ? v.members ?? [] : [v.value])
+  }
+
+  /** The typed text replaces the value wherever it is used. */
+  const saveEdit = async () => {
+    if (!editing) return
+    const next = editing.draft.trim()
+    if (!next || next === editing.value || await act('edit', [next], editing.value)) setEditing(null)
   }
 
   const applyGenerated = async () => {
     if (preview.length === 0) return
-    // The `group` is the ONLY thing marking these values as one set — same
-    // endpoint, same flat list of values, different button. `addValue` above
-    // deliberately sends none.
+    // The `group` is the ONLY thing marking these values as one set.
+    // `addValue` above deliberately sends none.
     await submit('update_parameter', {
       name: label,
+      action: 'replace',
       values: preview,
       group: {
         kind: genMode === 'range' ? 'range' : 'list',
@@ -215,31 +228,70 @@ export default function ParameterSettingsPanel({ label, values }: Props) {
 
       <section style={styles.section}>
         <div style={styles.sectionTitle}>
-          Values{declared.length > 1 ? ` — runs ${declared.length}×` : ''}
+          Values in this tab{here.length > 1 ? ` — runs ${here.length}×` : ''}
         </div>
 
         {values.length === 0 && <div style={styles.empty}>No values yet</div>}
 
         {values.map((v, i) => {
-          const isDeclared = !!v.is_current_source_value
           const isGroup = v.kind === 'generated'
+          const elsewhere = v.used_in ?? []
+          const pill = {
+            ...(isGroup ? styles.groupPill : styles.valuePill),
+            ...(v.checked ? null : styles.notHere),
+          }
           return (
-            <div key={i} style={styles.valueRow}>
-              <span style={isGroup ? styles.groupPill : styles.valuePill}>
-                {v.value}
-              </span>
+            <div key={i} style={styles.valueRow} data-testid={`parameter-value-${v.value}`}>
+              {(values.length > 1 || isGroup) && (
+                <input
+                  type="checkbox"
+                  checked={v.checked}
+                  disabled={saving}
+                  onChange={() => { clearError(); void submit('update_parameter', tickRequest(label, v, !v.checked)) }}
+                  title={v.checked ? 'This tab uses it' : 'Use it in this tab'}
+                  style={styles.checkbox}
+                />
+              )}
+              {editing?.value === v.value ? (
+                <input
+                  autoFocus
+                  style={styles.input}
+                  value={editing.draft}
+                  disabled={inputsDisabled}
+                  onChange={e => { setEditing({ value: v.value, draft: e.target.value }); clearError() }}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter') void saveEdit()
+                    if (e.key === 'Escape') { setEditing(null); clearError() }
+                  }}
+                  onBlur={() => setEditing(null)}
+                />
+              ) : (
+                <span
+                  style={!isGroup && !locked ? { ...pill, cursor: 'text' } : pill}
+                  onClick={() => { if (!isGroup && !locked) setEditing({ value: v.value, draft: v.value }) }}
+                  title={isGroup || locked ? undefined
+                    : elsewhere.length ? `Click to change it, in ${elsewhere.join(', ')} too` : 'Click to change it'}
+                >
+                  {v.value}
+                </span>
+              )}
+              {elsewhere.length > 0 && (
+                <span style={styles.recCount} title={`Used in ${elsewhere.join(', ')}`}>
+                  {v.checked ? `used in ${elsewhere.length + 1} tabs` : `used in ${usedInLabel(v)}`}
+                </span>
+              )}
               {v.record_count > 0 && (
                 <span style={styles.recCount}>{v.record_count} rec</span>
               )}
-              {isDeclared && !locked && (
+              {(v.checked || elsewhere.length === 0) && !locked && (
                 <button
                   style={styles.removeBtn}
                   onClick={() => removeValue(v)}
                   disabled={inputsDisabled}
                   title={
                     isGroup
-                      ? 'Remove the whole generated set from the declaration in source'
-                      : 'Remove from the declaration in source'
+                      ? 'Remove the whole generated set'
+                      : elsewhere.length ? 'Remove from this tab' : 'Remove'
                   }
                 >
                   ×
@@ -248,6 +300,10 @@ export default function ParameterSettingsPanel({ label, values }: Props) {
             </div>
           )
         })}
+        {problem && <div style={styles.warn} data-testid="parameter-problem">{problem}</div>}
+        {!problem && !!missing?.length && (
+          <div style={styles.warn}>No longer declared, so not used: {missing.join(', ')}</div>
+        )}
       </section>
 
       <section style={styles.section}>
@@ -272,7 +328,10 @@ export default function ParameterSettingsPanel({ label, values }: Props) {
             {saving ? '…' : 'Add'}
           </button>
         </div>
-        {declared.length > 1 && (
+        {lastResult?.note && !error && (
+          <div style={styles.warn} data-testid="parameter-note">{lastResult.note}</div>
+        )}
+        {here.length > 1 && (
           <div style={styles.hint}>
             Each value runs as its own for_each call.
           </div>
@@ -393,7 +452,7 @@ export default function ParameterSettingsPanel({ label, values }: Props) {
               onClick={applyGenerated}
               disabled={inputsDisabled || preview.length === 0}
               type="button"
-              title="Rewrite the declaration in source with exactly these values"
+              title="Use exactly these values in this tab"
             >
               {saving ? '…' : 'Replace values'}
             </button>
@@ -479,6 +538,20 @@ const styles: Record<string, React.CSSProperties> = {
     color: '#555',
     fontSize: 10,
     whiteSpace: 'nowrap',
+  },
+  notHere: {
+    background: 'transparent',
+    color: '#777',
+  },
+  checkbox: {
+    margin: 0,
+    accentColor: '#2a9d8f',
+    flexShrink: 0,
+  },
+  warn: {
+    marginTop: 5,
+    fontSize: 11,
+    color: '#e9c46a',
   },
   removeBtn: {
     background: 'transparent',

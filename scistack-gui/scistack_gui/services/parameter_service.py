@@ -18,6 +18,11 @@ declaration grammar. :func:`update_parameter` rewrites an existing
 declaration in place through ``target_file_service.update_declaration``,
 which owns the write policy (entities-file confinement, stale-file guard,
 atomic write, rollback).
+
+Which of the declared values each TAB uses is a second fact, owned by
+``domain.parameter_values``. :func:`edit_in_tab` is the one writer of it: every
+edit in the panel or on the node is made from a tab, and changes no other tab
+(``docs/claude/parameter-values-per-tab.md``).
 """
 
 from __future__ import annotations
@@ -151,6 +156,9 @@ def update_parameter(
     NOT clear an existing group by itself — adding a value alongside a
     generated set leaves the set intact — it only drops one that has stopped
     describing what source declares (see :func:`_record_value_group`).
+    ``group["values"]``: the generated ones, when *values* also holds other tabs'.
+
+    What each tab uses is untouched: :func:`edit_in_tab` for that.
     """
     from scifor.project.entities_file import render_parameter_value
     from scifor.project.source_edit import render_parameter
@@ -210,18 +218,19 @@ def _record_value_group(name: str, values: list, group: "dict | None") -> None:
         return
 
     if group:
+        members = group.get("values") or values
         pipeline_store.set_parameter_value_group(
             db,
             name,
             kind=group.get("kind", "list"),
             spec=group.get("spec") or {},
-            values=[str(v) for v in values],
+            values=[str(v) for v in members],
         )
         logger.info(
             "[parameter_service] %r: %d value(s) recorded as one generated "
             "set (kind=%s)",
             name,
-            len(values),
+            len(members),
             group.get("kind", "list"),
         )
         return
@@ -249,3 +258,187 @@ def _record_value_group(name: str, values: list, group: "dict | None") -> None:
             len(existing["values"]),
             missing,
         )
+
+
+# ---------------------------------------------------------------------------
+# The values one tab uses
+# ---------------------------------------------------------------------------
+
+
+def tabs_holding(db, view) -> "dict[str, set[str]]":
+    """``{Parameter: {tab}}``: the tabs with it on their canvas, or in a
+    submodule placed there. *view*: an ``EdgeView`` of any canvas."""
+    from scistack_gui.domain.graph_builder import endpoint_ref
+    from scistack_gui.domain.tabs import tabs_placing
+
+    vis, nodes = view.visibility, view.manual_nodes
+    canvases: dict[str, set[str]] = {}
+
+    def on(node_id: str, canvas: str) -> None:
+        ref = endpoint_ref(node_id, nodes)
+        if ref.startswith("param:") and not vis.node_hidden_on(canvas, node_id):
+            canvases.setdefault(ref[len("param:"):], set()).add(canvas)
+
+    for node_id in nodes:
+        on(node_id, vis.canvas_of_node(node_id))
+    for canvas, positions in vis.positions_by_scope.items():
+        for node_id in positions:
+            on(node_id, canvas)
+    for edge in view.drawn:
+        if endpoint_ref(edge.get("source") or "", nodes).startswith("param:"):
+            for canvas in vis.canvases_of_edge(edge):
+                on(edge["source"], canvas)
+    tabs = {c: tabs_placing(db, c) or {c} for c in set().union(*canvases.values())}
+    return {name: set().union(*(tabs[c] for c in on_)) for name, on_ in canvases.items()}
+
+
+def used_in_other_tabs(db, view, here) -> "dict[str, dict[str, list[str]]]":
+    """``{Parameter: {value text: [tab name]}}``: who else uses each value.
+    *here*: the asking tab's ``ParameterValues``."""
+    from scistack_gui.stores import pipeline_store
+
+    names = {p["pipeline_id"]: p["name"] for p in pipeline_store.list_pipelines(db)}
+    out: dict[str, dict[str, list[str]]] = {}
+    for name, tabs in tabs_holding(db, view).items():
+        for tab in sorted(tabs & set(names) - {here.tab}, key=names.get):
+            for text in here.in_tab(tab).texts(name):
+                out.setdefault(name, {}).setdefault(text, []).append(names[tab])
+    return out
+
+
+#: What :func:`edit_in_tab` can do with the values it is given.
+ACTIONS = ("add", "remove", "tick", "untick", "edit", "replace")
+
+
+def edit_in_tab(
+    db, name: str, action: str, values: list, *, canvas: "str | None" = None,
+    old=None, group: "dict | None" = None,
+) -> dict:
+    """Change which values of Parameter *name* the tab of *canvas* uses, and
+    its declaration when the set of values itself changes:
+
+    * ``add``: a typed value. It joins this tab's values, except in a tab that
+      was only sharing other tabs' values: there it replaces them (``note``).
+    * ``remove``: leaves this tab; leaves the declaration when no other tab
+      uses it.
+    * ``tick`` / ``untick``: declared values, this tab only.
+    * ``replace``: exactly *values* here (*group*: they are a generated set).
+    * ``edit``: *old* becomes ``values[0]`` in every tab using it (user
+      decision D1, 2026-12-27).
+
+    Choosing in one tab never changes another: a tab that has not chosen, and
+    would now run with something else, keeps what it had as its own choice."""
+    from scistack_gui.domain.edge_view import effective_edges
+    from scistack_gui.domain.parameter_values import Choice, ParameterValues, is_one_of
+    from scistack_gui.domain.tabs import current_tab, tab_for
+    from scistack_gui.ids import ROOT_SCOPE
+    from scistack_gui.project import registry
+    from scistack_gui.stores import intent_store
+
+    if action not in ACTIONS:
+        return {"ok": False, "error": f"Unknown action {action!r}; one of {', '.join(ACTIONS)}."}
+    tab = tab_for(db, canvas or current_tab() or ROOT_SCOPE)
+    if tab is None:
+        return {"ok": False, "error": "This submodule is on several tabs, each with its own "
+                                      "values. Open it from the tab to change."}
+    param = registry.get_parameters_registry().get(name)
+    if param is None:
+        return {"ok": False, "reason": "unknown", "error": f"Parameter '{name}' is not declared."}
+
+    before = ParameterValues.load(db, tab)
+    choices = before.choices.get(name) or {}
+    holders = tabs_holding(db, effective_edges(db, None, caller="edit_in_tab")).get(name, set())
+    others = {t: before.in_tab(t).values(name) for t in (holders | set(choices)) - {tab}}
+    elsewhere = {str(v) for vs in others.values() for v in vs}
+    declared, mine = param.values, before.values(name)
+    given = {str(v) for v in values}
+    new = [v for v in values if not is_one_of(v, map(str, declared))]
+    note = None
+    rows: dict = {}
+
+    if action == "edit":
+        if len(values) != 1:
+            return {"ok": False, "error": "Give one new value."}
+        was = {str(old)}
+
+        def edited(vs) -> list:
+            out: list = []
+            for v in (values[0] if is_one_of(v, was) else v for v in vs):
+                if not is_one_of(v, map(str, out)):
+                    out.append(v)
+            return out
+
+        if not any(is_one_of(v, was) for v in declared):
+            return {"ok": False, "error": f"'{old}' is not a value of '{name}'."}
+        declared_now, mine_now = edited(declared), None
+        rows = {
+            (name, t): Choice(tuple(_storable(edited(c.values))), c.kept)
+            for t, c in choices.items() if any(is_one_of(v, was) for v in c.values)
+        }
+    else:
+        declared_now = [*declared, *new]
+        if action == "add":
+            own = tab in choices and not choices[tab].kept
+            sharing = not own and any(t in holders for t in others)
+            if sharing and mine and not all(is_one_of(v, map(str, mine)) for v in values):
+                mine_now = values
+                note = (
+                    f"This tab now uses only {', '.join(map(str, values))}. "
+                    + (f"Tick {mine[0]} to use both." if len(mine) == 1
+                       else "Tick the others to use them too.")
+                )
+            else:
+                mine_now = [*mine, *values]
+        elif action == "tick":
+            if new:
+                return {"ok": False, "error": f"{new} not declared for '{name}'."}
+            mine_now = [*mine, *values]
+        elif action == "replace":
+            mine_now = values
+            declared_now = [v for v in declared if is_one_of(v, elsewhere | given)] + new
+        else:
+            mine_now = [v for v in mine if not is_one_of(v, given)]
+            declared_now = [
+                v for v in declared
+                if action == "untick" or not is_one_of(v, given) or is_one_of(v, elsewhere)
+            ]
+
+    if [*map(repr, declared_now)] != [*map(repr, declared)] or group:
+        if group:
+            group = {**group, "values": values}
+        result = update_parameter(name, declared_now, param.description, group)
+        if not result.get("ok"):
+            return result
+    if mine_now is not None:
+        texts = {str(v) for v in mine_now}
+        chosen = [v for v in declared_now if is_one_of(v, texts)]
+        # No values anywhere is not a choice: the next one typed is shared.
+        rows[(name, tab)] = Choice(tuple(_storable(chosen))) if declared_now else None
+        after = {**choices, tab: rows[(name, tab)]} if declared_now else {
+            t: c for t, c in choices.items() if t != tab}
+        now = ParameterValues({**before.declared, name: _of(declared_now)}, {name: after})
+        for t, had in others.items():
+            if t not in choices and had and now.in_tab(t).texts(name) != {str(v) for v in had}:
+                rows[(name, t)] = Choice(tuple(_storable(had)), kept=True)
+    if rows:
+        intent_store.set_parameter_choices(db, rows)
+    for (_n, t), c in rows.items():
+        logger.info(
+            "[parameter-values] '%s' in tab %s: %s (%s of %r in tab %s)",
+            name, t,
+            "no choice" if c is None else f"{list(c.values)!r}{' (kept)' if c.kept else ''}",
+            action, values, tab,
+        )
+    return {"ok": True, "name": name, **({"note": note} if note else {})}
+
+
+def _storable(values) -> list:
+    """Choices are matched as text, so a value JSON would change (a tuple) is
+    stored as its text."""
+    return [v if isinstance(v, (str, int, float, bool)) else str(v) for v in values]
+
+
+def _of(values: list):
+    from scidb import Parameter
+
+    return Parameter(*values)

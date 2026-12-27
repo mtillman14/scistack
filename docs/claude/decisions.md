@@ -1333,3 +1333,17 @@ muscle of `SPM_EMG_6MWT` had one cluster (1x2) and was `DOUBLE[]` beside
 - **A vector beside matrices of its length is always a matrix row**, square
   matrices included (3x1 beside 3x3 comes back 1x3).
 - **No conversion script:** the next save of the variable converts its column.
+
+## 2026-12-27: a Parameter has its own values in each tab
+
+Plan: `.claude/plan-parameter-value-per-tab.md`. Rules: `parameter-values-per-tab.md`.
+The user had `sheet_name_ROM`, `sheet_name_MMT`... because one Parameter meant one
+list of values for every tab.
+
+- **The tab owns the choice,** not its Within: two tabs can share a Within.
+- **The declaration keeps every value,** so code outside the GUI reads it as before.
+- **Editing a value in place changes it in every tab using it** (D1). Typing, ticking
+  and removing touch only the tab they are done in.
+- **A tab that has not chosen among several values can't run** once some tab has.
+  It never guesses.
+- Replaces the per-canvas list of unticked values. No conversion: old rows are not read.

@@ -638,7 +638,10 @@ def _plan_from_canvas(db, pipeline_id: str, lib: str, existing: str) -> LibraryP
 
     # Declarations: Variables; Parameters and PathInputs as DEFAULTS.
     plan.variables = sorted({n.label for n in snap.nodes if n.node_type == "variableNode"})
+    from scistack_gui.domain.parameter_values import ParameterValues
+
     params_reg = registry.get_parameters_registry()
+    values = ParameterValues.for_canvas(db, pipeline_id)
     pis_reg = registry.get_path_inputs_registry()
     for label in sorted({n.label for n in snap.nodes if n.node_type == "parameterNode"}):
         p = params_reg.get(label)
@@ -646,7 +649,8 @@ def _plan_from_canvas(db, pipeline_id: str, lib: str, existing: str) -> LibraryP
             plan.warnings.append(f"Parameter {label} is not declared here; shipped without a default")
             plan.parameters[label] = []
             continue
-        plan.parameters[label] = list(getattr(p, "alternatives", []) or [])
+        # The values of the tab it is shared from: another tab's are not its.
+        plan.parameters[label] = values.values(label) or p.values
     for label in sorted({n.label for n in snap.nodes if n.node_type == "pathInputNode"}):
         obj = pis_reg.get(label)
         if obj is None:

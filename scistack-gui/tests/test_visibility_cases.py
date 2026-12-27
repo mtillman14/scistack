@@ -35,10 +35,6 @@ def _world(extra_node_hides: "dict | None" = None) -> Visibility:
     return Visibility(
         node_hides={k: frozenset(v) for k, v in node_hides.items()},
         edge_hides={k: frozenset(v) for k, v in w["edge_hides"].items()},
-        value_hides={
-            canvas: {name: set(values) for name, values in by_name.items()}
-            for canvas, by_name in w["value_hides"].items()
-        },
         combos=frozenset(w["combos"]),
         manual_nodes=w["manual_nodes"],
         positions_by_scope={},
@@ -63,11 +59,6 @@ def test_visibility_case(case):
         got = vis.node_hidden_on(case["canvas"], case["node"])
     elif ask == "hidden_port_ids":
         got = sorted(vis.hidden_port_ids())
-    elif ask == "hidden_values_for_node":
-        got = {
-            k: sorted(v)
-            for k, v in vis.hidden_values_for_node(case["node"], case["wiring"]).items()
-        }
     elif ask == "connection_hidden":
         got = vis.connection_hidden(case["connection"], case["source"], case["target"])
     else:

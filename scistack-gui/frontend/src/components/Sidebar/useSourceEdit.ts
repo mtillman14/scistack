@@ -29,6 +29,8 @@ export interface SourceEditResult {
   file?: string
   line?: number | null
   unchanged?: boolean
+  /** Something the edit did that the user may not expect; shown as is. */
+  note?: string
   /** update_path_input: schema keys a digit-only key_regex declared numeric. */
   schema_key_types?: { declared: string[]; hints: { key: string; reason: string }[] }
 }

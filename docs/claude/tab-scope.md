@@ -46,6 +46,7 @@ Rule: **another tab's history or settings never answer for this tab.**
 |---|---|---|
 | a step's stated level, locations, where-filters | `intent_store._location_statements` (scope spelling: `domain.tabs.settings_scopes`) | kept under `<submodule>@<tab>`; a library submodule's stay on its canvas |
 | an input's level | `scidb.run.schema_level.input_levels` | live records inside the Within |
+| a Parameter's values | `domain.parameter_values` (`parameter-values-per-tab.md`) | that tab's choice, one per Parameter |
 | that level before the input exists | `execution_service._planned_input_level` | the level planned for the step that makes it, plus `distribute` and what a loader takes from the Within (`schema_level.output_level`) |
 | the keys an output is saved at | `status.saved_keys` | records inside the Within |
 | has it run here | `status.verdict_of` | nothing to count = not run, unless left out on purpose |
@@ -107,6 +108,14 @@ so it shows everything. The location picker (`provenance/locations.py`) also
 calls `location_status` and stays unlimited, because the filter is an argument.
 Test: `scidb/tests/test_key_scope.py::TestTheDataViewInsideAScope`.
 
+### A file not loaded yet (2026-12-27)
+
+A file whose path does not name the scoped key is listed at the scope's value,
+by the run's own rule (`status._in_scope_places` calls
+`scifor.fix_discovered_combos`), and reads failed when the step's last run failed
+there. Before, a workbook that failed its first load read "task (all)", new, under a
+step called succeeded. Test: `test_key_scope.py::TestAFileNotLoadedInsideAScope`.
+
 ### A scope value the database lacks
 
 Fine for a loader: its first save creates the value. A step that **reads**
@@ -140,30 +149,56 @@ Consumers: `level_choices(..., chain=)` (level checkboxes in a scoped tab
 offer only the chain, plus anything already ticked); the scope editor's
 value suggestions (`stated_values`).
 
-The **schema canvas** is the header's Schema Keys dialog (since 2026-12-15,
-`.claude/plan-schema-canvas-first.md`). Every key is one node:
+## 3. Lanes: the schema canvas
+
+Plan: `.claude/plan-schema-lanes.md` (2026-12-27).
+
+A **lane** is one path of keys from first to last, drawn on the schema canvas
+(the header's Schema Keys dialog) and stored as a scoped key order. The user
+draws lanes; which values use them can be typed or left to the data.
 
 | Drawn | Means | Owner |
 |---|---|---|
-| a node (added, renamed, removed) | a schema key | `schema_keys_change` |
+| a node | a schema key; several nodes may be the SAME key, one per lane | `schema_keys_change` |
 | the order the drawing reads in | the default key order | `key_orders` |
-| a fork with no condition | declared branches | `schema_tree_store` |
-| a fork whose edges name values (`task = ROM`) | key chains (scoped orders) | `key_orders` |
+| a lane, "Lanes are labelled by: task" | a scoped order, `{"task": ["ROM", "MMT"]}` | `key_orders` |
+| a lane saying "no task yet" | the same with no value, `{"task": []}`: it waits for data | `key_orders` |
+| lanes labelled by "nothing (unlabelled lanes)" | declared branches: every lane applies to all data | `schema_tree_store` |
 | the selected key's role choice | its role | `key_roles` |
 
-`keyChainGraph.ts` translates stored ↔ graph (`graphOfSchema`,
-`declarationOfGraph`, `chainsOfGraph`, `pathsTo`). One save,
-`save_schema_drawing` (`schema_keys_service`): keys, then chains (one
-transaction), then roles. A refused key change writes nothing; a later
-refusal says the keys were changed. Positions are not kept.
+**Which lane does a task's data use?** `key_orders.assign_lanes`, for each
+distinct set of keys the task's CURRENT records name (`key_scope.live_key_sets`):
 
-- A key records name shows a lock (`schema_key_proposal`'s `used_keys`):
-  it can be moved, not renamed or removed.
-- Giving an edge its first condition on a key sets that key's role to
-  planning in the drawing; the user can change it before saving.
-- A drawing with chains declares the keys as one list, so a stored branched
-  tree is replaced when the keys change (the canvas warns).
-- Below the canvas: the selected key's path(s) from its origin key.
+1. A lane the task already has lists all those keys: nothing to do.
+2. Else exactly one lane has exactly those keys, or else exactly one lane lists
+   them all: the task is added to it.
+3. Else (several fit, or none) nothing is assigned, and the log says why.
+
+A task is never moved or removed by this, and it may be on several lanes
+(6MWT is on trial/cycle and on minute). A task removed from a lane by hand is
+added again if later data fits only that lane. The rule as data:
+`lane-match-cases.json`. It runs after every save of a run
+(`foreach_save._save_results`, Python and MATLAB) and after a canvas save, and
+never fails either. Log prefix `[lanes]`.
+
+The label key (`key_orders.lane_key`): the key stored lanes use, else the key
+most tabs' scopes use, else none.
+
+**The drawing** (`keyChainGraph.ts`): lanes share nodes until they split and
+never rejoin. Dragging to a key that already follows another draws that key
+again; so does "Add key" with an existing name. Rename, role and "Remove key"
+act on every copy; "Remove from this lane" on one. Values belong to the lane,
+never to an edge. `savePlan` pairs drawn and stored lanes by their KEYS, so a
+lane nobody touched is not written.
+
+One save, `save_schema_drawing` (`schema_keys_service`): keys, then lanes (one
+transaction), then `assign_lanes`, then roles. A refused key change writes
+nothing; a later refusal says the keys were changed. Positions are not kept.
+
+- A key records name shows a lock: it can be moved, not renamed or removed.
+- Drawing lanes sets the label key's role to planning; the user can change it.
+- Labelled lanes declare the keys as one list, so a stored branched tree is
+  replaced when the keys change (the canvas warns).
 
 ## Limits
 
@@ -171,6 +206,7 @@ refusal says the keys were changed. Positions are not kept.
 - The MATLAB route is wired (`scimatlab.bridge.entry.for_each_prepare`) but
   was not run against MATLAB.
 
-Tests: `scidb/tests/test_key_scope.py`, `test_key_chain.py`,
+Tests: `scidb/tests/test_key_scope.py`, `test_key_chain.py`, `test_schema_lanes.py`,
+`scistack-gui/tests/e2e/test_schema_lanes_journey.py`,
 `scistack-gui/tests/test_key_scope_api.py`, frontend `keyScope.test.ts`,
 `keyChainGraph.test.ts`.

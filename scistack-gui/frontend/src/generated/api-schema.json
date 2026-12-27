@@ -4439,40 +4439,6 @@
       "title": "ParameterCreate",
       "type": "object"
     },
-    "ParameterGroupChecked": {
-      "properties": {
-        "checked": {
-          "default": true,
-          "type": "boolean"
-        },
-        "name": {
-          "type": "string"
-        },
-        "pipeline_id": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": "main"
-        },
-        "values": {
-          "default": [],
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        }
-      },
-      "required": [
-        "name"
-      ],
-      "title": "ParameterGroupChecked",
-      "type": "object"
-    },
     "ParameterName": {
       "properties": {
         "name": {
@@ -4492,6 +4458,17 @@
     },
     "ParameterUpdate": {
       "properties": {
+        "action": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "description": {
           "anyOf": [
             {
@@ -4518,6 +4495,37 @@
         },
         "name": {
           "type": "string"
+        },
+        "old": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "pipeline_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "values": {
           "default": [],
@@ -4560,33 +4568,6 @@
         "parameter"
       ],
       "title": "ParameterValue",
-      "type": "object"
-    },
-    "ParameterValueInScope": {
-      "properties": {
-        "name": {
-          "type": "string"
-        },
-        "pipeline_id": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": "main"
-        },
-        "value": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "name",
-        "value"
-      ],
-      "title": "ParameterValueInScope",
       "type": "object"
     },
     "PasteNodes": {
@@ -8197,9 +8178,6 @@
     "hide_combo": {
       "$ref": "#/$defs/HideComboRequest"
     },
-    "hide_parameter_value": {
-      "$ref": "#/$defs/ParameterValueInScope"
-    },
     "history_recent": {
       "$ref": "#/$defs/RecentQuery"
     },
@@ -8226,9 +8204,6 @@
     },
     "list_hidden_combos": {
       "$ref": "#/$defs/FunctionRef"
-    },
-    "list_hidden_parameter_values": {
-      "$ref": "#/$defs/ScopeQuery"
     },
     "list_runs": {
       "$ref": "#/$defs/ListRunsQuery"
@@ -8479,9 +8454,6 @@
     "set_output_ports": {
       "$ref": "#/$defs/OutputPorts"
     },
-    "set_parameter_group_checked": {
-      "$ref": "#/$defs/ParameterGroupChecked"
-    },
     "set_path_input_folder": {
       "$ref": "#/$defs/PathInputFolder"
     },
@@ -8580,9 +8552,6 @@
     },
     "unhide_edge": {
       "$ref": "#/$defs/EdgeInScope"
-    },
-    "unhide_parameter_value": {
-      "$ref": "#/$defs/ParameterValueInScope"
     },
     "unhide_pipeline": {
       "$ref": "#/$defs/PipelineRef"
@@ -8688,7 +8657,6 @@
     "get_variable_plot_data",
     "get_variable_records",
     "hide_combo",
-    "hide_parameter_value",
     "history_recent",
     "history_redo",
     "history_undo",
@@ -8698,7 +8666,6 @@
     "inventory_row_override",
     "library_placement_check",
     "list_hidden_combos",
-    "list_hidden_parameter_values",
     "list_runs",
     "make_library_copy",
     "mark_expectation",
@@ -8782,7 +8749,6 @@
     "set_note",
     "set_output_folder",
     "set_output_ports",
-    "set_parameter_group_checked",
     "set_path_input_folder",
     "set_port_default",
     "set_schema_key_type",
@@ -8816,7 +8782,6 @@
     "stop_watching_matlab_run",
     "unhide_combo",
     "unhide_edge",
-    "unhide_parameter_value",
     "unhide_pipeline",
     "unmark_expectation",
     "update_hypothesis",

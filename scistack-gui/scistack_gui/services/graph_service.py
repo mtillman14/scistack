@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from scidb.store.database import DatabaseManager
 from scidb.model.roles import endpoint_kind
 
+from scistack_gui.domain.parameter_values import ParameterValues
 from scistack_gui.domain.tabs import asked_from_its_tab
 
 from scistack_gui.stores import layout as layout_store
@@ -1101,24 +1102,6 @@ def _annotate_port_defaults(db, nodes: list[dict], manual_nodes: dict, port_wiri
             node["data"]["default_in_use"] = bare in in_use
 
 
-def _current_value_texts(hidden: dict[str, set]) -> dict[str, set[str]]:
-    """``{Parameter: {value string}}``: each declared Parameter's current
-    values (``domain.parameter_values``) without the ones unticked here
-    (*hidden*): what a run of this canvas would compute."""
-    from scistack_gui.domain.parameter_values import current_values
-    from scistack_gui.domain.variant_resolver import is_hidden_value
-
-    declared = registry.get_parameters_registry()
-    return {
-        name: {
-            str(v)
-            for v in current_values(name, declared)
-            if not is_hidden_value(v, hidden.get(name, set()))
-        }
-        for name in declared
-    }
-
-
 @asked_from_its_tab
 def build_graph(
     db: DatabaseManager,
@@ -1348,13 +1331,12 @@ def build_graph(
     _values_by_canvas: dict[str, dict] = {}
 
     def values_of(node_id: str) -> dict[str, set[str]]:
-        """The Parameter values a run of this node would compute: the ones
-        ticked on ITS canvas, whichever tab is asking."""
+        """``{Parameter: {value text}}`` a run of this node would compute: the
+        ones the tab ITS canvas is run from uses."""
         canvas = edge_view.visibility.canvas_of_node(node_id)
         if canvas not in _values_by_canvas:
-            _values_by_canvas[canvas] = _current_value_texts(
-                edge_view.visibility.hidden_values_on(canvas)
-            )
+            values = ParameterValues.for_canvas(db, canvas)
+            _values_by_canvas[canvas] = {name: values.texts(name) for name in values.declared}
         return _values_by_canvas[canvas]
 
     agg = gb.group_call_sites_by_wiring(
@@ -1566,11 +1548,13 @@ def build_graph(
     logger.info("[pipeline] Building nodes (delegating to graph_builder)")
     nodes = gb.build_variable_nodes(agg.all_var_types, record_counts)
     var_node_count = len(nodes)
-    # The Parameter nodes drawn here show THIS canvas's unticked values.
-    hidden_const_values: dict[str, set] = edge_view.visibility.hidden_values_on(pipeline_id)
+    # The Parameter nodes drawn here tick the values THIS tab uses.
+    values_here = ParameterValues.for_canvas(db, pipeline_id)
     # Constants and Sweeps are ONE node kind (Parameters, D6) — built
     # together so a Parameter never changes node type or id when a second
     # value turns its declaration from a Constant into a Sweep.
+    from scistack_gui.services.parameter_service import used_in_other_tabs
+
     entities_file = (
         str(registry._config.entities_file)
         if registry._config is not None and registry._config.entities_file is not None
@@ -1579,9 +1563,10 @@ def build_graph(
     nodes += gb.build_parameter_nodes(
         agg.const_counts,
         source_parameters,
-        hidden_const_values,
+        values_here,
         _ps.get_parameter_value_groups(db),
         entities_file,
+        used_in_other_tabs(db, edge_view, values_here),
     )
     const_node_count = len(nodes) - var_node_count
     nodes += gb.build_path_input_nodes(agg.path_inputs, _entities_file_name())

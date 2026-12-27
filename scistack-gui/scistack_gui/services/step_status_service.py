@@ -390,6 +390,7 @@ def data_view(
         with key_scope_service.node_scope(db, node_id):
             v = _judge(db, question, registry)
             out = insp.step_view(v, fn_registry=registry, locations=question.get("locations"))
+        out["cannot_run"] = _cannot_run(db, function_name, node_id)
         logger.info(
             "[step_view] %s node=%s: %s", function_name, node_id or "(none)", out["verdict"]["status_line"]
         )
@@ -415,6 +416,22 @@ def data_view(
         out = insp.outdated_cleanup(fn_registry_for(fns), names)
     logger.info("[data_view] part=%s in %.1f ms", part, (time.perf_counter() - t0) * 1000)
     return out
+
+
+def _cannot_run(db, function_name: str, node_id: "str | None") -> "str | None":
+    """``execution_service.cannot_run_reason``; a check that itself fails is
+    logged and never costs the view."""
+    from scistack_gui.services.execution_service import cannot_run_reason
+
+    t0 = time.perf_counter()
+    try:
+        reason = cannot_run_reason(db, node_id)
+    except Exception as e:  # noqa: BLE001 - the view is worth more than the check
+        logger.warning("[step_view] %s node=%s: whether it can run was not checked: %r", function_name, node_id, e)
+        return None
+    logger.info("[step_view] %s node=%s: %s (checked in %.1f ms)", function_name, node_id or "(none)",
+                f"can't run: {reason}" if reason else "can run", (time.perf_counter() - t0) * 1000)
+    return reason
 
 
 def _submodule_view(

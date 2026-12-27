@@ -38,6 +38,7 @@ from scistack_gui.ids import (
     fn_nodes_prefix,
     handle_name,
 )
+from scistack_gui.domain.parameter_values import ParameterValueError, ParameterValues
 from scistack_gui.services.run_failures import (
     on_error_from_config,
 )
@@ -48,7 +49,7 @@ logger = logging.getLogger(__name__)
 def rejected_parameters() -> dict[str, str]:
     """``{name: reason}`` for entries of the project's entities file that could
     not be declared (a Parameter named like a schema key, say). Read only to
-    word a refusal (``domain.parameter_values.value_problem``)."""
+    word a refusal (``ParameterValues.problem``)."""
     from scidb.project.entities import load
 
     from scistack_gui.project import registry
@@ -63,23 +64,23 @@ def rejected_parameters() -> dict[str, str]:
         return {}
 
 
-def _parameter_blocker(resolved) -> "str | None":
+def _parameter_blocker(resolved, values) -> "str | None":
     """Why the wiring's Parameters give it nothing to run with, or None: every
     Parameter feeding an argument, or an extra input of a glue on one, needs a
-    declared value (``domain.parameter_values``, the owner)."""
+    value in the tab this runs from (*values*, ``domain.parameter_values``)."""
     from scistack_gui.domain.edge_resolver import BINDING_PARAMETER, bindings_of_kind
-    from scistack_gui.domain.parameter_values import value_problem
-    from scistack_gui.project import registry
 
     names = set(resolved.parameter_params.values())
     for by_glue in (resolved.glue_extras or {}).values():
         for extras in by_glue.values():
             names |= set(bindings_of_kind(extras, BINDING_PARAMETER).values())
-    declared = registry.get_parameters_registry()
-    if not any(value_problem(name, declared) for name in names):
+    if not any(values.problem(name) for name in names):
         return None
     rejected = rejected_parameters()
-    return "; ".join(p for name in sorted(names) if (p := value_problem(name, declared, rejected)))
+    found = {name: p for name in sorted(names) if (p := values.problem(name, rejected))}
+    for name in found:
+        values.log("refused:", name)
+    return "; ".join(found.values())
 
 
 def _path_input_blocker(resolved) -> "str | None":
@@ -174,6 +175,16 @@ def run_preflight(
 
     Undeclared PathInputs and Parameters are wiring (:func:`_wiring_blocker`).
     """
+    problems = _data_problems(db, node_id, function_name, targets, level, rule, produced)
+    if problems:
+        logger.warning("[preflight] %s (node %s): refused — %s", function_name, node_id or "-", problems)
+        return "; ".join(problems)
+    logger.info("[preflight] %s (node %s): ok", function_name, node_id or "-")
+    return None
+
+
+def _data_problems(db, node_id, function_name: str, targets, level=None, rule=None, produced=None) -> list[str]:
+    """What :func:`run_preflight` refuses for, one sentence each."""
     from scidb import types_without_data
     from scidb.run.schema_level import RULE_STATED, path_input_level
 
@@ -209,14 +220,11 @@ def run_preflight(
                 "database and no file template names them (untick them in the "
                 "node's settings)"
             )
-    if problems:
-        logger.warning("[preflight] %s (node %s): refused — %s", function_name, node_id or "-", problems)
-        return "; ".join(problems)
-    logger.info(
-        "[preflight] %s (node %s): ok (%d input variable(s), %d PathInput(s), scope %s)",
+    logger.debug(
+        "[preflight] %s (node %s): checked %d input variable(s), %d PathInput(s), scope %s",
         function_name, node_id or "-", len(type_names), len(path_inputs), scope or "none",
     )
-    return None
+    return problems
 
 
 def _db_path_input_params(db, function_name: str) -> dict[str, dict[str, str]]:
@@ -676,24 +684,7 @@ def _attach_stated_inputs(
     )
 
 
-def hidden_values_for_node(db, node_id: "str | None") -> dict[str, set[str]]:
-    """{declared Parameter name: {hidden values}} (the ``ConstantNode.tsx``
-    checkbox) for a run of *node_id*: each Parameter's unticked values come
-    from the canvas of the Parameter occurrence that feeds the node, traced
-    through submodule ports (``Visibility.hidden_values_for_node``). Unticking
-    a value on a Parameter on main reaches a step inside a submodule.
-
-    With no node (the name-scoped fallback) there is no canvas, so every
-    canvas's hidden values apply."""
-    from scistack_gui.domain.visibility import Visibility
-
-    if not node_id:
-        return Visibility.load(db).hidden_values_any_canvas()
-    view = effective_edges(db, run_scope(db, node_id), caller=f"hidden_values({node_id})")
-    return view.visibility.hidden_values_for_node(node_id, view.wiring_list)
-
-
-def _edge_targets(resolved, constants: dict) -> list[dict]:
+def _edge_targets(resolved, constants: dict, glue_extras: dict) -> list[dict]:
     """Targets built from the wiring alone, for one combination of argument
     values no recorded run has: one per output, each carrying the edge-derived
     bindings so ``build_run_inputs`` can resolve them."""
@@ -710,7 +701,7 @@ def _edge_targets(resolved, constants: dict) -> list[dict]:
         "glue_chains": dict(resolved.glue_chains),
         # {param: {glue: {glue arg: binding}}}: the glue's extra inputs
         # (domain/glue_extras.py), resolved to values by build_run_glue.
-        "glue_extras": resolved.glue_extras,
+        "glue_extras": glue_extras,
     }
     return [{**base, "output_type": out, "constants": dict(constants)} for out in resolved.output_types]
 
@@ -968,7 +959,7 @@ def _wiring_blocker(db, node_id: str, function_name: str, view, resolved) -> "st
         else:
             reason = (
                 _path_input_blocker(resolved)
-                or _parameter_blocker(resolved)
+                or _parameter_blocker(resolved, ParameterValues.for_node(db, node_id, view))
                 or _glue_blocker(resolved, view.defaulted_arguments(node_id))
             )
             if reason is None:
@@ -1004,6 +995,23 @@ def no_target_reason(db, node_id: str) -> "str | None":
     )
 
 
+def cannot_run_reason(db, node_id: "str | None") -> "str | None":
+    """Why a Run of *node_id* would be refused now, or None: what the step view
+    shows before anyone clicks Run (2026-12-27: a Parameter with no value was
+    only in the Runs list, after a run). The run's own two checks, so the view
+    and the run cannot disagree. None too for a node no canvas stores."""
+    if not node_id:
+        return None
+    view, meta = _node_meta(db, node_id, caller=f"cannot_run_reason({node_id})")
+    if meta is None or meta.get("type") != "functionNode":
+        return None
+    function_name = meta.get("label") or node_id
+    resolved = _stated_wiring(db, node_id, function_name, view)
+    return _wiring_blocker(db, node_id, function_name, view, resolved) or (
+        "; ".join(_data_problems(db, node_id, function_name, [{"bindings": resolved.bindings}])) or None
+    )
+
+
 def _node_meta(db, node_id: str, caller: str):
     """``(edge view of its canvas, its stored row or None)``."""
     from scistack_gui.ids import strip_placement
@@ -1034,8 +1042,6 @@ def refuse_unrunnable_steps(db, pipeline_id: str) -> None:
     Such a step has no targets, so without this the run would leave it out
     and report success. The plan lists it as skipped instead
     (:func:`plan_pipeline`)."""
-    from scistack_gui.domain.parameter_values import ParameterValueError
-
     steps = []
     for step in scope_steps(db, pipeline_id):
         view, meta = _node_meta(
@@ -1055,7 +1061,7 @@ def refuse_unrunnable_steps(db, pipeline_id: str) -> None:
         problem = (
             _tabs_differ_blocker(db, step["node_id"], view)
             or _path_input_blocker(resolved)
-            or _parameter_blocker(resolved)
+            or _parameter_blocker(resolved, ParameterValues.for_node(db, step["node_id"], view))
             or _glue_blocker(resolved, view.defaulted_arguments(step["node_id"]))
         )
         # Only when it is THE reason: a step cut off from its inputs is
@@ -1120,20 +1126,17 @@ def derive_target_for_node(db, node_id: str) -> list[dict]:
 
     Returns ``[]`` for anything that is not a stored function node (after one
     attempt to make adoption current), or when nothing is derivable. Every
-    returned target has already been filtered against hidden constant values.
+    returned target holds only values the tab this is asked from uses.
     """
     from scistack_gui.stores import pipeline_store
     from scistack_gui.domain.edge_resolver import resolve_function_edges
     from scistack_gui.domain.graph_builder import wiring_id
-    from scistack_gui.domain.variant_resolver import filter_hidden_constant_value_targets
     from scistack_gui.ids import strip_placement
 
     # The clicked node's canvas decides which history-edge hides its own
     # wiring is matched against (decision a, plan-unified-edge-model); stored
-    # edges and Parameter values are judged on their own canvases
-    # (domain.visibility), so an edge hidden in another hypothesis tab does
-    # not disconnect this node, and a value unticked on the Parameter that
-    # feeds it through a submodule port does exclude it.
+    # edges are judged on their own canvases (domain.visibility), so an edge
+    # hidden in another hypothesis tab does not disconnect this node.
 
     def _view():
         return effective_edges(
@@ -1167,7 +1170,7 @@ def derive_target_for_node(db, node_id: str) -> list[dict]:
     function_name = meta["label"]
     manual_nodes = view.manual_nodes
     all_edges = view.wiring_list
-    hidden_values = view.visibility.hidden_values_for_node(node_id, all_edges)
+    values = ParameterValues.for_node(db, node_id, view)
 
     resolved = resolve_function_edges(
         fn_node_ids={node_id},
@@ -1230,22 +1233,19 @@ def derive_target_for_node(db, node_id: str) -> list[dict]:
         "" if matching else "; first run of this wiring",
     )
     from scistack_gui.domain.edge_resolver import parameter_binding
-    from scistack_gui.domain.parameter_values import combinations, ran_with
-    from scistack_gui.project import registry
+    from scistack_gui.domain.parameter_values import ran_with
 
+    glue_extras = values.with_glue_values(resolved.glue_extras)
     # What the node states now. A recorded row may name another Parameter (the
-    # node was rewired to one with the same value); hides are looked up by it.
+    # node was rewired to one with the same value).
     stated_params = {a: parameter_binding(n) for a, n in resolved.parameter_params.items()}
     pooled = RunOptions.from_config(
         (pipeline_store.get_node_config(db, node_id) or {}).get("runOptions")
     ).across_variants
     context = f"node {node_id} ('{function_name}')"
     targets: list[dict] = []
-    for combination in combinations(
-        resolved.parameter_params,
-        registry.get_parameters_registry(),
-        port_defaults,
-        log_context=context,
+    for combination in values.combinations(
+        resolved.parameter_params, port_defaults, log_context=context
     ):
         rows = [r for r in matching if ran_with(r.get("constants") or {}, combination)]
         # Diagnostics for plan-live-view Stage 3: a combination matched by a
@@ -1263,7 +1263,7 @@ def derive_target_for_node(db, node_id: str) -> list[dict]:
             )
         if not rows:
             logger.info("[execution] %s: %r has not run; built from the edges", context, combination)
-            targets += _apply_node_pooling(_edge_targets(resolved, combination), pooled, context)
+            targets += _apply_node_pooling(_edge_targets(resolved, combination, glue_extras), pooled, context)
             continue
         # A recorded row has the stated wiring's types by construction (equal
         # wiring ids); what it adds is the exact recorded detail. Glue chains
@@ -1279,8 +1279,8 @@ def derive_target_for_node(db, node_id: str) -> list[dict]:
             recorded_extras = t.pop("glue_extras", None)
             if recorded_extras or resolved.glue_extras:
                 logger.info("[execution] %s: glue extras from the canvas %s (recorded: %s)",
-                            context, resolved.glue_extras, recorded_extras)
-            t["glue_extras"] = resolved.glue_extras
+                            context, glue_extras, recorded_extras)
+            t["glue_extras"] = glue_extras
             targets.append(t)
     stale = len(matching) - sum(1 for t in targets if any(t is m for m in matching))
     if stale:
@@ -1298,9 +1298,7 @@ def derive_target_for_node(db, node_id: str) -> list[dict]:
         _attach_column_selections(
             db,
             {node_id},
-            filter_hidden_constant_value_targets(
-                _attach_declared_values(targets, port_defaults), hidden_values
-            ),
+            _attach_declared_values(targets, port_defaults),
             function_name,
         ),
         function_name,
@@ -1737,75 +1735,6 @@ def resolve_combo_call_ids(
     return cids
 
 
-def _hidden_values_for_run(db, node_id: "str | None" = None) -> dict:
-    """Hidden Parameter values for the run of *node_id*
-    (:func:`hidden_values_for_node`), or {} when no database is
-    reachable. Best-effort by design: a missing db means "cannot know what
-    is unchecked", and running the full declared set is the safe reading --
-    never silently running FEWER combos than declared."""
-    if db is None:
-        try:
-            from scistack_gui.runtime.db import get_db
-
-            db = get_db()
-        except Exception as e:
-            logger.warning(
-                "[execution] no database while resolving hidden Parameter "
-                "values (%s) -- running every declared value",
-                e,
-            )
-            return {}
-    if db is None:
-        return {}
-    return hidden_values_for_node(db, node_id)
-
-
-def _apply_hidden_values(param, name: str, function_name: str, hidden: dict):
-    """*param* with its unchecked values removed.
-
-    *name* is the Parameter's DECLARED name — what the node checkbox writes
-    into the hidden-value store — not the signature parameter it feeds.
-
-    Matching is ``variant_resolver.is_hidden_value``'s, shared with
-    ``filter_hidden_constant_value_targets``: the store holds rendered
-    strings while a Parameter holds real ints/floats/strs, and the two
-    routes a Parameter can take to execution must apply the same rule.
-
-    Every value unchecked is a contradiction -- the user has excluded the
-    whole fan-out yet left the parameter wired -- so it raises rather than
-    running the full set or an arbitrary one. Both silent alternatives
-    produce records the user explicitly asked not to produce.
-    """
-    from scidb import Parameter
-
-    from scistack_gui.domain.variant_resolver import is_hidden_value
-
-    hidden_for_name = hidden.get(name, set())
-    if not hidden_for_name:
-        return param
-
-    kept = [v for v in param.values if not is_hidden_value(v, hidden_for_name)]
-    if not kept:
-        raise ValueError(
-            f"every value of parameter '{name}' is unchecked, so "
-            f"'{function_name}' has nothing to run -- re-check at least one "
-            f"value on its node."
-        )
-    if len(kept) == len(param.values):
-        return param
-
-    logger.info(
-        "[execution] '%s': parameter '%s' running %d of %d declared "
-        "value(s) -- %s excluded by unchecked boxes",
-        function_name,
-        name,
-        len(kept),
-        len(param.values),
-        sorted(hidden_for_name),
-    )
-    return Parameter(*kept, description=param.description)
-
-
 def _apply_column_selection(var_cls, sel: "dict | None"):
     """*var_cls*, or a ``scidb.ColumnSelection`` around it when *sel* asks for
     one.
@@ -1995,6 +1924,22 @@ def _apply_pooling(spec, binding: dict):
     return AcrossVariants(spec)
 
 
+def _parameter_values_for_run(db, node_id: "str | None") -> ParameterValues:
+    """The values a run of *node_id* uses. With no node there is no tab; with no
+    database, no tab has chosen."""
+    if db is None:
+        try:
+            from scistack_gui.runtime.db import get_db
+
+            db = get_db()
+        except Exception as e:  # noqa: BLE001 - a build with no project open
+            logger.warning("[execution] no database to read each tab's values from (%s)", e)
+    if db is None or not node_id:
+        return ParameterValues.load(db, None)
+    view = effective_edges(db, run_scope(db, node_id), caller=f"parameter_values({node_id})")
+    return ParameterValues.for_node(db, node_id, view)
+
+
 def build_run_inputs(
     target: dict, function_name: str, db=None, node_id: "str | None" = None
 ) -> dict:
@@ -2030,19 +1975,14 @@ def build_run_inputs(
     below is therefore by declared name, and the result is bound under the
     parameter name.
 
-    Hidden (unchecked) Parameter values are filtered out here (D6). A
-    SCALAR constant is already excluded upstream --
-    ``filter_hidden_constant_value_targets`` drops the whole target -- but a
-    MULTI-VALUED Parameter is handed to ``for_each`` whole, which then fans
-    it out INSIDE scidb, where the GUI's hidden-value state is not visible.
-    Without filtering here, unchecking one value of a multi-value Parameter
-    looked right in the UI and still ran.
+    A multi-valued Parameter is handed to ``for_each`` whole, which fans it out
+    INSIDE scidb, where tabs are not visible: so it is given the Parameter
+    holding only this tab's values (``domain.parameter_values``).
     """
     from scidb import ColName, EachOf
     from scistack_gui.project import registry
     from scistack_gui.services.graph_service import fn_params_from_registry
     from scistack_gui.domain import column_selection as _column_selection
-    from scistack_gui.domain.parameter_values import ParameterValueError, value_problem
     from scistack_gui.domain.edge_resolver import (
         BINDING_COLNAME,
         BINDING_MERGE,
@@ -2060,10 +2000,7 @@ def build_run_inputs(
     # reconstruction needed (unlike the old layout.json-backed dicts, which
     # stored plain template/values data that had to be rebuilt here).
     path_inputs_by_name = registry.get_path_inputs_registry()
-    params_by_name = registry.get_parameters_registry()
-    # The run's node decides whose unticked values apply (each feeding
-    # Parameter's own canvas); without one, every canvas's.
-    hidden_values = _hidden_values_for_run(db, node_id)
+    values = _parameter_values_for_run(db, node_id)
 
     inputs: dict = {}
     # Constants first: a Parameter binding whose value was already recorded as
@@ -2180,20 +2117,13 @@ def build_run_inputs(
             if param in inputs:
                 # A recorded scalar from DB history already fills it.
                 continue
-            p = params_by_name.get(ref)
-            if p is None:
+            if values.problem(ref):
                 # Left unbound, the function would run on its own default
-                # (read_excel: the first sheet) and report success.
-                raise ParameterValueError(value_problem(ref, params_by_name, rejected_parameters()))
-            if not p.values:
-                # Bound as-is it is a zero-length axis: for_each would iterate
-                # zero times, write nothing and report success.
-                raise ParameterValueError(value_problem(ref, params_by_name))
-            # Hidden values are keyed by the PARAMETER NODE's declared name
-            # (the checkbox writes that name), not the signature param it feeds.
-            inputs[param] = _apply_hidden_values(
-                p, ref, function_name, hidden_values
-            )
+                # (read_excel: the first sheet); bound with no value it is a
+                # zero-length axis. Both write nothing useful and report success.
+                raise ParameterValueError(values.problem(ref, rejected_parameters()))
+            values.log(f"'{function_name}' argument '{param}'", ref)
+            inputs[param] = values.parameter(ref)
 
         elif kind == BINDING_COLNAME:
             # Deferred: scifor substitutes the current for_columns column on
@@ -3167,7 +3097,9 @@ def _bound(db, pipeline_id: str, child, binding: dict):
         return None
     return child.bind(
         key_map=binding.get("key_map"),
-        params=resolved_binding_params(binding.get("params")) or None,
+        params=resolved_binding_params(
+            binding.get("params"), ParameterValues.for_canvas(db, pipeline_id)
+        ) or None,
         iterate=binding.get("iterate"),
     )
 

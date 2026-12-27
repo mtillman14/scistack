@@ -8,6 +8,7 @@ Plan: `.claude/plan-parameter-current-values.md` (user decisions 2026-12-16).
 A Parameter's values are the ones its declaration holds (`scistack_entities.toml`
 or a `scidb.Parameter` in source). Nothing else is a value.
 
+- **Which of them a tab uses** is that tab's choice: `parameter-values-per-tab.md`.
 - **A run uses only those.** History never chooses a value, and nothing falls
   back to an older one.
 - **No declaration, or no values, stops the run** with a message naming the

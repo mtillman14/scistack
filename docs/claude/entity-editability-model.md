@@ -199,10 +199,10 @@ The compact label is rendered backend-side
 (`graph_builder.render_value_group_label`) and shipped in the node's `data`,
 because `ParameterSettingsPanel` receives the node's `values` as a prop — so
 the canvas and the sidebar show the identical string by construction rather
-than by two frontend implementations agreeing. The one checkbox hides or
-unhides every member through the batched
-`pipeline_store.hide_parameter_values` / `unhide_parameter_values`, and a set
-reads as unchecked as soon as *any* member is hidden (no tri-state).
+than by two frontend implementations agreeing. The one checkbox ticks or unticks
+every member in this tab, and a set reads as unchecked as soon as *any* member
+is (no tri-state). What ticks, `Add` and `×` mean per tab:
+`parameter-values-per-tab.md`.
 
 ## Edit semantics, by kind
 

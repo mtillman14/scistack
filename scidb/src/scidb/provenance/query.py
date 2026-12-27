@@ -871,7 +871,6 @@ def _read_replaced_inputs(duck) -> dict[str, dict[str, str]]:
     if not declared and not arguments:
         return {}
     fed_by = facts.get("fed_by") or {}
-    unused = facts.get("unused") or {}
     made = (
         "FROM _invocation_input_current ii "
         "JOIN _invocation inv ON inv.invocation_id = ii.invocation_id "
@@ -898,7 +897,7 @@ def _read_replaced_inputs(duck) -> dict[str, dict[str, str]]:
             (n, v) for n in known for v in declared[n].values
             if text == repr(v) or is_declared_value(recorded, v)
         ]
-        if any(str(v) not in unused.get(n, ()) for n, v in held):
+        if any(str(v) not in canvas_facts.unused_values(facts, output, n) for n, v in held):
             return None
         now = "unticked" if held else "replaced" if name in known else f"now fed by {', '.join(known)}"
         return f"{name} = {text} ({now})"

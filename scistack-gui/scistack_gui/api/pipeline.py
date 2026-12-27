@@ -24,10 +24,6 @@ router = APIRouter()
 #     POST   /api/functions/{function_name}/hidden_combos    hide_combo
 #     DELETE /api/functions/hidden_combos/{node_id}          unhide_combo
 #     GET    /api/functions/{function_name}/hidden_combos    list_hidden_combos
-#     POST   /api/parameters/{name}/hidden_values/{value}    hide_parameter_value
-#     DELETE /api/parameters/{name}/hidden_values/{value}    unhide_parameter_value
-#     POST   /api/parameters/{name}/group_checked            set_parameter_group_checked
-#     GET    /api/parameters/hidden_values                   list_hidden_parameter_values
 
 
 class ScopeQuery(BaseModel):
@@ -61,19 +57,6 @@ class NodeRef(BaseModel):
 
 class FunctionRef(BaseModel):
     function_name: str
-
-
-class ParameterValueInScope(BaseModel):
-    name: str
-    value: str
-    pipeline_id: str | None = ROOT_SCOPE
-
-
-class ParameterGroupChecked(BaseModel):
-    name: str
-    values: list[str] = []
-    checked: bool = True
-    pipeline_id: str | None = ROOT_SCOPE
 
 
 def _get_pipeline(db, req: PipelineQuery) -> dict:
@@ -123,34 +106,6 @@ def _list_hidden_combos(db, req: FunctionRef) -> list:
     return get_hidden_combos(db, req.function_name)
 
 
-def _hide_parameter_value(db, req: ParameterValueInScope) -> dict:
-    from scistack_gui.services.layout_service import hide_parameter_value
-
-    return hide_parameter_value(db, req.name, req.value, req.pipeline_id or ROOT_SCOPE)
-
-
-def _unhide_parameter_value(db, req: ParameterValueInScope) -> dict:
-    from scistack_gui.services.layout_service import unhide_parameter_value
-
-    return unhide_parameter_value(db, req.name, req.value, req.pipeline_id or ROOT_SCOPE)
-
-
-def _set_parameter_group_checked(db, req: ParameterGroupChecked) -> dict:
-    """Check/uncheck every member of a generated value set in one call —
-    the per-value method would be one request per value."""
-    from scistack_gui.services.layout_service import set_parameter_group_checked
-
-    return set_parameter_group_checked(
-        db, req.name, req.values, req.checked, req.pipeline_id or ROOT_SCOPE
-    )
-
-
-def _list_hidden_parameter_values(db, req: ScopeQuery) -> dict:
-    from scistack_gui.services.layout_service import get_hidden_constant_values
-
-    return get_hidden_constant_values(db, req.pipeline_id or ROOT_SCOPE)
-
-
 PIPELINE_HANDLERS: tuple[Handler, ...] = (
     Handler("get_pipeline", "/pipeline", PipelineQuery, _get_pipeline, http_method="GET"),
     Handler("get_function_params", "/function/{name}/params", FunctionName, _get_function_params, needs_db=False, http_method="GET"),
@@ -159,10 +114,6 @@ PIPELINE_HANDLERS: tuple[Handler, ...] = (
     Handler("hide_combo", "/functions/{function_name}/hidden_combos", HideComboRequest, _hide_combo, undoable=True, undo_label="hide combination"),
     Handler("unhide_combo", "/functions/hidden_combos/{node_id}", NodeRef, _unhide_combo, http_method="DELETE", undoable=True, undo_label="show combination"),
     Handler("list_hidden_combos", "/functions/{function_name}/hidden_combos", FunctionRef, _list_hidden_combos, http_method="GET"),
-    Handler("hide_parameter_value", "/parameters/{name}/hidden_values/{value}", ParameterValueInScope, _hide_parameter_value, body=True, undoable=True, undo_label="hide value"),
-    Handler("unhide_parameter_value", "/parameters/{name}/hidden_values/{value}", ParameterValueInScope, _unhide_parameter_value, http_method="DELETE", body=True, undoable=True, undo_label="show value"),
-    Handler("set_parameter_group_checked", "/parameters/{name}/group_checked", ParameterGroupChecked, _set_parameter_group_checked, undoable=True, undo_label="check value group"),
-    Handler("list_hidden_parameter_values", "/parameters/hidden_values", ScopeQuery, _list_hidden_parameter_values, http_method="GET"),
 )
 
 install_routes(router, PIPELINE_HANDLERS)

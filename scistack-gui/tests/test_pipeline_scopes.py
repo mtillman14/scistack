@@ -13,6 +13,7 @@ import json
 import pytest
 from scidb import Parameter
 from scistack_gui.project import registry
+from tests.parameter_ticks import untick
 from scistack_gui.stores import layout as layout_store
 from scistack_gui.stores import pipeline_store as ps
 from scistack_gui.runtime.db import get_db
@@ -973,7 +974,7 @@ class TestSweepExecutionResolution:
         self._register_fn("fn_with_unchecked")
 
         db = get_db()
-        pipeline_store.hide_parameter_value(db, "window_seconds", "20")
+        untick(db, "window_seconds", "20")
 
         target = self._binding(window_seconds="window_seconds")
         inputs = build_run_inputs(target, "fn_with_unchecked", db)
@@ -989,15 +990,15 @@ class TestSweepExecutionResolution:
         checkbox would silently do nothing.
 
         Lives in the domain layer because both hidden-value routes share it
-        (see is_hidden_value's docstring)."""
-        from scistack_gui.domain.variant_resolver import is_hidden_value
+        (see is_one_of's docstring)."""
+        from scistack_gui.domain.parameter_values import is_one_of
 
-        assert is_hidden_value(20.0, {"20"})
-        assert is_hidden_value(20, {"20.0"})
-        assert is_hidden_value(20.0, {"20.0"})
-        assert is_hidden_value("x", {"x"})
-        assert not is_hidden_value(20.5, {"20"})
-        assert not is_hidden_value(21.0, {"20"})
+        assert is_one_of(20.0, {"20"})
+        assert is_one_of(20, {"20.0"})
+        assert is_one_of(20.0, {"20.0"})
+        assert is_one_of("x", {"x"})
+        assert not is_one_of(20.5, {"20"})
+        assert not is_one_of(21.0, {"20"})
 
     def test_unchecking_every_value_is_an_explicit_error(
         self, client_with_variable_file
@@ -1016,10 +1017,10 @@ class TestSweepExecutionResolution:
 
         db = get_db()
         for v in ("10", "20"):
-            pipeline_store.hide_parameter_value(db, "window_seconds", v)
+            untick(db, "window_seconds", v)
 
         target = self._binding(window_seconds="window_seconds")
-        with pytest.raises(ValueError, match="every value of parameter"):
+        with pytest.raises(ValueError, match="has no value in this tab"):
             build_run_inputs(target, "fn_all_unchecked", db)
 
     def test_unchecking_uses_the_declared_name_not_the_param_name(
@@ -1039,7 +1040,7 @@ class TestSweepExecutionResolution:
         self._register_fn("fn_declared_name_hide")
 
         db = get_db()
-        pipeline_store.hide_parameter_value(db, "test", "20")
+        untick(db, "test", "20")
 
         target = self._binding(window_seconds="test")
         inputs = build_run_inputs(target, "fn_declared_name_hide", db)
@@ -1208,9 +1209,9 @@ class TestEdgeDrivenBinding:
         db = get_db()
         # Hidden as '5.0' while the declaration holds int 5 — the store's
         # spelling is whatever the checkbox rendered, so the match has to be
-        # int/float-tolerant (is_hidden_value), exactly as it already was on
+        # int/float-tolerant (is_one_of), exactly as it already was on
         # the other route.
-        pipeline_store.hide_parameter_value(db, "test", "5.0")
+        untick(db, "test", "5.0")
 
         targets = derive_fn_targets(db, "summarize_like2")
 

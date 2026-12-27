@@ -1304,7 +1304,7 @@ def own_call_ids(
 
     An argument with nothing drawn into it does not count against a run: a
     removed line says "not connected" and leaves the results up to date."""
-    from scistack_gui.domain.variant_resolver import is_hidden_value
+    from scistack_gui.domain.parameter_values import is_one_of
 
     own: set[str] = set()
     for fkey in sites:
@@ -1318,7 +1318,7 @@ def own_call_ids(
         constants = rows[0].get("constants") or {}
         if any(
             arg in constants and name in current_values
-            and not is_hidden_value(constants[arg], current_values[name])
+            and not is_one_of(constants[arg], current_values[name])
             for arg, name in drawn_parameters.items()
         ):
             continue
@@ -1341,7 +1341,7 @@ def _values_not_run(
     The Parameter is the one DRAWN into the argument; a step rewired to another
     Parameter is judged by that one, not by the name its old runs recorded."""
     from scistack_gui.domain.edge_resolver import resolve_function_edges
-    from scistack_gui.domain.variant_resolver import is_hidden_value
+    from scistack_gui.domain.parameter_values import is_one_of
 
     recorded: dict[tuple[FnKey, str], list] = defaultdict(list)
     for fkey, gkey in fkey_to_gkey.items():
@@ -1368,8 +1368,8 @@ def _values_not_run(
         for arg in sorted(grouped.fn_constants[gkey]):
             name = drawn.get(arg) or grouped.constant_node(gkey, arg)
             for value in sorted(current_values.get(name, set())):
-                # is_hidden_value: the text rule for "this value" (6.0 is "6").
-                if not any(is_hidden_value(seen, {value}) for seen in recorded[(gkey, arg)]):
+                # is_one_of: the text rule for "this value" (6.0 is "6").
+                if not any(is_one_of(seen, {value}) for seen in recorded[(gkey, arg)]):
                     out.append((gkey, arg, value))
     if out:
         logger.info(
@@ -1500,12 +1500,11 @@ def _collapse_value_group(
         # hardcoded 0/10/1 defaults.
         "spec": group.get("spec") or {},
         "record_count": sum(v["record_count"] for v in grouped),
-        # Unchecked as soon as ANY member is hidden: the set is the unit the
-        # user toggles, so "partly excluded" is not a state its one checkbox
-        # can represent. No tri-state — the only way to reach a mixed set is
-        # to hide members individually before generating, and the next toggle
-        # resolves it either way.
+        # Unchecked as soon as this tab leaves ANY member out: the set is the
+        # unit the user toggles, so "partly used" is not a state its one
+        # checkbox can represent, and the next toggle resolves it.
         "checked": all(v["checked"] for v in grouped),
+        "used_in": sorted({tab for v in grouped for tab in v["used_in"]}),
         "is_current_source_value": all(
             v.get("is_current_source_value", False) for v in grouped
         ),
@@ -1535,9 +1534,10 @@ def is_declared_in_entities_file(
 def build_parameter_nodes(
     const_counts: dict[str, dict],
     source_parameters: "dict[str, object] | None" = None,
-    hidden_values: "dict[str, set[str]] | None" = None,
+    values_here=None,
     value_groups: "dict[str, dict] | None" = None,
     entities_file: "str | None" = None,
+    used_in: "dict[str, dict[str, list[str]]] | None" = None,
 ) -> list[dict]:
     """Build React Flow **Parameter** nodes.
 
@@ -1555,12 +1555,10 @@ def build_parameter_nodes(
     values and ``not_declared: True``: a step fed by it cannot run until it is
     declared.
 
-    hidden_values: {const_name: {hidden value strings}} from
-    ``pipeline_store.list_hidden_parameter_values`` — every value row gets a
-    ``"checked"`` bool (``value not in hidden_values.get(const_name, ...)``)
-    so ``ParameterNode.tsx``'s checkbox reflects PERSISTED state instead of
-    a hardcoded true. Applies to every value, whether the Parameter holds
-    one or many.
+    values_here: the ``ParameterValues`` of the tab this canvas is drawn for:
+    a row is ``checked`` when that tab uses the value. Default: every value.
+
+    used_in: ``{name: {value text: [other tabs using it, by name]}}``.
 
     value_groups: ``{param_name: {"kind", "spec", "values"}}`` from
     ``pipeline_store.get_parameter_value_groups`` — values written in one go
@@ -1576,15 +1574,16 @@ def build_parameter_nodes(
     file" only where a re-read of that file can actually change the value.
     """
     source_parameters = source_parameters or {}
-    hidden_values = hidden_values or {}
+    used_in = used_in or {}
     value_groups = value_groups or {}
-    from scistack_gui.domain.parameter_values import current_values
-    from scistack_gui.domain.variant_resolver import is_hidden_value
+    from scistack_gui.domain.parameter_values import ParameterValues, is_one_of
+
+    if values_here is None:
+        values_here = ParameterValues(source_parameters)
 
     # One shape for every Parameter: its declared values, stringified.
     source_values: dict[str, list] = {
-        name: [str(v) for v in current_values(name, source_parameters)]
-        for name in source_parameters
+        name: [str(v) for v in p.values] for name, p in source_parameters.items()
     }
     all_names = sorted(set(const_counts) | set(source_values))
     logger.info(
@@ -1606,23 +1605,26 @@ def build_parameter_nodes(
         )
     nodes = []
     for const_name in all_names:
-        hidden_for_name = hidden_values.get(const_name, set())
+        used_here = values_here.texts(const_name)
+        elsewhere = used_in.get(const_name, {})
         counts = const_counts.get(const_name, {})
         source_set = set(source_values.get(const_name, []))
         values = []
-        for value, text in zip(
-            current_values(const_name, source_parameters),
-            source_values.get(const_name, []),
-            strict=True,
-        ):
+        param = source_parameters.get(const_name)
+        for value in param.values if param is not None else ():
+            text = str(value)
             values.append(
                 {
                     "value": text,
-                    "record_count": sum(n for seen, n in counts.items() if is_hidden_value(value, {seen})),
-                    "checked": text not in hidden_for_name,
+                    "record_count": sum(n for seen, n in counts.items() if is_one_of(value, {seen})),
+                    "checked": is_one_of(value, used_here),
                     "is_current_source_value": True,
+                    # The other tabs using it, by name.
+                    "used_in": elsewhere.get(text, []),
                 }
             )
+        # This tab's own values first, the ones only other tabs use last.
+        values.sort(key=lambda v: not v["checked"] and bool(v["used_in"]))
         overwritten = sorted(set(counts) - source_set)
         if overwritten and const_name in source_values:
             logger.debug(
@@ -1639,7 +1641,6 @@ def build_parameter_nodes(
             const_name, values, value_groups.get(const_name), source_set
         )
 
-        param = source_parameters.get(const_name)
         source_file = getattr(param, "source_file", None) if param is not None else None
         source_line = getattr(param, "source_line", None) if param is not None else None
 
@@ -1651,6 +1652,10 @@ def build_parameter_nodes(
                 "data": {
                     "label": const_name,
                     "values": values,
+                    # Why a step it feeds cannot run in this tab, or None.
+                    "problem": values_here.problem(const_name) if values else None,
+                    # Chosen here, and gone from the declaration.
+                    "missing": [str(v) for v in values_here.missing(const_name)],
                     "source_file": source_file,
                     "source_line": source_line,
                     "declared_in_entities_file": is_declared_in_entities_file(

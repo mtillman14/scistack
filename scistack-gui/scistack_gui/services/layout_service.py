@@ -974,6 +974,17 @@ def update_parameter(
     return result
 
 
+def edit_parameter_values(name: str, action: str, values: list, canvas, old, group) -> dict:
+    """``parameter_service.edit_in_tab``, from the tab of *canvas*."""
+    from scistack_gui.runtime.db import get_db
+    from scistack_gui.services.parameter_service import edit_in_tab
+
+    result = edit_in_tab(get_db(), name, action, values, canvas=canvas, old=old, group=group)
+    if result.get("ok"):
+        _notify_dag_updated()
+    return result
+
+
 def delete_parameter(name: str, pipeline_id: str = ROOT_SCOPE) -> dict:
     """"Delete" hides the node only — the source declaration is never
     touched (never delete, mark hidden). Reuses the same generic hide-node
@@ -1550,25 +1561,6 @@ def get_hidden_combos(db, function_name: str) -> dict:
     return {"combos": pipeline_store.list_hidden_combos(db, function_name)}
 
 
-def hide_parameter_value(
-    db, const_name: str, value: str, pipeline_id: str = ROOT_SCOPE
-) -> dict:
-    """Hide one constant value — excludes it (and, once execution_service
-    consults this, every call site using it) from future runs without
-    deleting any DB history for it."""
-
-    logger.info(
-        "[layout_service] hide_parameter_value called (const_name=%r, "
-        "value=%r, pipeline_id=%r)",
-        const_name,
-        value,
-        pipeline_id,
-    )
-    pipeline_store.hide_parameter_value(db, const_name, value, pipeline_id)
-    _notify_dag_updated()
-    return {"ok": True}
-
-
 def refresh_parameter_source(name: "str | None" = None) -> dict:
     """Re-read the TOML entities file and re-register everything it
     declares, without paying for a full ``refresh_module()``/``registry_reload_service.refresh_registries()``
@@ -1594,54 +1586,3 @@ def refresh_parameter_source(name: "str | None" = None) -> dict:
         return {"ok": False, "error": error}
     _notify_dag_updated()
     return {"ok": True}
-
-
-def unhide_parameter_value(
-    db, const_name: str, value: str, pipeline_id: str = ROOT_SCOPE
-) -> dict:
-
-    logger.info(
-        "[layout_service] unhide_parameter_value called (const_name=%r, "
-        "value=%r, pipeline_id=%r)",
-        const_name,
-        value,
-        pipeline_id,
-    )
-    pipeline_store.unhide_parameter_value(db, const_name, value, pipeline_id)
-    _notify_dag_updated()
-    return {"ok": True}
-
-
-def set_parameter_group_checked(
-    db, const_name: str, values: list, checked: bool, pipeline_id: str = ROOT_SCOPE
-) -> dict:
-    """Check or uncheck a whole generated value set at once.
-
-    The set is the unit the user toggles on the node, so this hides or
-    unhides every member in ONE statement rather than one call per value —
-    a 50-value range is the same N+1 shape as
-    ``project_batched_provenance_hot_paths``.
-    """
-
-    members = [str(v) for v in values]
-    logger.info(
-        "[layout_service] set_parameter_group_checked called (const_name=%r, "
-        "%d value(s), checked=%r, pipeline_id=%r)",
-        const_name,
-        len(members),
-        checked,
-        pipeline_id,
-    )
-    if checked:
-        pipeline_store.unhide_parameter_values(db, const_name, members, pipeline_id)
-    else:
-        pipeline_store.hide_parameter_values(db, const_name, members, pipeline_id)
-    _notify_dag_updated()
-    return {"ok": True}
-
-
-def get_hidden_constant_values(db, pipeline_id: "str | None" = ROOT_SCOPE) -> dict:
-
-    return {
-        "hidden_values": pipeline_store.list_hidden_parameter_values(db, pipeline_id)
-    }

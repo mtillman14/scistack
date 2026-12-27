@@ -130,14 +130,14 @@ def node_wiring(db, node_id: str) -> NodeWiring:
             )
 
     if parameters:
-        from scistack_gui.domain.parameter_values import current_values
+        from scistack_gui.domain.parameter_values import ParameterValues
 
-        declared = registry.get_parameters_registry()
+        values = ParameterValues.for_node(db, node_id, view)
         for param, name in parameters.items():
-            options = current_values(name, declared)
+            options = values.values(name)
             if not options:
                 wiring.constants[param] = None
-                wiring.notes.append(f"{param}: its Parameter has no value yet; passed None.")
+                wiring.notes.append(f"{param}: {values.problem(name)}; passed None.")
                 continue
             wiring.constants[param] = options[0]
             if len(options) > 1:

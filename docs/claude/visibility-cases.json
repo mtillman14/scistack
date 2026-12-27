@@ -34,10 +34,6 @@
       "main": ["e_removed_on_main"],
       "sub": ["conn_retired", "conn_inner_removed", "conn_retired_with_ends"]
     },
-    "value_hides": {
-      "main": {"Fs": ["100"]},
-      "sub": {"Fs": ["200"]}
-    },
     "edge_hide_ends": {
       "sub": {
         "conn_inner_removed": [["pathInput__P", "fn__load__t1"]],
@@ -124,20 +120,6 @@
       "ask": "hidden_port_ids",
       "extra_node_hides": {"sub": ["outputPortNode__Filtered__p2"]},
       "expect": ["outputPortNode__Filtered__p2"]
-    },
-    {
-      "name": "a step inside the submodule takes unticked values from the Parameter on main that feeds it",
-      "ask": "hidden_values_for_node",
-      "node": "fn__filter__t2",
-      "wiring": [{"source": "param__Fs::main", "target": "fn__filter__t2", "targetHandle": "in__Fs"}],
-      "expect": {"Fs": ["100"]}
-    },
-    {
-      "name": "with no Parameter edge, the node's own canvas's values apply",
-      "ask": "hidden_values_for_node",
-      "node": "fn__filter__t2",
-      "wiring": [],
-      "expect": {"Fs": ["200"]}
     },
     {
       "name": "a traced connection retired on the step's canvas is hidden",

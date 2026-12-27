@@ -261,14 +261,13 @@ def _sheets_run(db, output) -> set[str]:
 
 def test_the_step_below_leaves_out_an_unticked_value(steps, client, populated_db):
     """Decision 1: unticking a value means it is not used in future runs."""
-    from scistack_gui.stores import intent_store
+    from tests.parameter_ticks import untick
 
     _declare("sheet_name_demographics", "Demographics", "Demographics_UE")
     steps("fn_demo")
     tab = steps.tabs["fn_demo"]
     below = _step_below(client, "fn_below", "DemographicsSheet", tab)
-    intent_store.hide_parameter_values(
-        populated_db, "sheet_name_demographics", ["Demographics"], tab)
+    untick(populated_db, "sheet_name_demographics", "Demographics", tab=tab)
     assert below() == ["Demographics_UE"] * 2
     assert _state(client, tab, "sheet_of") == "green"
 

@@ -2,8 +2,8 @@
 
 scidb decides which recorded results are no longer in use
 (``scidb.provenance.query.replaced_inputs``). This module only states the
-facts it cannot know (``scidb.store.canvas_facts``): the values unticked on a
-canvas, the Parameter wired into each step's arguments now, the arguments
+facts it cannot know (``scidb.store.canvas_facts``): the values a tab does
+not use, the Parameter wired into each step's arguments now, the arguments
 each step's function takes now, and which locations each step selects now.
 
 Entered with the tab's key scope (``key_scope_service.node_scope`` /
@@ -29,6 +29,7 @@ class CanvasFacts:
 
     def __init__(self, db, view=None):
         self._db = db
+        self._unused: dict = {}  # by tab
         if view is not None:
             self._view = view.project_wide  # in place of the cached read below
 
@@ -108,20 +109,58 @@ class CanvasFacts:
         found = {fn: accepted_names(fn_arguments(fn)) for fn in sorted(labels)}
         return {fn: names for fn, names in found.items() if names is not None}
 
-    def unused(self, canvas: "str | None") -> "dict[str, list[str]]":
-        """``{Parameter: [str(value)]}``: declared values unticked on *canvas*."""
-        from scistack_gui.domain.variant_resolver import is_hidden_value
-        from scistack_gui.project import registry
+    @cached_property
+    def _makers_of(self) -> "dict[str, dict[str, set[str]]]":
+        """``{variable: {Parameter: {tab}}}``: the tabs with a step that makes
+        *variable* from *Parameter*."""
+        from scistack_gui.domain.tabs import tabs_placing
+
+        tabs: dict[str, set[str]] = {}
+        out: dict[str, dict[str, set[str]]] = {}
+        for node_id, _label, resolved in self._steps:
+            canvas = self._view.visibility.canvas_of_node(node_id)
+            if canvas not in tabs:
+                tabs[canvas] = tabs_placing(self._db, canvas) or {canvas}
+            for output in resolved.output_types:
+                for name in resolved.parameter_params.values():
+                    out.setdefault(output, {}).setdefault(name, set()).update(tabs[canvas])
+        return out
+
+    def unused(self, canvas: "str | None") -> "dict[str, dict[str, list[str]]]":
+        """``{variable: {Parameter: [str(value)]}}``: declared values no longer
+        in use for *variable*, asked from *canvas*'s tab: the ones that tab
+        does not use when it makes the variable, else the ones no tab that
+        makes it uses (a variable another tab reads from its own sheet stays in
+        use here). ``"*"``: any other variable, values no tab uses."""
+        from scistack_gui.domain.parameter_values import ParameterValues
 
         if not canvas or self._view.visibility is None:
             return {}
-        declared = registry.get_parameters_registry()
-        out = {
-            name: [str(v) for v in declared[name].values if is_hidden_value(v, hidden)]
-            for name, hidden in self._view.visibility.hidden_values_on(canvas).items()
-            if name in declared
-        }
-        return {name: values for name, values in out.items() if values}
+        here = ParameterValues.for_canvas(self._db, canvas)
+        if here.tab not in self._unused:
+            self._unused[here.tab] = self._unused_from(here)
+        return self._unused[here.tab]
+
+    def _unused_from(self, here) -> "dict[str, dict[str, list[str]]]":
+        from scistack_gui.domain.parameter_values import is_one_of
+
+        chosen = [name for name in here.choices if name in here.declared]
+
+        def left(name, tabs) -> list[str]:
+            used = set().union(*(here.in_tab(t).texts(name) for t in tabs))
+            return [str(v) for v in here.declared[name].values if not is_one_of(v, used)]
+
+        out = {"*": {n: left(n, {here.tab, *here.choices[n]}) for n in chosen}}
+        for variable, by_name in self._makers_of.items():
+            for name, tabs in by_name.items():
+                if name in chosen:
+                    out.setdefault(variable, {})[name] = left(
+                        name, {here.tab} if here.tab in tabs else tabs
+                    )
+        # An empty list says "all in use", which only "*" makes worth saying.
+        any_left = {n for by_name in out.values() for n, v in by_name.items() if v}
+        out = {k: {n: v for n, v in by.items() if n in any_left} for k, by in out.items()}
+        return {k: by for k, by in out.items() if by}
 
     def on(self, canvas: "str | None") -> dict:
         """What ``scidb.store.canvas_facts`` takes, for a run on *canvas*; {}

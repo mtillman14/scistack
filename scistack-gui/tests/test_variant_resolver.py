@@ -10,7 +10,6 @@ from scistack_gui.domain.variant_resolver import (
     build_inferred_variants,
     compute_call_id,
     deduplicate_variants,
-    filter_hidden_constant_value_targets,
     filter_hidden_targets,
     filter_variants,
     hidden_call_ids_for_fn,
@@ -371,89 +370,6 @@ class TestFilterHiddenTargets:
         assert resolve_target_call_id("fn", target) == "abc"
         never_run = self._target({"hz": 10})
         assert resolve_target_call_id("fn", never_run) == compute_call_id("fn", never_run)
-
-
-class TestFilterHiddenConstantValueTargets:
-    """Coarser than filter_hidden_targets: hides every target using
-    (const_name, value), across every function, by direct content match —
-    no call_id hashing (see filter_hidden_constant_value_targets docstring
-    for why that's sufficient, including for never-run combos)."""
-
-    def _target(self, constants):
-        return {"input_types": {"signal": "RawEMG"}, "output_type": "Out", "constants": constants}
-
-    def test_no_hidden_values_returns_unchanged(self):
-        targets = [self._target({"hz": 10})]
-        assert filter_hidden_constant_value_targets(targets, {}) == targets
-
-    def test_matching_value_dropped(self):
-        targets = [self._target({"hz": 10})]
-        assert filter_hidden_constant_value_targets(targets, {"hz": {"10"}}) == []
-
-    def test_non_matching_value_kept(self):
-        targets = [self._target({"hz": 10})]
-        result = filter_hidden_constant_value_targets(targets, {"hz": {"99"}})
-        assert result == targets
-
-    def test_string_coercion_matches_non_string_constant(self):
-        # constants dicts hold typed values (e.g. int 10); hidden_values are
-        # always strings (persisted that way) -- comparison must coerce.
-        targets = [self._target({"hz": 10})]
-        assert filter_hidden_constant_value_targets(targets, {"hz": {"10"}}) == []
-
-    def test_other_constant_name_unaffected(self):
-        targets = [self._target({"hz": 10})]
-        result = filter_hidden_constant_value_targets(targets, {"other": {"10"}})
-        assert result == targets
-
-    def test_hides_across_multiple_functions_worth_of_targets(self):
-        targets = [
-            {"input_types": {}, "output_type": "A", "constants": {"hz": 10}},
-            {"input_types": {}, "output_type": "B", "constants": {"hz": 10}},
-            {"input_types": {}, "output_type": "C", "constants": {"hz": 20}},
-        ]
-        result = filter_hidden_constant_value_targets(targets, {"hz": {"10"}})
-        assert result == [targets[2]]
-
-    def test_target_missing_the_constant_entirely_is_kept(self):
-        targets = [{"input_types": {}, "output_type": "A", "constants": {}}]
-        assert filter_hidden_constant_value_targets(targets, {"hz": {"10"}}) == targets
-
-    def test_hidden_value_is_matched_by_the_declared_name(self):
-        """``constants`` is keyed by the FUNCTION PARAMETER; hidden_values by
-        the Parameter node's DECLARED name. When they differ, comparing them
-        directly matches nothing and every unchecked value runs anyway —
-        the target's Parameter binding is the translation."""
-        targets = [
-            {
-                "input_types": {},
-                "output_type": "A",
-                "constants": {"window": 10},
-                "bindings": {"window": {"kind": "parameter", "ref": "test"}},
-            }
-        ]
-        assert filter_hidden_constant_value_targets(targets, {"test": {"10"}}) == []
-
-    def test_parameter_name_does_not_match_when_declaration_differs(self):
-        """The converse: hiding under the PARAMETER's name must not fire when
-        the declaration is called something else — that value belongs to a
-        different Parameter node's checkbox."""
-        targets = [
-            {
-                "input_types": {},
-                "output_type": "A",
-                "constants": {"window": 10},
-                "bindings": {"window": {"kind": "parameter", "ref": "test"}},
-            }
-        ]
-        result = filter_hidden_constant_value_targets(targets, {"window": {"10"}})
-        assert result == targets
-
-    def test_missing_parameter_binding_falls_back_to_the_param_name(self):
-        """DB-history targets carry no bindings; there the two names are the
-        same string by construction."""
-        targets = [{"input_types": {}, "output_type": "A", "constants": {"hz": 10}}]
-        assert filter_hidden_constant_value_targets(targets, {"hz": {"10"}}) == []
 
 
 # reconcile_manual_inputs (splicing drawn edges into recorded targets) was

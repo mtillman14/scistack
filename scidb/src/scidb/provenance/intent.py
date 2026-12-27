@@ -110,6 +110,11 @@ ASPECT_COLNAME = "colname"
 #: under the project's ``[outputs] folder`` (``scifor.project.outputs``). Like
 #: ColName it is a resolution marker, never part of call identity.
 ASPECT_PATHOUTPUT = "pathoutput"
+#: Which of its declared values a Parameter uses in one tab (the statement's
+#: scope). The declaration still says which values exist; a script, which has
+#: no tab, uses them all. Value ``{"values": [...], "kept": bool}``
+#: (``docs/claude/parameter-values-per-tab.md``).
+ASPECT_PARAMETER_VALUES = "parameter_values"
 ASPECTS = (
     ASPECT_COLUMNS,
     ASPECT_RUN_OPTIONS,
@@ -120,6 +125,7 @@ ASPECTS = (
     ASPECT_VARIANT_SELECTION,
     ASPECT_COLNAME,
     ASPECT_PATHOUTPUT,
+    ASPECT_PARAMETER_VALUES,
 )
 
 #: Aspects whose value is a mapping KEYED BY PART (parameter, constant name,

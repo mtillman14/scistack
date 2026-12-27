@@ -8,8 +8,8 @@ submodule cut the parent's lines into its ports (scistack-debug.log
 starts again, so it fails here. An owner guard, not an import pin.
 
 Raw per-canvas reads are allowed in the stores (they define them) and in the
-owner. Listing one canvas's own hides for display (the restore panel, the
-Parameter checkboxes, copying a canvas) is listed with its reason.
+owner. Listing one canvas's own hides for display (the restore panel, copying a
+canvas) is listed with its reason.
 """
 
 from __future__ import annotations
@@ -22,10 +22,8 @@ PKG = Path(__file__).resolve().parents[1] / "scistack_gui"
 RAW_HIDE_READS = {
     "get_hidden_node_ids",
     "get_hidden_edge_ids",
-    "list_hidden_parameter_values",
     "hidden_node_ids",
     "hidden_edges",
-    "hidden_parameter_values",
     "hides_by_scope",
 }
 
@@ -37,11 +35,7 @@ ALLOWED_MODULES = {
 }
 
 #: (module, enclosing function) -> reason.
-ALLOWED: dict[tuple[str, str], str] = {
-    ("services/layout_service.py", "get_hidden_constant_values"): (
-        "lists one canvas's own unticked values for its Parameter checkboxes"
-    ),
-}
+ALLOWED: dict[tuple[str, str], str] = {}
 
 
 class _Finder(ast.NodeVisitor):

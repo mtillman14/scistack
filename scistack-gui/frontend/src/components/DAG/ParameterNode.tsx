@@ -10,12 +10,11 @@
  * old sweep node had no per-value checkboxes and no DB-history rows, and
  * now inherits both.
  *
- * Shows the name and a checkboxed list of the distinct values it has taken
- * across pipeline runs, plus whatever source currently declares. Checked
- * values are "selected" for downstream runs; unchecking persists as a
- * hidden value and never deletes data (see
- * pipeline_store.hide_constant_value, and execution_service's filtering,
- * which excludes unchecked values from multi-value fan-outs too).
+ * Shows the name and a checkboxed list of the values source declares. Checked
+ * values are the ones THIS TAB runs with (domain/parameter_values.py): the
+ * same Parameter can hold "ROM" in one tab and "MMT" in another. Values only
+ * other tabs use are listed unchecked, with the tab they are used in.
+ * Unchecking changes no other tab and never deletes data.
  *
  * The canvas deliberately shows the bare value and nothing else — no record
  * count, no `src` badge, no EachOf fan-out badge. All three are still in
@@ -60,6 +59,8 @@ export interface ParameterValue {
   record_count: number
   checked: boolean
   is_current_source_value?: boolean
+  /** The OTHER tabs running with this value, by name. */
+  used_in?: string[]
   /** Present only on a row that stands for a whole GENERATED set (written in
    *  one go by the panel's "Replace values"). `value` is then the compact
    *  label the backend rendered — `0:2:20 — 11 values` — and `members` are
@@ -79,6 +80,10 @@ export interface ParameterNodeData {
   values: ParameterValue[]
   /** Nothing declares it, so the steps it feeds cannot run. */
   not_declared?: boolean
+  /** Why a step it feeds cannot run in this tab, or null. */
+  problem?: string | null
+  /** Values this tab chose that are no longer declared. */
+  missing?: string[]
   /** Where this Parameter is declared, if known — powers the canvas
    *  context menu's "Refresh from file" / "Open source" actions
    *  (PipelineDAG.tsx). Absent for a DB-only value with no current
@@ -106,7 +111,7 @@ interface Props {
  * The node, in whichever of its two roles applies.
  *
  * Branching at the component boundary rather than inside one body keeps the
- * execution machinery — `useReactFlow`'s node writes and the hide/unhide calls
+ * execution machinery — `useReactFlow`'s node writes and the tick calls
  * they pair with — out of the variant popup entirely, instead of merely
  * unused there. Same reasoning as FunctionNode's split.
  */
@@ -134,25 +139,17 @@ function PipelineParameterNode({ id, data }: Props) {
     const target = data.values[index]
     if (!target) return
     const nextChecked = !target.checked
-    setNodes(nds => nds.map(node => {
+    const show = (checked: boolean) => setNodes(nds => nds.map(node => {
       if (node.id !== id) return node
       const values = (node.data.values as ParameterValue[]).map((v, i) =>
-        i === index ? { ...v, checked: nextChecked } : v
+        i === index ? { ...v, checked } : v
       )
       return { ...node, data: { ...node.data, values } }
     }))
-    if (target.kind === 'generated') {
-      // The set is the unit: one call hides or unhides every member, rather
-      // than one request per value in a range that may hold dozens.
-      callBackend('set_parameter_group_checked', {
-        name: data.label,
-        values: target.members ?? [],
-        checked: nextChecked,
-      }).catch(console.error)
-      return
-    }
-    const method = nextChecked ? 'unhide_parameter_value' : 'hide_parameter_value'
-    callBackend(method, { name: data.label, value: target.value }).catch(console.error)
+    show(nextChecked)
+    callBackend('update_parameter', tickRequest(data.label, target, nextChecked))
+      .then(res => { if ((res as { ok?: boolean })?.ok === false) show(!nextChecked) })
+      .catch(err => { console.error(err); show(!nextChecked) })
   }, [id, data.label, data.values, setNodes])
 
   // A lone generated row still needs its checkbox — it stands for many values,
@@ -181,15 +178,37 @@ function PipelineParameterNode({ id, data }: Props) {
                   style={styles.checkbox}
                 />
               )}
-              <span style={!showCheckboxes || v.checked ? styles.valueLabel : styles.valueLabelUnchecked}>
+              <span
+                style={v.checked ? styles.valueLabel
+                  : v.used_in?.length ? styles.valueLabelElsewhere : styles.valueLabelUnchecked}
+                title={v.used_in?.length ? `Used in ${v.used_in.join(', ')}` : undefined}
+              >
                 {v.value}
+                {!v.checked && v.used_in?.length ? ` (${usedInLabel(v)})` : ''}
               </span>
             </label>
           ))}
         </div>
       )}
+      {data.problem && (
+        <div style={styles.problem} title={data.problem} data-testid="parameter-problem">
+          no value in this tab
+        </div>
+      )}
     </div>
   )
+}
+
+/** The request that ticks or unticks one row in this tab; a generated row
+ *  stands for every value in it. */
+export function tickRequest(name: string, v: ParameterValue, checked: boolean) {
+  return { name, action: checked ? 'tick' : 'untick', values: v.kind === 'generated' ? v.members ?? [] : [v.value] }
+}
+
+/** `MMT`, or `3 tabs`: where a value is used besides this tab. */
+export function usedInLabel(v: ParameterValue): string {
+  const tabs = v.used_in ?? []
+  return tabs.length === 1 ? tabs[0] : `${tabs.length} tabs`
 }
 
 /**
@@ -302,6 +321,17 @@ const styles: Record<string, React.CSSProperties> = {
     color: '#5a7f78',
     fontStyle: 'italic',
     textAlign: 'center',
+  },
+  valueLabelElsewhere: {
+    fontSize: 11,
+    color: '#5a7f78',
+    fontFamily: 'monospace',
+  },
+  problem: {
+    fontSize: 10,
+    color: '#e9c46a',
+    textAlign: 'center',
+    marginTop: 3,
   },
   valueLabelUnchecked: {
     fontSize: 11,

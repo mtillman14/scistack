@@ -430,6 +430,13 @@ class TestBuildVariableNodes:
 # ---------------------------------------------------------------------------
 
 
+def _in_tab(parameter, *chosen):
+    """``hz`` in a tab that chose *chosen*."""
+    from scistack_gui.domain.parameter_values import Choice, ParameterValues
+
+    return ParameterValues({"hz": parameter}, {"hz": {"t": Choice(chosen)}}, "t")
+
+
 class TestBuildParameterNodes:
     def test_node_structure(self):
         const_counts = {"hz": {"10": 3, "20": 5}}
@@ -470,6 +477,7 @@ class TestBuildParameterNodes:
             "record_count": 3,
             "checked": True,
             "is_current_source_value": True,
+            "used_in": [],
         }
 
     def test_registry_only_constant_with_no_history_still_gets_a_node(self):
@@ -484,6 +492,7 @@ class TestBuildParameterNodes:
                 "record_count": 0,
                 "checked": True,
                 "is_current_source_value": True,
+                "used_in": [],
             }
         ]
 
@@ -496,7 +505,7 @@ class TestBuildParameterNodes:
     def test_hidden_value_reported_unchecked(self):
         const_counts = {"hz": {"10": 3, "20": 1}}
         nodes = build_parameter_nodes(
-            const_counts, {"hz": Parameter(10, 20)}, hidden_values={"hz": {"10"}}
+            const_counts, {"hz": Parameter(10, 20)}, values_here=_in_tab(Parameter(10, 20), 20)
         )
         values = {v["value"]: v["checked"] for v in nodes[0]["data"]["values"]}
         assert values == {"10": False, "20": True}
@@ -505,7 +514,7 @@ class TestBuildParameterNodes:
         nodes = build_parameter_nodes(
             {"hz": {"5": 1}},
             source_parameters={"hz": Parameter(5, 99)},
-            hidden_values={"hz": {"99"}},
+            values_here=_in_tab(Parameter(5, 99), 5),
         )
         values = {v["value"]: v["checked"] for v in nodes[0]["data"]["values"]}
         assert values == {"5": True, "99": False}
@@ -514,7 +523,7 @@ class TestBuildParameterNodes:
         nodes = build_parameter_nodes(
             {},
             source_parameters={"hz": Parameter(5)},
-            hidden_values={"hz": {"5"}},
+            values_here=_in_tab(Parameter(5)),
         )
         values = nodes[0]["data"]["values"]
         assert values[0]["checked"] is False
@@ -619,7 +628,7 @@ class TestGeneratedValueGroups:
         nodes = build_parameter_nodes(
             {},
             source_parameters={"hz": Parameter(0, 2, 4, 6)},
-            hidden_values={"hz": {"4"}},
+            values_here=_in_tab(Parameter(0, 2, 4, 6), 0, 2, 6),
             value_groups={"hz": self.RANGE},
         )
         assert nodes[0]["data"]["values"][0]["checked"] is False
@@ -640,6 +649,7 @@ class TestGeneratedValueGroups:
             "record_count": 0,
             "checked": True,
             "is_current_source_value": True,
+            "used_in": [],
         }
 
     def test_stale_group_is_ignored_and_every_value_renders_individually(self):
@@ -724,7 +734,7 @@ class TestParameterMerge:
         nodes = build_parameter_nodes(
             {},
             source_parameters={"hz": Parameter(10, 20)},
-            hidden_values={"hz": {"20"}},
+            values_here=_in_tab(Parameter(10, 20), 10),
         )
         values = {v["value"]: v["checked"] for v in nodes[0]["data"]["values"]}
         assert values == {"10": True, "20": False}

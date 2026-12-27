@@ -33,6 +33,7 @@ import numpy as np
 import pytest
 from scidb import BaseVariable, GlueExtraInputError, Parameter, for_each
 
+from scistack_gui.domain.parameter_values import ParameterValues
 from scistack_gui.domain.edge_resolver import (
     GLUE_NODE_TYPE,
     parameter_binding,
@@ -226,7 +227,8 @@ def _target(edges, manual_nodes):
 
     resolved = resolve_function_edges({"fn__total"}, edges, manual_nodes, {})
     resolved.output_types[:] = ["GlueScaled"]
-    (target,) = _edge_targets(resolved, {})
+    values = ParameterValues.load(None, None)
+    (target,) = _edge_targets(resolved, {}, values.with_glue_values(resolved.glue_extras))
     return target
 
 
@@ -267,17 +269,14 @@ class TestTheRunSeam:
 
         _register()
         del registry._parameters["scale_factor"]
-        assert extra_input(parameter_binding("scale_factor")) is None
+        assert extra_input({**parameter_binding("scale_factor"), "values": []}) is None
         assert build_run_glue(_target(*_canvas()), "total")["signal"][0].extra_inputs == {}
 
-    def test_a_declared_parameter_is_passed_as_declared(self, populated_db):
-        from scistack_gui.domain.glue_extras import extra_input
-        from scistack_gui.domain.edge_resolver import parameter_binding
-        from scistack_gui.project import registry
-
-        _register()
-        obj = extra_input(parameter_binding("scale_factor"))
-        assert obj is registry.get_parameters_registry()["scale_factor"]
+    def test_the_values_the_tab_uses_are_passed(self, populated_db):
+        _register(factor_values=(2.0, 3.0))
+        target = _target(*_canvas())
+        binding = target["glue_extras"]["signal"]["glue_scale"]["factor"]
+        assert binding["values"] == [2.0, 3.0]
 
     def test_a_variable_on_an_extra_handle_is_refused_by_name(self, populated_db):
         from scistack_gui.services.execution_service import build_run_glue
@@ -354,7 +353,7 @@ class TestTheRunSeam:
 
         # The Parameter's value changes: recomputes with it.
         registry._parameters["scale_factor"] = Parameter(5.0)
-        _run(populated_db, target)
+        _run(populated_db, _target(*_canvas()))
         assert _glue_scaled_count(populated_db) > before
 
 

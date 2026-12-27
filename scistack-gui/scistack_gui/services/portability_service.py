@@ -188,7 +188,42 @@ def export_globals(db, snap, pipeline_ids: list[str], redaction=None) -> dict:
             for name, group in ps.get_parameter_value_groups(db).items()
             if name in referenced["parameterNode"]
         },
+        "parameter_choices": _parameter_choices(db, pipeline_ids, referenced["parameterNode"]),
     }
+
+
+def _parameter_choices(db, pipeline_ids: list[str], names: "set[str]") -> dict:
+    """``{pipeline: {Parameter: [value]}}``: what each exported tab uses. A
+    submodule exported on its own takes those of the tab it is asked from."""
+    from scistack_gui.domain.tabs import tab_for
+    from scistack_gui.stores import intent_store
+
+    tab_of = {pid: pid for pid in pipeline_ids}
+    if pipeline_ids:
+        tab_of[pipeline_ids[0]] = tab_for(db, pipeline_ids[0])
+    out: dict[str, dict] = {}
+    for name, by_tab in intent_store.parameter_choices(db).items():
+        for pid, tab in tab_of.items():
+            if name in names and tab in by_tab:
+                out.setdefault(pid, {})[name] = list(by_tab[tab].values)
+    return out
+
+
+def apply_parameter_choices(db, document: dict, pipeline_map: "dict[str, str]") -> None:
+    """Each imported tab goes on using the values it used where it came from. A
+    value this project does not declare is ignored, and its step says so."""
+    from scistack_gui.domain.parameter_values import Choice
+    from scistack_gui.stores import intent_store
+
+    rows = {
+        (name, pipeline_map[pid]): Choice(tuple(values))
+        for pid, by_name in (document.get("parameter_choices") or {}).items()
+        if pid in pipeline_map
+        for name, values in by_name.items()
+    }
+    if rows:
+        intent_store.set_parameter_choices(db, rows)
+        logger.info("[parameter-values] import: values chosen for %s", sorted(rows))
 
 
 def export_pipeline(db, pipeline_id: str) -> dict:
@@ -576,6 +611,7 @@ def import_pipeline_document(db, document: dict, *, discovered: bool = True) -> 
     }
     old_to_new = canvas_snapshot.apply(db, snap, pipeline_map, include_hides=False)
     globals_report = apply_globals(db, document, resolution, local, discovered=discovered)
+    apply_parameter_choices(db, document, pipeline_map)
     unresolved = unresolved_labels(snap) if discovered else None
 
     logger.info(

@@ -195,9 +195,20 @@ class TestWhatTheCanvasSays:
         project(sheet=["a", "b"])
         _read("a")
         _read("b")
-        with canvas_facts.within({"unused": {"sheet": ["a"]}}):
+        with canvas_facts.within({"unused": {"*": {"sheet": ["a"]}}}):
             assert _bmi() == ["b:1", "b:1"]
         assert _bmi() == ["a:1", "a:1", "b:1", "b:1"], "a script has no ticks"
+
+    def test_a_value_is_unused_for_the_variable_named_only(self, project):
+        """Each tab picks its own values of one Parameter: "a" is not what this
+        tab's sheets use, and is still what RvTable was read from elsewhere."""
+        project(sheet=["a", "b"])
+        _read("a")
+        facts = {"unused": {"*": {"sheet": ["a", "b"]}, "RvTable": {"sheet": []}}}
+        with canvas_facts.within(facts):
+            assert _bmi() == ["a:1", "a:1"]
+        with canvas_facts.within({"unused": {"RvTable": {"sheet": ["a"]}}}):
+            assert _bmi() == []
 
     def test_a_rewired_step_uses_the_new_parameters_records(self, project):
         project(rom=["ROM"], demo=["D1"])
@@ -218,7 +229,7 @@ class TestWhatTheCanvasSays:
         project(sheet=["a", "b"])
         _read("a")
         _read("b")
-        canvas_facts.set_ambient(json.dumps({"unused": {"sheet": ["a"]}}))
+        canvas_facts.set_ambient(json.dumps({"unused": {"*": {"sheet": ["a"]}}}))
         try:
             assert _bmi() == ["b:1", "b:1"]
         finally:
@@ -407,7 +418,7 @@ class TestOneCanvasBuildReadsThemOnce:
             seen = [answers()]
             project(sheet=["b"])  # the declaration
             seen.append(answers())
-            with canvas_facts.within({"unused": {"sheet": ["b"]}}):  # the canvas
+            with canvas_facts.within({"unused": {"*": {"sheet": ["b"]}}}):  # the canvas
                 seen.append(answers())
             seen.append(answers())
             _read("b", subjects=("3",))  # the database

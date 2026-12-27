@@ -384,10 +384,6 @@ async function callFetch(method: string, rawParams: Record<string, unknown>): Pr
     hide_combo:             { path: (p) => `/api/functions/${encodeURIComponent(p.function_name as string)}/hidden_combos`, method: 'POST', body: true },
     unhide_combo:           { path: (p) => `/api/functions/hidden_combos/${encodeURIComponent(p.node_id as string)}`, method: 'DELETE' },
     list_hidden_combos:     { path: (p) => `/api/functions/${encodeURIComponent(p.function_name as string)}/hidden_combos` },
-    hide_parameter_value:   { path: (p) => `/api/parameters/${encodeURIComponent(p.name as string)}/hidden_values/${encodeURIComponent(p.value as string)}`, method: 'POST', body: true },
-    unhide_parameter_value: { path: (p) => `/api/parameters/${encodeURIComponent(p.name as string)}/hidden_values/${encodeURIComponent(p.value as string)}`, method: 'DELETE', body: true },
-    set_parameter_group_checked: { path: (p) => `/api/parameters/${encodeURIComponent(p.name as string)}/group_checked`, method: 'POST', body: true },
-    list_hidden_parameter_values: { path: (p) => `/api/parameters/hidden_values?pipeline_id=${encodeURIComponent((p.pipeline_id as string) ?? 'main')}` },
     create_parameter:       { path: '/api/parameters', method: 'POST', body: true },
     // Glue nodes (docs/claude/free-code-glue-nodes.md). There is deliberately
     // NO run endpoint: a glue node executes only as part of the run of

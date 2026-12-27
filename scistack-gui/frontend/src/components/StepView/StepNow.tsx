@@ -25,6 +25,9 @@ type StepReply = DataViewReply & {
   /** A plot step's own (scidb `data_view._figures`): the keys one figure is
    *  drawn per, and a warning when figures share a file. */
   figures?: { per: string[]; shared: string } | null
+  /** Why a Run would be refused now (a Parameter with no value, an input with
+   *  no data...), in the run's own words (execution_service.cannot_run_reason). */
+  cannot_run?: string | null
 }
 
 /** What the table needs of the run The Diff shows. */
@@ -76,6 +79,9 @@ export default function StepNow({ functionName, nodeId, judgedAs, sourceOf, onGo
         <div style={styles.muted} data-testid="step-not-on-canvas">
           This step is not on the open canvas (or is on it more than once), so every use of {functionName} is judged together.
         </div>
+      )}
+      {reply?.cannot_run && (
+        <div role="alert" style={styles.error} data-testid="step-cannot-run"><b>✕ This step can&apos;t run:</b> {reply.cannot_run}.</div>
       )}
       <div style={{ ...styles.filters, margin: '6px 0', alignItems: 'center' }}>
         {reply && reply.within_text && (

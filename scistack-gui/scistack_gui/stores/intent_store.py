@@ -57,6 +57,7 @@ from scidb.provenance.intent import (
     ASPECT_PATHOUTPUT,
     ASPECT_CONSTANTS,
     ASPECT_HIDDEN,
+    ASPECT_PARAMETER_VALUES,
     ASPECT_RUN_OPTIONS,
     ASPECT_SCHEMA_LOCATION,
     ASPECT_WIRING,
@@ -541,12 +542,30 @@ def settle_new_placement(db, canvas: str) -> int:
     for c in sorted(canvases_under(canvas, uses)):
         alone = c if c == canvas else f"{c}@{canvas}"
         moves += [(alone, s) for tab, s in settings_scopes(db, c, uses).items() if tab in tabs]
+    _copy_choices(db, canvas, tabs, f"{canvas} placed", move=True)
     return _move_settings(db, moves, f"{canvas} placed")
+
+
+def _copy_choices(db, source: str, to, why: str, *, move: bool = False) -> None:
+    """Give the tabs *to* the Parameter values chosen in *source*, except where
+    a tab has its own. *move*: *source* is no tab any more, and keeps none."""
+    choices = parameter_choices(db)
+    rows = {
+        (name, tab): by_tab[source]
+        for name, by_tab in choices.items() if source in by_tab
+        for tab in to if tab not in by_tab
+    }
+    if move:
+        rows.update({(name, source): None for name, by_tab in choices.items() if source in by_tab})
+    if rows:
+        set_parameter_choices(db, rows)
+        logger.info("[parameter-values] %s: values copied to %s", why, sorted(rows))
 
 
 def copy_tab_settings(db, source: str, copy: str) -> int:
     """*copy* is a duplicate of canvas *source*, holding the same submodules:
-    give it the settings *source*'s tab has for them."""
+    give it the settings *source*'s tab has for them, and the Parameter values
+    that tab uses."""
     from scistack_gui.domain.tabs import canvases_under, tab_for
     from scistack_gui.stores import pipeline_store as ps
 
@@ -554,6 +573,7 @@ def copy_tab_settings(db, source: str, copy: str) -> int:
     tab = tab_for(db, source, uses)
     if tab is None:
         return 0
+    _copy_choices(db, tab, [copy], f"{copy} duplicates {source}")
     inside = sorted(canvases_under(copy, uses) - {copy})
     return _move_settings(
         db, [(f"{c}@{tab}", f"{c}@{copy}") for c in inside], f"{copy} duplicates {source}", keep=True
@@ -1258,13 +1278,12 @@ def hidden_node_ids(db, pipeline_id: str | None) -> set[str]:
 
 def hides_by_scope(db) -> dict:
     """Every hide statement with the canvas it was stated on, in one read:
-    ``{"nodes": [(scope, ref)], "edges": [(scope, hide row)],
-    "values": [(scope, Parameter name, value)], "combos": [ref]}``.
+    ``{"nodes": [(scope, ref)], "edges": [(scope, hide row)], "combos": [ref]}``.
 
     Raw facts only. What they mean across canvases is
     ``domain.visibility.Visibility``'s to say (docs/claude/visibility-model.md).
     """
-    out: dict = {"nodes": [], "edges": [], "values": [], "combos": []}
+    out: dict = {"nodes": [], "edges": [], "combos": []}
     for s in load_statements(db, aspect=ASPECT_HIDDEN):
         if s.key == HIDDEN_NODE_KEY:
             out["nodes"].append((s.scope, s.subject_ref))
@@ -1284,8 +1303,6 @@ def hides_by_scope(db) -> dict:
                     },
                 )
             )
-        elif s.subject_kind == SUBJECT_PARAMETER and s.key:
-            out["values"].append((s.scope, s.subject_ref, s.key))
     return out
 
 
@@ -1316,36 +1333,36 @@ def hidden_combos(db, function_name: str) -> list[dict]:
     ]
 
 
-def hide_parameter_values(db, const_name: str, values, pipeline_id: str) -> int:
-    statements = [
-        _hidden_statement(SUBJECT_PARAMETER, const_name, str(v), True, pipeline_id)
-        for v in values
-    ]
-    return put_statements(db, statements)
+def parameter_choices(db) -> dict:
+    """``{Parameter: {tab: Choice}}``: every tab's chosen values. Raw facts;
+    what they mean is ``domain.parameter_values.ParameterValues``'s to say."""
+    from scistack_gui.domain.parameter_values import Choice
 
-
-def unhide_parameter_values(db, const_name: str, values, pipeline_id: str) -> int:
-    n = 0
-    for v in values:
-        n += delete_statements(
-            db,
-            aspect=ASPECT_HIDDEN,
-            subject_kind=SUBJECT_PARAMETER,
-            subject_ref=const_name,
-            scope=pipeline_id,
-            key=str(v),
+    out: dict[str, dict] = {}
+    for s in load_statements(db, aspect=ASPECT_PARAMETER_VALUES):
+        v = s.value or {}
+        out.setdefault(s.subject_ref, {})[s.scope] = Choice(
+            tuple(v.get("values") or ()), bool(v.get("kept"))
         )
-    return n
+    return out
 
 
-def hidden_parameter_values(db, pipeline_id: str | None) -> list[dict]:
-    rows = load_statements(
-        db,
-        aspect=ASPECT_HIDDEN,
-        subject_kind=SUBJECT_PARAMETER,
-        scopes=[pipeline_id] if pipeline_id else None,
-    )
-    return [{"const_name": s.subject_ref, "value": s.key} for s in rows if s.key]
+def set_parameter_choices(db, choices: "dict[tuple[str, str], object]") -> None:
+    """State ``{(Parameter, tab): Choice}``; ``None`` withdraws one."""
+    put_statements(db, [
+        Statement(
+            subject_kind=SUBJECT_PARAMETER,
+            subject_ref=name,
+            aspect=ASPECT_PARAMETER_VALUES,
+            value={"values": list(c.values), "kept": c.kept},
+            scope=tab,
+            stated_at=_now(),
+        )
+        for (name, tab), c in choices.items() if c is not None
+    ])
+    for (name, tab), c in choices.items():
+        if c is None:
+            clear_aspect(db, name, ASPECT_PARAMETER_VALUES, tab)
 
 
 def hide_edge(db, edge_id: str, source, target, source_handle, target_handle, pipeline_id: str) -> None:

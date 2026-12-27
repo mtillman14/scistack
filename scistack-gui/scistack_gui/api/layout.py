@@ -117,7 +117,7 @@ class ParameterCreate(BaseModel):
     # One list whatever the count. Numbers stay int-or-float rather than
     # being coerced to float: the hidden-value store keys on the RENDERED
     # string, so silently turning 20 into 20.0 makes an unchecked '20' stop
-    # matching (see domain.variant_resolver.is_hidden_value, which tolerates
+    # matching (see domain.parameter_values.is_one_of, which tolerates
     # both spellings precisely because this field preserves the difference).
     values: list[float | int | str | bool] | None = None
 
@@ -130,6 +130,14 @@ class ParameterUpdate(BaseModel):
     # in one go by the panel's Generate section; absent for a value added one
     # at a time. Display grouping only — never written to source.
     group: dict | None = None
+    # What to do with `values` in ONE tab, the asking one
+    # (parameter_service.ACTIONS); every edit in the GUI says one. Absent:
+    # `values` is the whole declaration, and no tab's choice changes.
+    action: str | None = None
+    #: The value an "edit" changes.
+    old: float | int | str | bool | None = None
+    #: The canvas it is edited on; absent: the asking tab's own.
+    pipeline_id: str | None = None
 
 
 class NamedInScope(BaseModel):
@@ -313,6 +321,10 @@ def _update_parameter(req: ParameterUpdate) -> dict:
 
     ``group`` marks the list as one generated set, for display only.
     """
+    if req.action:
+        return layout_service.edit_parameter_values(
+            req.name, req.action, req.values, req.pipeline_id, req.old, req.group
+        )
     return layout_service.update_parameter(
         req.name, req.values, req.description or "", req.group
     )
