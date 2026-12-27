@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "about": [
+    "THE lane-match rule, as data: which lane a value (a task) is added to, from",
+    "the keys its saved records name. Owner: scidb.store.key_orders.fit.",
+    "Reader: scidb/tests/test_schema_lanes.py. The GUI does not match.",
+    "saved: the keys below task. held: the lanes the task is already in.",
+    "expect: the lane it is added to (null: none), and why."
+  ],
+  "lanes": {
+    "A": ["group", "joint", "movement"],
+    "B": ["group", "movement"],
+    "walk": ["trial", "cycle"],
+    "minute": ["minute"],
+    "ab": ["x", "y"],
+    "ba": ["y", "x"]
+  },
+  "cases": [
+    {"name": "already in the lane", "saved": ["group", "joint", "movement"], "held": ["A"], "expect": [null, "held"]},
+    {"name": "exact beats partial", "saved": ["group", "movement"], "held": [], "expect": ["B", "exact"]},
+    {"name": "a key only one lane has", "saved": ["group", "joint"], "held": [], "expect": ["A", "only"]},
+    {"name": "stops at the task", "saved": [], "held": [], "expect": [null, "several"]},
+    {"name": "stops before the split", "saved": ["group"], "held": [], "expect": [null, "several"]},
+    {"name": "a summary of a task in A", "saved": ["group", "movement"], "held": ["A"], "expect": [null, "held"]},
+    {"name": "a second lane for one task", "saved": ["minute"], "held": ["walk"], "expect": ["minute", "exact"]},
+    {"name": "fewer keys than the only lane", "saved": ["trial"], "held": [], "expect": ["walk", "only"]},
+    {"name": "same keys in another order", "saved": ["x", "y"], "held": [], "expect": [null, "several"]},
+    {"name": "keys of two lanes at once", "saved": ["trial", "joint"], "held": [], "expect": [null, "none"]}
+  ]
+}

@@ -23,6 +23,13 @@ database holds both.
 
 The tree never forbids anything. There is no firewall between branches.
 
+## Branches and lanes
+
+The schema canvas draws both as lanes. A branch is an **unlabelled lane**: it
+applies to all data and may not repeat a key of another branch. A lane
+labelled by a key (`task = ROM`) is a scoped key order, may repeat keys, and
+is not a branch: docs/claude/tab-scope.md §3.
+
 ## Declaring it
 
 One list per branch, the same form everywhere:

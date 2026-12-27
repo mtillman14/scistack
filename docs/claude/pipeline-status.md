@@ -118,6 +118,21 @@ locations)"; the verdict rules ("new data never makes a finished step look
 broken") were taken as the later decision: it stays ✅ with `＋N new`, and the
 node turns red (needs running). The lifecycle test pins this.
 
+### Why a step cannot run (2026-12-27)
+
+The step view's "How it stands now" opens with "✕ This step can't run: ..." when
+a Run would be refused: a Parameter with no value, a PathInput not declared, a
+removed line, an input Variable with no data within the tab. The words are the
+run's own (`execution_service.cannot_run_reason` = `_wiring_blocker`, then the
+data part of `run_preflight`), sent as `cannot_run` in the `step` part of
+`data_view`. It is not a location state and is not part of the verdict.
+
+A run refused before its first location (`run_service._end_run_early`) sends
+`run_done.reports` with no `run_ids` and the reason, so the step view opens on
+that step and The Diff says why. Until then only the Runs list had it. Tests:
+`test_parameter_current_values.py::TestTheStepViewSaysWhyItCannotRun`,
+`tests/e2e/test_cannot_run_journey.py`.
+
 ### One instance of a function (2026-12-21)
 
 A canvas node is judged on its OWN runs: same function, inputs, outputs and

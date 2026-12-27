@@ -175,6 +175,7 @@ from scidb.store.key_scope import current_records_within, types_without_data
 from scidb.store.key_scope import with_scope as with_key_scope
 from scidb.store.key_orders import chain_for as key_chain_for
 from scidb.store.key_orders import stated_values as key_order_stated_values
+from scidb.store.key_orders import assign_lanes, lane_key
 from scidb.store.key_names import derived_key_conflicts as derived_key_name_conflicts
 from scidb.store.key_names import parameter_name_refusal
 
@@ -428,6 +429,8 @@ __all__ = [
     "with_key_scope",
     "key_scope_known_values",
     "key_chain_for",
+    "assign_lanes",
+    "lane_key",
     "key_order_stated_values",
     "parameter_name_refusal",
     "derived_key_name_conflicts",

@@ -1513,7 +1513,7 @@ def variable_status(
             f"[status] {step.fn_name} -> {variable}: {len(ruled_out)} location(s) its files never "
             f"cover, e.g. {_location_words(ruled_out[0][0])}: {ruled_out[0][1]}"
         )
-    vs.locations.extend(_new_files(step, keys, unloaded or [], at_loc, planned, location_filter))
+    vs.locations.extend(_new_files(step, keys, unloaded or [], at_loc, planned, location_filter, failures))
     vs.nothing_owed = len(filtered_out) + len(left_out_before)
     # Only this tab's records: another tab's trials are not missing here.
     from scidb.store import key_scope
@@ -1649,7 +1649,30 @@ def _unloaded_files(
         whys = [next((w for pi in pis if (w := pi.never_matches(loc))), None) for pis in path_inputs]
         return "; ".join(dict.fromkeys(whys)) if whys and all(whys) else None
 
-    return [combo for combos in found for combo in combos or []], None not in found, never
+    combos = _in_scope_places([combo for combos in found for combo in combos or []], step.fn_name)
+    return combos, None not in found, never
+
+
+def _in_scope_places(combos: list[dict], fn_name: str) -> list[dict]:
+    """*combos* (one per file) at the places a run in the current key scope
+    would save them: a scoped key the path does not name takes the scope's
+    values, by the run's own rule (``scifor.fix_discovered_combos``). Without
+    it PLT003's workbook in a functional_bilateral tab read "task (all)", and
+    its failed run was not seen (2026-12-27)."""
+    from scifor.foreach import fix_discovered_combos
+
+    from scidb.store import key_scope
+
+    scope = key_scope.current()
+    if not scope or not combos:
+        return combos
+    out: list[dict] = []
+    for combo in combos:
+        unnamed = {k: v for k, v in scope.items() if combo.get(k) is None}
+        out.extend(fix_discovered_combos([combo], unnamed, set()))
+    Log.debug(f"[status] {fn_name}: {len(combos)} unloaded file(s) -> {len(out)} place(s) "
+              f"within {key_scope.describe(scope)}")
+    return out
 
 
 def _failures_with_a_file(db, step: _Step, failures: list, records: dict[str, dict]) -> list:
@@ -1716,9 +1739,14 @@ def _not_selected(db, step: _Step, keys, expected, selected, within, variable: s
     return out
 
 
-def _new_files(step: _Step, keys, unloaded, at_loc, planned, location_filter) -> list[LocationStatus]:
-    """*unloaded* files at locations no record has named yet, as ＋ new.
-    ``_schema`` has never heard of them, so they are in no planned set."""
+def _new_files(
+    step: _Step, keys, unloaded, at_loc, planned, location_filter, failures: list = ()
+) -> list[LocationStatus]:
+    """*unloaded* files at locations no record has named yet: ✕ failed where
+    the step's last run failed, else ＋ new. ``_schema`` has never heard of
+    them (a failed first run saves nothing), so they are in no planned set."""
+    from scidb.provenance.outcomes import outcome_for
+
     known = {_loc_key(p, keys) for p in planned} | set(at_loc)
     out: list[LocationStatus] = []
     for combo in unloaded:
@@ -1727,13 +1755,20 @@ def _new_files(step: _Step, keys, unloaded, at_loc, planned, location_filter) ->
         if mark in known or (location_filter is not None and not location_filter.matches(loc)):
             continue
         known.add(mark)
+        failure = outcome_for(failures, loc)
+        if failure is not None:
+            out.append(LocationStatus(
+                location=loc, state=FAILED, error=failure.reason, detail=failure.describe(),
+            ))
+            continue
         out.append(LocationStatus(
             location=loc, state=NEW,
             detail="a file on disk that has not been loaded; the next run loads it",
         ))
     if out:
-        Log.info(f"[status] {step.fn_name}: {len(out)} file location(s) on disk not loaded yet, "
-                 f"e.g. {out[0].location}")
+        failed = sum(o.state == FAILED for o in out)
+        Log.info(f"[status] {step.fn_name}: {len(out)} file location(s) on disk not loaded yet "
+                 f"({failed} failed, {len(out) - failed} new), e.g. {out[0].location}")
     return out
 
 

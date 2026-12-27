@@ -184,7 +184,7 @@ def save_schema_drawing(
 
     Returns ``{ok, change, orders, roles}`` or ``{ok: False, error, change}``.
     """
-    from scidb import delete_key_order, key_orders, set_key_order
+    from scidb import assign_lanes, delete_key_order, key_orders, set_key_order
     from scidb.store.key_roles import key_roles, set_key_roles, set_ragged_shared
 
     from scistack_gui.runtime import db as runtime_db
@@ -216,6 +216,8 @@ def save_schema_drawing(
                 set_key_order(order["name"], order["keys"], scope=order.get("scope"), db=db)
     except ValueError as exc:
         return refused("chains", exc)
+    # Data loaded before its lane was drawn finds it now (scidb owns the rule).
+    assigned = assign_lanes(db) if chains or remove else []
     try:
         roles_changed = set_key_roles(db, planning=list(planning), ragged=list(ragged), source="gui")
         if ragged_shared is not None:
@@ -223,8 +225,9 @@ def save_schema_drawing(
     except ValueError as exc:
         return refused("roles", exc)
     logger.info(
-        "[schema_drawing] saved: keys %s, %d order(s) removed, %d stored, roles changed for %s (%.1f ms)",
-        "changed" if change else "unchanged", len(remove), len(chains), roles_changed,
+        "[schema_drawing] saved: keys %s, %d order(s) removed, %d stored, roles changed for %s, "
+        "%d value(s) given a lane (%.1f ms)",
+        "changed" if change else "unchanged", len(remove), len(chains), roles_changed, len(assigned),
         (time.perf_counter() - started) * 1000,
     )
     return {"ok": True, "change": change, "orders": key_orders(db), "roles": key_roles(db)}

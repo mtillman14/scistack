@@ -153,6 +153,10 @@ def _save_results(
             plan.output_names,
             {g.invocation_id for g in report.graph_records if g.invocation_id},
         )
+    if report.total_saved:
+        from scidb.store.key_orders import assign_lanes_after_save
+
+        assign_lanes_after_save(db, plan.output_names)
 
     batch_total_elapsed = time.perf_counter() - batch_start_time
     _journal = Log.current_run()

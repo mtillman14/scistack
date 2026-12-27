@@ -124,6 +124,7 @@ function DrawingDialog({ onClose, onApplied }: { onClose: () => void; onApplied:
   const [drawn, setDrawn] = useState<{
     orders: StoredOrder[]
     branches: string[][]
+    laneKey: string | null
     usedKeys: string[]
     roles: Record<string, KeyRole>
     meanings: Record<string, string>
@@ -140,12 +141,13 @@ function DrawingDialog({ onClose, onApplied }: { onClose: () => void; onApplied:
         callBackend('schema_key_proposal', { node_id: null, data_columns: [] }),
         callBackend('get_key_orders', {}),
         callBackend('data_view', { part: 'roles' }),
-      ]) as [Proposal, { orders: StoredOrder[] }, { roles: Record<string, KeyRole>; meanings: Record<string, string>; ragged_shared: boolean; ragged_words: RaggedWords }]
+      ]) as [Proposal, { orders: StoredOrder[]; lane_key: string | null }, { roles: Record<string, KeyRole>; meanings: Record<string, string>; ragged_shared: boolean; ragged_words: RaggedWords }]
       // eslint-disable-next-line no-console
       console.debug(`[schema-keys] canvas read: keys=${p.existing} used=${p.used_keys ?? []} orders=${o.orders.length} roles=${JSON.stringify(r.roles)}`)
       setDrawn({
         orders: o.orders,
         branches: p.existing_branches ?? [p.existing],
+        laneKey: o.lane_key,
         usedKeys: p.used_keys ?? [],
         roles: r.roles,
         meanings: r.meanings,

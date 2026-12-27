@@ -1,22 +1,22 @@
 /**
  * The schema canvas: the schema keys, drawn. It is the Schema Keys dialog.
  *
- * Every key is one node. A connection `session → task` says "task follows
- * session". A fork with no condition is two declared branches (`brand →
- * category`, `brand → location`); a fork whose edges say which values they
- * are for (`task = ROM`) is a set of key chains. Keys are added, renamed and
- * removed here; a key that records name keeps its name and stays (scidb's
- * rule: it shows a lock, and scidb's refusal is shown as sent).
+ * It draws LANES: each is one path of keys from first to last. Lanes share
+ * nodes until they split and stay separate after, so a key is drawn once per
+ * lane that uses it; every copy is the same key (one name, one role, one
+ * column). "Lanes are labelled by: task" says which key's values use which
+ * lane; a lane with no value yet gets one when saved data fits it (scidb's
+ * rule). With "nothing (unlabelled lanes)" the drawing is the key list or its
+ * declared branches: every path applies to all data.
  *
- * Below the canvas: the selected key's path from its origin key, its name
- * and its role (what is expected: scidb.store.key_roles owns the roles and
- * every word of their meanings).
+ * A key that records name keeps its name and stays (scidb's rule: it shows a
+ * lock, and scidb's refusal is shown as sent).
  *
  * It is an editor and stores nothing of its own: what the drawing means is
  * `keyChainGraph.ts`; one save (`save_schema_drawing`) writes the keys, then
- * the chains, then the roles, each through its owner in scidb. Node
+ * the lanes, then the roles, each through its owner in scidb. Node
  * positions are laid out on open and not kept.
- * .claude/plan-schema-canvas-first.md
+ * .claude/plan-schema-lanes.md
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import dagre from '@dagrejs/dagre'
@@ -29,8 +29,8 @@ import '@xyflow/react/dist/style.css'
 import { callBackend } from '../api'
 import { parseValues, scopeText, type KeyScope } from './keyScope'
 import {
-  chainsOfGraph, connectRefusal, declarationOfGraph, drawsChains, drawsExactly, graphOfSchema,
-  pathLine, pathsTo, savePlan,
+  connect, declarationOfGraph, drawsLanes, graphOfSchema, laneLabel, laneLabels, lanesOfGraph, lanesOfOrders,
+  lanesThrough, pathTo, removeNode, savePlan, valuesFor, valuesOf,
   type KeyGraph, type StoredOrder,
 } from './keyChainGraph'
 import type { ChangeResult } from './schemaKeysResult'
@@ -44,50 +44,58 @@ export interface RaggedWords { shared: string; own: string }
 const ROLE_ORDER: KeyRole[] = ['crossed', 'planning', 'ragged']
 const ROLE_LABEL: Record<KeyRole, string> = { crossed: 'Crossed', planning: 'Planning', ragged: 'Ragged' }
 
-/** A node's id never changes; `name` is what a rename edits. `origin` is
- * the stored key it draws (null for a key added here). */
-type KeyNodeData = { name: string; origin: string | null }
-type KeyNode = Node<KeyNodeData>
-/** `when` names keys by NODE ID, so a condition follows a rename. */
-type KeyEdgeData = { when: KeyScope }
-type CanvasEdge = Edge<KeyEdgeData>
+/** `keyId` is the key a node draws: the stored key's name, or `new:<n>` for
+ * one added here. It never changes; `names` holds what a rename edits.
+ * `values` are the lane's, keyed by key id, so they follow a rename. */
+type KeyNodeData = { keyId: string; values?: KeyScope }
+type CanvasNode = Node<KeyNodeData>
 
-const nodeOf = (id: string, origin: string | null, x: number, y: number, name = id): KeyNode => ({
+const nodeOf = (id: string, keyId: string, x: number, y: number, values?: KeyScope): CanvasNode => ({
   id,
   position: { x, y },
-  data: { name, origin },
+  data: { keyId, values },
   sourcePosition: Position.Right,
   targetPosition: Position.Left,
   style: nodeStyle,
 })
 
-const edgeOf = (source: string, target: string, when: KeyScope, label = scopeText(when)): CanvasEdge => ({
+const edgeOf = (source: string, target: string, label = '', waiting = false): Edge => ({
   id: `${source}->${target}`,
   source,
   target,
-  data: { when },
   label: label || undefined,
   markerEnd: { type: MarkerType.ArrowClosed, color: '#7a8fd0' },
   style: { stroke: '#7a8fd0' },
-  labelStyle: { fill: '#e0b050', fontSize: 11 },
+  labelStyle: { fill: waiting ? '#8a8aa8' : '#e0b050', fontSize: 11 },
   labelBgStyle: { fill: '#16162e' },
 })
 
-/** Left-to-right layout of the stored chains. */
-function laidOut(graph: KeyGraph): { nodes: KeyNode[]; edges: CanvasEdge[] } {
+/** Left-to-right layout of the stored lanes. */
+function laidOut(graph: KeyGraph): { nodes: CanvasNode[]; edges: Edge[] } {
   const g = new dagre.graphlib.Graph()
-  g.setGraph({ rankdir: 'LR', nodesep: 24, ranksep: 70 })
+  g.setGraph({ rankdir: 'LR', nodesep: 24, ranksep: 90 })
   g.setDefaultEdgeLabel(() => ({}))
-  for (const key of graph.nodes) g.setNode(key, { width: NODE_W, height: NODE_H })
-  for (const e of graph.edges) g.setEdge(e.source, e.target)
+  for (const n of graph.nodes) g.setNode(n.id, { width: NODE_W, height: NODE_H })
+  const labels = laneLabels(graph)
+  for (const e of graph.edges) {
+    // Room for the lane's label, at about 6.5 px a letter.
+    const text = labels[e.target] ? scopeText(valuesOf(graph, labels[e.target])) : ''
+    g.setEdge(e.source, e.target, text ? { width: text.length * 6.5, height: 16, labelpos: 'c' } : {})
+  }
   dagre.layout(g)
   return {
-    nodes: graph.nodes.map(key => {
-      const at = g.node(key)
-      return nodeOf(key, key, (at?.x ?? 0) - NODE_W / 2, (at?.y ?? 0) - NODE_H / 2)
+    nodes: graph.nodes.map(n => {
+      const at = g.node(n.id)
+      return nodeOf(n.id, n.key, (at?.x ?? 0) - NODE_W / 2, (at?.y ?? 0) - NODE_H / 2, n.values)
     }),
-    edges: graph.edges.map(e => edgeOf(e.source, e.target, e.when)),
+    edges: graph.edges.map(e => edgeOf(e.source, e.target)),
   }
+}
+
+/** The nodes by their key's place in the stored order, new keys last. */
+function inStoredOrder(g: KeyGraph, stored: string[]): KeyGraph {
+  const at = (key: string) => (stored.includes(key) ? stored.indexOf(key) : Infinity)
+  return { nodes: [...g.nodes].sort((a, b) => (at(a.key) === at(b.key) ? 0 : at(a.key) - at(b.key))), edges: g.edges }
 }
 
 /** What a save did, for the dialog: the key change (null when the keys
@@ -101,6 +109,8 @@ interface Props {
   orders: StoredOrder[]
   /** The declared tree, one list per branch. */
   branches: string[][]
+  /** The key the lanes are labelled by (scidb.lane_key), or null. */
+  laneKey: string | null
   /** Keys a record or run names: they keep their name and cannot be removed. */
   usedKeys: string[]
   roles: Record<string, KeyRole>
@@ -113,10 +123,14 @@ interface Props {
   onSaved: (saved: DrawingSaved) => void
 }
 
-function Canvas({ orders, branches, usedKeys, roles: storedRoles, meanings, raggedShared: storedShared, raggedWords, onSaved }: Props) {
+function Canvas({ orders, branches, laneKey, usedKeys, roles: storedRoles, meanings, raggedShared: storedShared, raggedWords, onSaved }: Props) {
   const defaultKeys = useMemo(() => orders.find(o => o.name === 'default')?.keys ?? [], [orders])
-  const [nodes, setNodes, onNodesChange] = useNodesState<KeyNode>([])
-  const [edges, setEdges, onEdgesChange] = useEdgesState<CanvasEdge>([])
+  const [nodes, setNodes, onNodesChange] = useNodesState<CanvasNode>([])
+  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([])
+  /** What each key is called: `{key id: name}`. */
+  const [names, setNames] = useState<Record<string, string>>({})
+  /** The key id the lanes are labelled by; '' for unlabelled lanes. */
+  const [label, setLabel] = useState('')
   const [roles, setRoles] = useState<Record<string, KeyRole>>({})
   const [raggedShared, setRaggedShared] = useState(storedShared)
   const [selected, setSelected] = useState<string | null>(null)
@@ -130,112 +144,168 @@ function Canvas({ orders, branches, usedKeys, roles: storedRoles, meanings, ragg
   const used = useMemo(() => new Set(usedKeys), [usedKeys])
 
   // (Re)draw from what is stored: on open and after every save.
-  const storedText = JSON.stringify([orders, branches, storedRoles, storedShared, usedKeys])
+  const storedText = JSON.stringify([orders, branches, laneKey, storedRoles, storedShared, usedKeys])
   useEffect(() => {
     const stored = graphOfSchema(orders, branches)
     const drawn = laidOut(stored)
+    // Declared branches are unlabelled lanes; else the key scidb names.
+    const by = lanesOfOrders(orders).length === 0 && branches.length > 1 ? '' : laneKey ?? ''
+    setLabel(by)
+    setNames(Object.fromEntries(defaultKeys.map(k => [k, k])))
     setNodes(drawn.nodes)
     setEdges(drawn.edges)
     setRoles({ ...storedRoles })
     setRaggedShared(storedShared)
     setSelected(null)
     setMessage('')
-    setBaseline(JSON.stringify(declarationOfGraph({ ...stored, nodes: defaultKeys })))
-    console.info('[SchemaCanvas] drawn:', drawn.nodes.length, 'keys,', drawn.edges.length, 'edges, from', orders.length, 'orders and', branches.length, 'branch(es)')
+    setBaseline(JSON.stringify(declarationOfGraph(inStoredOrder(stored, defaultKeys), by)))
+    console.info('[SchemaCanvas] drawn:', drawn.nodes.length, 'nodes for', defaultKeys.length, 'keys,', lanesOfOrders(orders).length, 'stored lane(s),', branches.length, 'branch(es), labelled by', by || 'nothing')
     window.setTimeout(() => fitView({ padding: 0.15 }), 0)
   }, [storedText]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const nameOf = useMemo(() => Object.fromEntries(nodes.map(n => [n.id, n.data.name.trim()])), [nodes])
-  const named = useCallback((when: KeyScope): KeyScope =>
-    Object.fromEntries(Object.entries(when).map(([id, v]) => [nameOf[id] ?? id, v])), [nameOf])
+  const nameOf = useMemo(() => Object.fromEntries(Object.entries(names).map(([id, n]) => [id, n.trim()])), [names])
+  const named = useCallback((values: KeyScope): KeyScope =>
+    Object.fromEntries(Object.entries(values).map(([id, v]) => [nameOf[id] ?? id, v])), [nameOf])
 
-  /** The drawing by key NAME: stored keys in their stored order, then new ones. */
-  const graph: KeyGraph = useMemo(() => {
-    const at = (n: KeyNode) => (n.data.origin ? defaultKeys.indexOf(n.data.origin) : Infinity)
-    const ordered = [...nodes].sort((a, b) => at(a) - at(b))
-    return {
-      nodes: ordered.map(n => nameOf[n.id]),
-      edges: edges.map(e => ({ source: nameOf[e.source], target: nameOf[e.target], when: named(e.data?.when ?? {}) })),
-    }
-  }, [nodes, edges, nameOf, named, defaultKeys])
-  /** The same by node id, for what may be connected. */
+  /** The drawing by key id: what every edit works on. */
   const idGraph: KeyGraph = useMemo(() => ({
-    nodes: nodes.map(n => n.id),
-    edges: edges.map(e => ({ source: e.source, target: e.target, when: e.data?.when ?? {} })),
+    nodes: nodes.map(n => ({ id: n.id, key: n.data.keyId, values: n.data.values })),
+    edges: edges.map(e => ({ source: e.source, target: e.target })),
   }), [nodes, edges])
+  /** The same by key NAME, stored keys first in their stored order: what is saved. */
+  const graph: KeyGraph = useMemo(() => {
+    const ordered = inStoredOrder(idGraph, defaultKeys)
+    return {
+      nodes: ordered.nodes.map(n => {
+        const values = label === laneKey ? n.values : valuesFor(n.values, label)
+        return { id: n.id, key: nameOf[n.key] ?? n.key, values: values && named(values) }
+      }),
+      edges: ordered.edges,
+    }
+  }, [idGraph, nameOf, named, defaultKeys, label, laneKey])
+  const labelName = label ? nameOf[label] ?? '' : ''
+  const drawnKeys = useMemo(() => [...new Set(idGraph.nodes.map(n => n.key))], [idGraph])
+  const isStored = (keyId: string) => !keyId.startsWith('new:')
+  const isUsed = (keyId: string) => isStored(keyId) && used.has(keyId)
+  const copies = (keyId: string) => nodes.filter(n => n.data.keyId === keyId).length
+
+  /** Show an edited drawing: nodes it keeps stay where they are. */
+  const apply = (next: KeyGraph) => {
+    const said = new Map(next.nodes.map(n => [n.id, n.values]))
+    setNodes(nodes.filter(n => said.has(n.id)).map(n => ({ ...n, data: { ...n.data, values: said.get(n.id) } })))
+    setEdges(next.edges.map(e => edgeOf(e.source, e.target)))
+  }
 
   const nameProblems = useMemo(() => {
-    const names = Object.values(nameOf)
+    const all = drawnKeys.map(k => nameOf[k] ?? '')
     const out: string[] = []
-    if (names.some(n => !n)) out.push('A key has no name.')
-    const twice = [...new Set(names.filter((n, i) => n && names.indexOf(n) !== i))]
+    if (all.some(n => !n)) out.push('A key has no name.')
+    const twice = [...new Set(all.filter((n, i) => n && all.indexOf(n) !== i))]
     if (twice.length > 0) out.push(`Two keys are named ${twice.join(', ')}.`)
     return out
-  }, [nameOf])
-  const result = useMemo(() => chainsOfGraph(graph), [graph])
+  }, [nameOf, drawnKeys])
+  const result = useMemo(() => lanesOfGraph(graph, labelName), [graph, labelName])
   const problems = [...nameProblems, ...result.problems]
-  const plan = useMemo(() => savePlan(orders, result.chains), [orders, result])
-  const declaration = useMemo(() => declarationOfGraph(graph), [graph])
+  const plan = useMemo(() => savePlan(orders, result.lanes), [orders, result])
+  const declaration = useMemo(() => declarationOfGraph(graph, labelName), [graph, labelName])
   const renames = useMemo(() => Object.fromEntries(
-    nodes.filter(n => n.data.origin && nameOf[n.id] !== n.data.origin).map(n => [n.data.origin as string, nameOf[n.id]]),
-  ), [nodes, nameOf])
+    drawnKeys.filter(k => !k.startsWith('new:') && nameOf[k] !== k).map(k => [k, nameOf[k]]),
+  ), [drawnKeys, nameOf])
   const keysChanged = JSON.stringify(declaration) !== baseline || Object.keys(renames).length > 0
-  const roleOf = (id: string): KeyRole => roles[id] ?? 'crossed'
-  const rolesChanged = nodes.some(n => roleOf(n.id) !== (n.data.origin ? storedRoles[n.data.origin] ?? 'crossed' : 'crossed'))
+  const roleOf = (keyId: string): KeyRole => roles[keyId] ?? 'crossed'
+  const rolesChanged = drawnKeys.some(k => roleOf(k) !== (isStored(k) ? storedRoles[k] ?? 'crossed' : 'crossed'))
   const changed = keysChanged || rolesChanged || raggedShared !== storedShared || plan.set.length > 0 || plan.remove.length > 0
-  const exact = useMemo(() => drawsExactly(orders), [orders])
-  const isUsed = (n: KeyNode) => !!n.data.origin && used.has(n.data.origin)
+
+  /** Values of the label key use different lanes, so each has its own expected
+   * values: planning. Set when lanes come to be; the user may change it. */
+  const planBy = useCallback((keyId: string) => {
+    if (!keyId) return
+    setRoles(r => (r[keyId] === 'planning' ? r : { ...r, [keyId]: 'planning' }))
+  }, [])
 
   const onConnect = useCallback((c: Connection) => {
     if (!c.source || !c.target) return
-    const refusal = connectRefusal(idGraph, c.source, c.target)
-    if (refusal) { setMessage(refusal.split(c.source).join(nameOf[c.source]).split(c.target).join(nameOf[c.target])); return }
+    const done = connect(graph, c.source, c.target, `copy:${added}`)
+    if ('refusal' in done) { setMessage(done.refusal); return }
     setMessage('')
-    setEdges(es => [...es, edgeOf(c.source, c.target, {})])
-  }, [idGraph, nameOf, setEdges])
+    if (!done.copied) { setEdges(es => [...es, edgeOf(c.source as string, c.target as string)]); return }
+    // Lanes never rejoin: the key is drawn again, right after the one it follows.
+    const from = nodes.find(n => n.id === c.source)
+    const to = nodes.find(n => n.id === c.target)
+    if (!from || !to) return
+    const id = `copy:${added}`
+    setAdded(n => n + 1)
+    const below = Math.max(...nodes.map(n => n.position.y)) + NODE_H + 24
+    setNodes(ns => [...ns, nodeOf(id, to.data.keyId, from.position.x + NODE_W + 90, below)])
+    setEdges(es => [...es, edgeOf(from.id, id)])
+    setSelected(id)
+    if (!drawsLanes(graph, labelName)) planBy(label)
+    console.info('[SchemaCanvas]', nameOf[to.data.keyId], 'drawn again after', nameOf[from.data.keyId])
+  }, [graph, nodes, nameOf, label, labelName, planBy, added, setEdges, setNodes])
 
+  /** A new key, or one more copy of a key that is already drawn. */
   const addKey = () => {
     const name = newName.trim()
     if (!name) return
-    if (Object.values(nameOf).includes(name)) { setMessage(`${name} is already a key.`); return }
-    const id = `new:${added}`
+    const known = drawnKeys.find(k => nameOf[k] === name)
+    const keyId = known ?? `new:${added}`
+    const id = known ? `copy:${added}` : keyId
     setAdded(n => n + 1)
     const lowest = Math.max(0, ...nodes.map(n => n.position.y))
-    setNodes(ns => [...ns, nodeOf(id, null, 0, lowest + NODE_H + 24, name)])
+    setNodes(ns => [...ns, nodeOf(id, keyId, 0, lowest + NODE_H + 24)])
+    if (!known) setNames(ns => ({ ...ns, [keyId]: name }))
     setNewName('')
     setMessage('')
     setSelected(id)
-    console.info('[SchemaCanvas] key added to the drawing:', name)
+    console.info('[SchemaCanvas]', known ? 'key drawn once more:' : 'key added to the drawing:', name)
   }
 
-  const removeKey = (id: string) => {
-    setNodes(ns => ns.filter(n => n.id !== id))
-    setEdges(es => es.filter(e => e.source !== id && e.target !== id))
+  /** Take these nodes out. The last copy of a key that records name stays. */
+  const removeNodes = (ids: string[]) => {
+    let next = idGraph
+    for (const id of ids) {
+      const keyId = next.nodes.find(n => n.id === id)?.key
+      if (keyId === undefined) continue
+      if (isUsed(keyId) && next.nodes.filter(n => n.key === keyId).length === 1) {
+        setMessage(`Records name ${nameOf[keyId]}, so it cannot be removed.`)
+        continue
+      }
+      next = removeNode(next, id)
+      if (label === keyId && !next.nodes.some(n => n.key === keyId)) setLabel('')
+    }
+    apply(next)
     setSelected(null)
   }
 
   const selectedNode = nodes.find(n => n.id === selected) ?? null
   const selectedEdge = edges.find(e => e.id === selected) ?? null
-  const setWhen = (key: string, text: string) => {
-    if (!selectedEdge) return
-    const values = parseValues(text)
-    const when: KeyScope = key && values.length > 0 ? { [key]: values } : {}
-    // A key that starts to fork by value has its own expected values per
-    // value: planning. Set once, here; the user may change it afterwards.
-    if (key && values.length > 0 && !(key in (selectedEdge.data?.when ?? {})) && roleOf(key) !== 'planning') {
-      setRoles(r => ({ ...r, [key]: 'planning' }))
-      console.info('[SchemaCanvas]', nameOf[key], 'forks by value: role set to planning')
-    }
-    setEdges(es => es.map(e => (e.id === selectedEdge.id ? edgeOf(e.source, e.target, when) : e)))
-  }
-  // Typed text is kept apart from the parsed condition so a trailing comma survives.
-  const [whenKey, setWhenKey] = useState('')
-  const [whenText, setWhenText] = useState('')
+  const selectedKey = selectedNode?.data.keyId ?? ''
+  /** The lanes the selection is part of, by their last node. */
+  const selectedLanes = selectedNode || selectedEdge
+    ? lanesThrough(idGraph, selectedNode ? selectedNode.id : (selectedEdge as Edge).target)
+    : []
+  const lane = labelName && drawsLanes(graph, labelName) && selectedLanes.length === 1 ? selectedLanes[0] : null
+
+  // Typed text is kept apart from the parsed values so a trailing comma survives.
+  const [laneText, setLaneText] = useState('')
   useEffect(() => {
-    const [k, v] = Object.entries(selectedEdge?.data?.when ?? {})[0] ?? [selectedEdge?.source ?? '', []]
-    setWhenKey(k)
-    setWhenText((v as string[]).join(', '))
-  }, [selected]) // eslint-disable-line react-hooks/exhaustive-deps
+    setLaneText(lane ? (valuesOf(idGraph, lane)[label] ?? []).join(', ') : '')
+  }, [selected, lane, label]) // eslint-disable-line react-hooks/exhaustive-deps
+  const typeLane = (text: string) => {
+    if (!lane) return
+    setLaneText(text)
+    const values = parseValues(text)
+    if (values.length > 0 && !result.lanes.some(l => (l.scope[labelName] ?? []).length > 0)) planBy(label)
+    const next = { ...valuesOf(idGraph, lane), [label]: values }
+    setNodes(ns => ns.map(n => (n.id === lane ? { ...n, data: { ...n.data, values: next } } : n)))
+  }
+  const labelBy = (keyId: string) => {
+    // The key chosen before goes back to its stored role.
+    if (label && label !== keyId) setRoles(r => ({ ...r, [label]: storedRoles[label] ?? 'crossed' }))
+    if (keyId && keyId !== laneKey && drawsLanes(graph, nameOf[keyId])) planBy(keyId)
+    setLabel(keyId)
+    console.info('[SchemaCanvas] lanes labelled by', keyId ? nameOf[keyId] : 'nothing')
+  }
 
   const save = async () => {
     setSaving(true)
@@ -244,8 +314,8 @@ function Canvas({ orders, branches, usedKeys, roles: storedRoles, meanings, ragg
       renames,
       remove: plan.remove,
       chains: plan.set,
-      planning: nodes.filter(n => roleOf(n.id) === 'planning').map(n => nameOf[n.id]),
-      ragged: nodes.filter(n => roleOf(n.id) === 'ragged').map(n => nameOf[n.id]),
+      planning: drawnKeys.filter(k => roleOf(k) === 'planning').map(k => nameOf[k]),
+      ragged: drawnKeys.filter(k => roleOf(k) === 'ragged').map(k => nameOf[k]),
       ragged_shared: raggedShared,
     }
     console.info('[SchemaCanvas] saving', body)
@@ -263,28 +333,44 @@ function Canvas({ orders, branches, usedKeys, roles: storedRoles, meanings, ragg
   }
 
   const shownNodes = nodes.map(n => {
-    const role = roleOf(n.id)
+    const role = roleOf(n.data.keyId)
+    const locked = isUsed(n.data.keyId)
     return {
       ...n,
-      deletable: !isUsed(n),
       style: n.id === selected ? { ...nodeStyle, borderColor: '#e0b050', boxShadow: '0 0 0 1px #e0b050' } : nodeStyle,
       data: {
         ...n.data,
         label: (
-          <div title={isUsed(n) ? 'Records name this key: it keeps its name and cannot be removed' : undefined}>
-            <div>{n.data.name || '(no name)'}{isUsed(n) ? ' 🔒' : ''}</div>
+          <div title={locked ? 'Records name this key: it keeps its name and cannot be removed' : undefined}>
+            <div>{names[n.data.keyId] || '(no name)'}{locked ? ' 🔒' : ''}</div>
             {role !== 'crossed' && <div style={styles.tagNote}>{role}</div>}
           </div>
         ),
       },
     }
   })
+  const labels = labelName && drawsLanes(graph, labelName) ? laneLabels(graph) : {}
   const shownEdges = edges.map(e => {
-    const drawn = edgeOf(e.source, e.target, e.data?.when ?? {}, scopeText(named(e.data?.when ?? {})))
+    const values = labels[e.target] ? valuesOf(graph, labels[e.target]) : null
+    const drawn = edgeOf(e.source, e.target, values ? laneLabel(values, labelName) : '', !!values && !scopeText(values))
     return e.id === selected ? { ...drawn, style: { stroke: '#e0b050', strokeWidth: 2 } } : drawn
   })
-  const paths = selectedNode ? pathsTo(graph, nameOf[selectedNode.id]) : []
-  const flattens = keysChanged && branches.length > 1 && drawsChains(graph)
+  const flattens = keysChanged && branches.length > 1 && drawsLanes(graph, labelName)
+
+  const laneRow = lane ? (
+    <label style={{ ...styles.row, marginTop: 0 }}>
+      <span>This lane is for {labelName} =</span>
+      <input
+        style={{ ...styles.input, flex: '0 1 320px' }}
+        value={laneText}
+        placeholder={`no ${labelName} yet: filled in from saved data`}
+        data-testid="schema-canvas-lane-values"
+        onChange={e => typeLane(e.target.value)}
+      />
+    </label>
+  ) : labelName && selectedLanes.length > 1 ? (
+    <div style={styles.note}>Shared by {selectedLanes.length} lanes.</div>
+  ) : null
 
   return (
     <div data-testid="schema-canvas">
@@ -302,6 +388,18 @@ function Canvas({ orders, branches, usedKeys, roles: storedRoles, meanings, ragg
           Drag from a key&apos;s right side to another key&apos;s left side: the second follows the first.
         </span>
       </div>
+      <label style={{ ...styles.row, marginTop: 0, marginBottom: 6 }}>
+        <span>Lanes are labelled by:</span>
+        <select value={label} onChange={e => labelBy(e.target.value)} style={styles.select} data-testid="schema-canvas-label-key">
+          {drawnKeys.map(k => <option key={k} value={k}>{nameOf[k]}</option>)}
+          <option value="">nothing (unlabelled lanes)</option>
+        </select>
+        <span style={{ ...styles.hint, marginTop: 0 }}>
+          {labelName
+            ? `Each lane is for some values of ${labelName}. A lane with none gets them when saved data fits it.`
+            : 'Every lane applies to all data.'}
+        </span>
+      </label>
       <div style={styles.body}>
         <div style={styles.canvas}>
           <ReactFlow
@@ -313,8 +411,11 @@ function Canvas({ orders, branches, usedKeys, roles: storedRoles, meanings, ragg
             onNodeClick={(_, n) => setSelected(n.id)}
             onEdgeClick={(_, e) => setSelected(e.id)}
             onPaneClick={() => setSelected(null)}
-            onEdgesDelete={() => setSelected(null)}
-            onNodesDelete={() => setSelected(null)}
+            onBeforeDelete={async ({ nodes: gone, edges: cut }) => {
+              if (gone.length > 0) removeNodes(gone.map(n => n.id))
+              else { setEdges(es => es.filter(e => !cut.some(c => c.id === e.id))); setSelected(null) }
+              return false // done above: the lane closes around a removed key
+            }}
             colorMode="dark"
             fitView
             proOptions={{ hideAttribution: true }}
@@ -328,41 +429,48 @@ function Canvas({ orders, branches, usedKeys, roles: storedRoles, meanings, ragg
       {selectedNode && (
         <div style={styles.strip} data-testid="schema-canvas-selected-key">
           <div data-testid="schema-canvas-path">
-            {paths.map(p => <div key={pathLine(p)} style={styles.path}>{pathLine(p)}</div>)}
+            <div style={styles.path}>{pathTo(graph, selectedNode.id).join(' → ')}</div>
           </div>
+          {laneRow}
           <div style={{ ...styles.row, marginTop: 0 }}>
             <span>Name</span>
             <input
               style={{ ...styles.input, flex: '0 0 180px' }}
-              value={selectedNode.data.name}
-              disabled={isUsed(selectedNode)}
-              title={isUsed(selectedNode) ? 'Records name this key, so it keeps its name' : 'Renamed everywhere the project names it'}
-              onChange={e => setNodes(ns => ns.map(n => (n.id === selectedNode.id ? { ...n, data: { ...n.data, name: e.target.value } } : n)))}
+              value={names[selectedKey] ?? ''}
+              disabled={isUsed(selectedKey)}
+              title={isUsed(selectedKey) ? 'Records name this key, so it keeps its name' : 'Renamed everywhere the project names it'}
+              onChange={e => { const name = e.target.value; setNames(ns => ({ ...ns, [selectedKey]: name })) }}
             />
+            {copies(selectedKey) > 1 && (
+              <button type="button" style={styles.small} onClick={() => removeNodes([selectedNode.id])}
+                title="Take this copy out; the key stays in its other lanes">
+                Remove from this lane
+              </button>
+            )}
             <button
               type="button"
               style={styles.small}
-              disabled={isUsed(selectedNode)}
-              title={isUsed(selectedNode) ? 'Records name this key, so it cannot be removed' : 'Remove this key from the schema'}
-              onClick={() => removeKey(selectedNode.id)}
+              disabled={isUsed(selectedKey)}
+              title={isUsed(selectedKey) ? 'Records name this key, so it cannot be removed' : 'Remove this key from the schema'}
+              onClick={() => removeNodes(nodes.filter(n => n.data.keyId === selectedKey).map(n => n.id))}
             >
               Remove key
             </button>
-            {isUsed(selectedNode) && <span style={styles.note}>🔒 Records name this key: it can be moved, not renamed or removed.</span>}
+            {isUsed(selectedKey) && <span style={styles.note}>🔒 Records name this key: it can be moved, not renamed or removed.</span>}
           </div>
-          <div style={styles.note}>Which values of {nameOf[selectedNode.id] || 'this key'} are expected (only the missing-data counts read this):</div>
+          <div style={styles.note}>Which values of {nameOf[selectedKey] || 'this key'} are expected (only the missing-data counts read this):</div>
           {ROLE_ORDER.map(role => (
             <label key={role} style={{ ...styles.row, marginTop: 0, cursor: 'pointer' }}>
               <input
                 type="radio"
                 name="schema-canvas-role"
-                checked={roleOf(selectedNode.id) === role}
-                onChange={() => setRoles(r => ({ ...r, [selectedNode.id]: role }))}
+                checked={roleOf(selectedKey) === role}
+                onChange={() => setRoles(r => ({ ...r, [selectedKey]: role }))}
               />
               <span><b>{ROLE_LABEL[role]}</b>: {meanings[role] ?? ''}</span>
             </label>
           ))}
-          {roleOf(selectedNode.id) === 'ragged' && (
+          {roleOf(selectedKey) === 'ragged' && (
             <div style={{ marginLeft: 22 }}>
               <label style={{ ...styles.row, marginTop: 0, cursor: 'pointer' }}>
                 <input
@@ -381,24 +489,7 @@ function Canvas({ orders, branches, usedKeys, roles: storedRoles, meanings, ragg
       {selectedEdge && (
         <div style={styles.strip}>
           <div style={{ ...styles.row, marginTop: 0 }}>
-            <span style={styles.mono}>{nameOf[selectedEdge.source]} → {nameOf[selectedEdge.target]}</span>
-            <span>applies</span>
-            <select value={whenKey} onChange={e => { setWhenKey(e.target.value); setWhen(e.target.value, whenText) }} style={styles.select}>
-              <option value="">always</option>
-              {nodes.map(n => <option key={n.id} value={n.id}>when {nameOf[n.id]}</option>)}
-            </select>
-            {whenKey && (
-              <>
-                <span>=</span>
-                <input
-                  style={styles.input}
-                  value={whenText}
-                  placeholder="ROM (or several: 6MWT, 10MWT)"
-                  onChange={e => { setWhenText(e.target.value); setWhen(whenKey, e.target.value) }}
-                  autoFocus
-                />
-              </>
-            )}
+            <span style={styles.mono}>{pathTo(graph, selectedEdge.target).slice(-2).join(' → ')}</span>
             <button
               type="button"
               style={styles.small}
@@ -407,31 +498,26 @@ function Canvas({ orders, branches, usedKeys, roles: storedRoles, meanings, ragg
               Remove connection
             </button>
           </div>
+          {laneRow}
         </div>
       )}
       {!selectedNode && !selectedEdge && (
         <div style={styles.hint}>
           Click a key to see its path from the first key, rename it or say which of its values are expected.
-          Click a connection to say which values it is for (task = ROM). Backspace removes what is selected.
+          Drag to a key that is already in another lane to use it again here. Backspace removes what is selected.
         </div>
       )}
 
-      {!exact && (
-        <div style={styles.warn}>
-          The stored key chains cannot be drawn exactly (two chains share a conditional step). Saving replaces
-          them with what is drawn.
-        </div>
-      )}
       <div style={styles.chains} data-testid="schema-canvas-notes">
         {result.notes.map(n => <div key={n} style={styles.note}>{n}</div>)}
         {problems.map(p => <div key={p} style={styles.problem}>{p}</div>)}
         {flattens && (
           <div style={styles.warn}>
-            This drawing has key chains, so saving declares the keys as one list: the stored branches are replaced.
+            This drawing has labelled lanes, so saving declares the keys as one list: the stored branches are replaced.
           </div>
         )}
         {plan.remove.length > 0 && problems.length === 0 && (
-          <div style={styles.note}>Saving deletes the key chain{plan.remove.length > 1 ? 's' : ''}: {plan.remove.join(', ')}.</div>
+          <div style={styles.note}>Saving deletes the lane{plan.remove.length > 1 ? 's' : ''}: {orders.filter(o => plan.remove.includes(o.name)).map(o => o.keys.join(' / ')).join('; ')}.</div>
         )}
       </div>
       {message && <div style={{ ...styles.problem, userSelect: 'text' }} data-testid="schema-canvas-message">{message}</div>}
@@ -442,7 +528,7 @@ function Canvas({ orders, branches, usedKeys, roles: storedRoles, meanings, ragg
           style={styles.small}
           disabled={saving || !changed || problems.length > 0}
           onClick={() => void save()}
-          title={problems.length > 0 ? 'Fix the problems listed above first' : changed ? 'Save the keys, their chains and their roles' : 'Nothing has changed'}
+          title={problems.length > 0 ? 'Fix the problems listed above first' : changed ? 'Save the keys, their lanes and their roles' : 'Nothing has changed'}
         >
           {saving ? 'Saving…' : 'Save'}
         </button>

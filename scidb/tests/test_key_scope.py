@@ -35,6 +35,13 @@ def read_text(filepath):
     return Path(str(filepath)).read_text().strip()
 
 
+def read_sheet(filepath):
+    text = read_text(filepath)
+    if text.startswith("no such"):
+        raise ValueError(text)
+    return text
+
+
 def read_number(filepath):
     return np.array([2.0])
 
@@ -289,6 +296,54 @@ def test_a_steps_verdict_counts_only_locations_inside_the_scope(db, rom_files):
     assert tasks(inside) == {"ROM"}
     assert "6MWT" in tasks(everywhere), "unscoped, the 6MWT locations are planned too (the 2938-missing symptom)"
     assert sum(o.counts["missing"] for o in inside.outputs) == 0
+
+
+class TestAFileNotLoadedInsideAScope:
+    """2026-12-27: PLT003's workbook failed to load in a tab scoped to a task
+    its path does not name. The step view listed it as "task (all)", new, and
+    called the step succeeded."""
+
+    KEYS = ["subject", "session", "task"]
+
+    @pytest.fixture
+    def two_files(self, db, rom_files, tmp_path):
+        from scidb.provenance.state import clear_discovery_cache
+
+        bad = tmp_path / "data" / "s2_E01"
+        bad.mkdir()
+        (bad / "rom.txt").write_text("no such sheet")
+        clear_discovery_cache()
+        yield rom_files
+        clear_discovery_cache()
+
+    def _status(self, db, scope):
+        from scidb.provenance.state import clear_discovery_cache
+        from scidb.provenance.status import step_status
+
+        clear_discovery_cache()
+        with scidb.within_key_scope(scope):
+            status = step_status(db, read_sheet, [RomRaw])
+        (out,) = status.outputs
+        return status, {tuple(x.location.get(k) for k in self.KEYS): x for x in out.locations}
+
+    def test_a_failed_file_is_failed_at_the_scopes_task(self, db, two_files):
+        with scidb.within_key_scope({"task": "ROM"}):
+            for_each(read_sheet, {"filepath": two_files}, [RomRaw], schema_keys=self.KEYS, db=db)
+        status, at = self._status(db, {"task": "ROM"})
+        assert {k: x.state for k, x in at.items()} == {
+            ("s1", "E01", "ROM"): "present", ("s2", "E01", "ROM"): "failed",
+        }
+        assert "no such sheet" in at["s2", "E01", "ROM"].error
+        assert status.outputs[0].counts["failed"] == 1
+
+    def test_a_file_never_tried_is_new_at_the_scopes_task(self, db, two_files, tmp_path):
+        with scidb.within_key_scope({"task": "ROM"}):
+            for_each(read_sheet, {"filepath": two_files}, [RomRaw], schema_keys=self.KEYS, db=db)
+        (tmp_path / "data" / "s3_E01").mkdir()
+        (tmp_path / "data" / "s3_E01" / "rom.txt").write_text("hip")
+        _, at = self._status(db, {"task": "ROM"})
+        assert at["s3", "E01", "ROM"].state == "new"
+        assert all(task == "ROM" for _s, _e, task in at), "no row without a task"
 
 
 class TestTheDataViewInsideAScope:

@@ -18,6 +18,11 @@ Several orders can be stored:
   with ``subject, session, task, group, joint, movement`` (:func:`chain_for`;
   plan-tab-scope-and-conditional-keys.md stage 3). The chain is a default
   only: where records exist, the keys they name are added to it.
+  The GUI calls it a **lane**. A lane **waiting** for its first task has an
+  empty value list (``{"task": []}``): it matches no location, and it is not a
+  preset. :func:`assign_lanes` gives it a task once saved data fits it
+  (.claude/plan-schema-lanes.md; rule and cases:
+  docs/claude/lane-match-cases.json).
 * An unscoped non-default order is a named preset the user picks.
 
 An order may list any subset of the keys; the keys it leaves out follow, in the
@@ -35,6 +40,7 @@ that is gone.
 from __future__ import annotations
 
 import json
+import time
 from typing import TYPE_CHECKING, Any, Mapping, Sequence
 
 from sciduckdb import append_log
@@ -64,14 +70,14 @@ def _scope_values(value: Any) -> list[str]:
 
 def _scope_text(scope: "Mapping[str, Any] | None") -> "str | None":
     """The stored spelling of a scope: one value stays text (as stored
-    before a scope could hold several), several are a list."""
+    before a scope could hold several), several are a list, and none is an
+    empty list (a lane waiting for its first value)."""
     if not scope:
         return None
     out: dict[str, Any] = {}
     for key, value in sorted(scope.items()):
         values = _scope_values(value)
-        if values:
-            out[str(key)] = values[0] if len(values) == 1 else values
+        out[str(key)] = values[0] if len(values) == 1 else values
     return json.dumps(out, sort_keys=True) if out else None
 
 
@@ -236,14 +242,18 @@ def key_order(name: str = DEFAULT, db=None) -> list[str]:
 
 
 def _order_for(location: "Mapping[str, Any]", orders: "list[dict]", default: list) -> list[str]:
-    best: "tuple[int, list[str]] | None" = None
+    # A task can be in several lanes (6MWT: trial / cycle, and minute): the one
+    # that lists every key the location names wins, then the most specific scope.
+    named = {k for k, v in location.items() if v is not None}
+    best: "tuple[tuple[bool, int], list[str]] | None" = None
     for entry in orders:
         scope = entry["scope"]
         if not scope:
             continue
         if scope_matches(scope, location):
-            if best is None or len(scope) > best[0]:
-                best = (len(scope), entry["keys"])
+            rank = (named <= set(entry["keys"]), len(scope))
+            if best is None or rank > best[0]:
+                best = (rank, entry["keys"])
     return complete(best[1], default) if best else list(default)
 
 
@@ -272,25 +282,29 @@ def stated_values(db=None) -> "dict[str, list[str]]":
     for entry in key_orders(db):
         for key, value in (entry["scope"] or {}).items():
             merged = [*out.get(key, []), *_scope_values(value)]
-            out[key] = list(dict.fromkeys(merged))
+            if merged:  # a waiting lane names no value yet
+                out[key] = list(dict.fromkeys(merged))
     return out
 
 
 def keys_named_within(values: "Mapping[str, Sequence[str]]", db=None) -> list[str]:
-    """The schema keys named by a location that holds, for every key of
-    *values*, one of its values; in the default order. The truth a chain is
-    completed with."""
+    """The schema keys named by a location with CURRENT data that holds, for
+    every key of *values*, one of its values; in the default order. The truth a
+    chain is completed with. A location whose data is gone says nothing."""
+    from scidb.provenance.query import CURRENT_RECORD_MACRO
+
     duck = _duck_of(db)
     default = stored_default(duck) or []
     scoped = {k: list(v) for k, v in values.items() if k in default and v}
-    if not scoped or not default:
+    if not scoped or not default or not duck.table_exists("_record"):
         return []
     where = " AND ".join(
-        f'CAST("{key}" AS VARCHAR) IN ({", ".join("?" for _ in vals)})' for key, vals in scoped.items()
+        f'CAST(s."{key}" AS VARCHAR) IN ({", ".join("?" for _ in vals)})' for key, vals in scoped.items()
     )
-    counts = ", ".join(f'COUNT("{key}")' for key in default)
+    counts = ", ".join(f'COUNT(s."{key}")' for key in default)
     row = duck.fetchone(
-        f"SELECT {counts} FROM _schema WHERE {where}",  # noqa: S608
+        f"SELECT {counts} FROM {CURRENT_RECORD_MACRO}() r "  # noqa: S608
+        f"JOIN _schema s ON s.schema_id = r.schema_id WHERE r.is_current AND {where}",
         [v for vals in scoped.values() for v in vals],
     )
     return [key for key, n in zip(default, row or [], strict=False) if n]
@@ -328,6 +342,113 @@ def chain_for(values: "Mapping[str, Sequence[str]]", db=None) -> "list[str] | No
     ordered = [k for k in default if k in chain] if not used else chain
     Log.debug(f"[key_orders] chain_for({scoped}): {ordered} (orders {used or 'none'}; records name {named})")
     return ordered
+
+
+# ---------------------------------------------------------------------------
+# Lanes: which value uses which (.claude/plan-schema-lanes.md)
+# ---------------------------------------------------------------------------
+
+
+def fit(saved: "frozenset | set", lanes: "Sequence[Sequence[str]]", held: "set[int]") -> "tuple[int | None, str]":
+    """THE matching rule. *saved*: the keys one of a value's records name.
+    *lanes*: every lane's keys. *held*: the lanes (by index) the value is in.
+    Returns ``(lane to add it to or None, why)``.
+
+    1. A lane it is in lists all of them: nothing to do (``"held"``).
+    2. One lane has exactly those keys (``"exact"``), else one lane lists them
+       all (``"only"``): that one.
+    3. Several (``"several"``) or none (``"none"``): nothing.
+
+    Cases: docs/claude/lane-match-cases.json."""
+    keys = set(saved)
+    listing = [i for i, lane in enumerate(lanes) if keys <= set(lane)]
+    if any(i in held for i in listing):
+        return None, "held"
+    exact = [i for i in listing if set(lanes[i]) == keys]
+    if len(exact) == 1:
+        return exact[0], "exact"
+    if len(listing) == 1:
+        return listing[0], "only"
+    return None, "several" if listing else "none"
+
+
+def lane_key(db=None) -> "str | None":
+    """The key whose values lanes are for: the one the stored lanes use, else
+    the one most key scopes (the GUI's tabs) name, else None. Ties: the
+    dataset's key order."""
+    from scidb.store.key_scope import key_scopes
+
+    duck = _duck_of(db)
+    default = stored_default(duck) or []
+    for scopes in (
+        [e["scope"] for e in key_orders(duck) if e["scope"]],
+        list(key_scopes(duck).values()),
+    ):
+        votes = [k for scope in scopes for k in scope if k in default]
+        if votes:
+            return max(default, key=votes.count)
+    return None
+
+
+def assign_lanes(db=None, types: "Sequence[str] | None" = None) -> list[dict]:
+    """Give each value of :func:`lane_key` the lanes its current data fits
+    (:func:`fit`), judging the variables *types* (None: all). Only ever adds a
+    value to a lane. Returns ``[{value, lane, keys}]`` per addition.
+
+    Called after a run's save has committed and after the schema canvas saves.
+    The lanes are read inside the write's transaction, so two processes cannot
+    overwrite each other's addition."""
+    from scidb.store.key_scope import live_key_sets
+
+    t0 = time.perf_counter()
+    duck = _duck_of(db)
+    if not any(e["scope"] for e in key_orders(duck)):
+        return []
+    key = lane_key(duck)
+    if key is None:
+        return []
+    sets = live_key_sets(key, types, duck)
+    added: list[dict] = []
+    with duck.transaction("assign_lanes"):
+        lanes = [e for e in key_orders(duck) if e["scope"] and set(e["scope"]) == {key}]
+        lists = [e["keys"] for e in lanes]
+        values = [_scope_values(e["scope"][key]) for e in lanes]
+        for value, key_sets in sets.items():
+            for saved in key_sets:
+                held = {i for i, vals in enumerate(values) if value in vals}
+                at, why = fit(saved, lists, held)
+                shown = " / ".join(k for k in stored_default(duck) or [] if k in saved)
+                if at is None:
+                    if why == "several" and not held:
+                        n = sum(saved <= set(keys) for keys in lists)
+                        Log.info(f"[lanes] {key} = {value}, saved per {shown}: fits {n} lanes, so it "
+                                 f"waits for data that tells them apart")
+                    elif why == "none":
+                        Log.info(f"[lanes] {key} = {value}, saved per {shown}: no lane has these keys")
+                    continue
+                values[at].append(value)
+                _write_order(duck, lanes[at]["name"], _scope_text({key: values[at]}), lists[at])
+                added.append({"value": value, "lane": lanes[at]["name"], "keys": list(lists[at])})
+                Log.info(f"[lanes] {key} = {value} now uses the lane {' / '.join(lists[at])} "
+                         f"(saved per {shown})")
+    waiting = sum(not v for v in values)
+    Log.debug(
+        f"[lanes] assign_lanes(types={'all' if types is None else sorted(types)}): {len(lanes)} lane(s) "
+        f"({waiting} waiting), {sum(map(len, sets.values()))} key set(s), {len(added)} added in "
+        f"{(time.perf_counter() - t0) * 1000:.1f} ms"
+    )
+    return added
+
+
+def assign_lanes_after_save(db, types: "Sequence[str]") -> None:
+    """:func:`assign_lanes` once a run's save has committed. Never fails the
+    run: a lane is a default, and the saved data does not depend on it."""
+    if getattr(db, "read_only", False):
+        return
+    try:
+        assign_lanes(db, types)
+    except Exception as e:
+        Log.warn(f"[lanes] not matched, the saved data is unaffected: {type(e).__name__}: {e}", exc_info=True)
 
 
 def set_key_order(

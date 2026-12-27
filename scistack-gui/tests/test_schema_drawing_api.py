@@ -103,6 +103,21 @@ def test_a_refusal_after_the_keys_changed_says_the_keys_changed(client, populate
     assert _orders(client)["default"]["keys"] == ["subject", "session", "trial"]
 
 
+def test_a_lane_with_no_value_saves_and_takes_the_data_already_there(client, populated_db):
+    """A lane drawn after its data was loaded: nothing is asked, and every
+    session whose records fit it is on it (.claude/plan-schema-lanes.md)."""
+    keys = ["subject", "session"]
+    r = client.post(URL, json={"chains": [{"name": "all", "keys": keys, "scope": {"session": []}}]})
+    assert r.json()["ok"] is True, r.text
+    on_lane = _orders(client)["all"]["scope"]["session"]
+    assert on_lane, "the sessions with data"
+    assert client.get("/api/schema/key-orders").json()["lane_key"] == "session"
+
+    r = client.post(URL, json={"chains": [{"name": "deeper", "keys": ["session"], "scope": {"session": []}}]})
+    assert _orders(client)["deeper"]["scope"] == {"session": []}, "no data fits it: it waits"
+    assert _orders(client)["all"]["scope"]["session"] == on_lane
+
+
 def test_the_proposal_names_the_keys_records_use(client, populated_db):
     r = client.post("/api/project/schema-keys/proposal", json={})
     assert r.status_code == 200, r.text

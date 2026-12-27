@@ -1,28 +1,40 @@
 /**
- * The schema canvas's graph, and its two translations.
+ * The schema canvas's graph, and its translations.
  *
- * The canvas DRAWS the scoped key orders (scidb.store.key_orders): each
- * scoped order is one chain of keys, and its scope (`task = ROM`) is the
- * condition on the edge where it leaves the shared trunk. A key is one node,
- * however many chains use it. The canvas stores nothing of its own: saving
- * writes scoped orders, opening reads them. scidb owns what a chain means
- * (`chain_for`); this module only turns orders into a graph and back.
+ * The canvas DRAWS lanes. A lane is one path of schema keys from first to
+ * last, stored as a scoped key order (scidb.store.key_orders). Lanes share
+ * nodes until they split and stay separate after, so a key can be drawn once
+ * per lane: a node has its own id, and several nodes may have one key.
  *
- *   orders  -> graph   graphOfOrders
- *   graph   -> chains  chainsOfGraph   (every root-to-leaf path is a chain)
- *   chains  -> writes  savePlan        (which orders to set and to delete)
+ * Which values use a lane (`task = ROM`) belongs to the LANE, not to an edge.
+ * A lane with none yet is stored as it is: scidb gives it a value when saved
+ * data fits it (`assign_lanes`). Nothing here matches data to lanes.
+ *
+ * With no label key the drawing is the key list or its declared branches
+ * ("unlabelled lanes": every path applies to all data).
+ *
+ *   orders  -> graph   graphOfSchema
+ *   graph   -> lanes   lanesOfGraph   (every root-to-leaf path is a lane)
+ *   lanes   -> writes  savePlan       (which orders to set and to delete)
+ * .claude/plan-schema-lanes.md
  */
-import { sameScope, scopeText, type KeyScope } from './keyScope.js'
+import { scopeText, type KeyScope } from './keyScope.js'
+
+export interface KeyNode {
+  id: string
+  key: string
+  /** The values that use the lanes below this node; the deepest one on a
+   * path that says so wins, so a lane keeps them when it is made longer. */
+  values?: KeyScope
+}
 
 export interface KeyEdge {
   source: string
   target: string
-  /** The values the edge is for (`{task: ["ROM"]}`); {} for "always". */
-  when: KeyScope
 }
 
 export interface KeyGraph {
-  nodes: string[]
+  nodes: KeyNode[]
   edges: KeyEdge[]
 }
 
@@ -32,17 +44,19 @@ export interface StoredOrder {
   keys: string[]
 }
 
-export interface Chain {
+export interface Lane {
   /** The stored order's name, or '' for one not stored yet. */
   name: string
+  /** `{task: ["ROM"]}`; `{task: []}` while it waits for a value. */
   scope: KeyScope
   keys: string[]
 }
 
 const listOf = (v: string | string[]) => (Array.isArray(v) ? v : [v])
+const pathText = (keys: string[]) => keys.join(' / ')
 
-/** The scoped orders as chains (presets and the default are not chains). */
-export function chainsOfOrders(orders: StoredOrder[]): Chain[] {
+/** The scoped orders as lanes (presets and the default are not lanes). */
+export function lanesOfOrders(orders: StoredOrder[]): Lane[] {
   return orders
     .filter(o => o.name !== 'default' && o.scope && Object.keys(o.scope).length > 0)
     .map(o => ({
@@ -52,249 +66,242 @@ export function chainsOfOrders(orders: StoredOrder[]): Chain[] {
     }))
 }
 
-const edgeId = (source: string, target: string) => `${source}->${target}`
-
-/**
- * The graph that draws these chains. A chain's scope sits on the edge that
- * leaves its scope key (`task -> group` for `task = ROM`); a chain that does
- * not pass through its scope key carries it on its first edge. With no
- * chain, the key list itself is drawn as one unconditional chain.
- */
-export function graphOfChains(chains: Chain[], defaultKeys: string[]): KeyGraph {
-  if (chains.length === 0) {
-    return {
-      nodes: [...defaultKeys],
-      edges: defaultKeys.slice(1).map((k, i) => ({ source: defaultKeys[i], target: k, when: {} })),
-    }
-  }
-  const nodes: string[] = []
-  const edges = new Map<string, KeyEdge>()
-  for (const chain of chains) {
-    for (const k of chain.keys) if (!nodes.includes(k)) nodes.push(k)
-    // Each scope key's condition goes on the edge leaving that key.
-    const placed: Record<number, KeyScope> = {}
-    for (const [key, values] of Object.entries(chain.scope)) {
-      const at = chain.keys.indexOf(key)
-      const i = at >= 0 && at < chain.keys.length - 1 ? at : 0
-      placed[i] = { ...(placed[i] ?? {}), [key]: values }
-    }
-    chain.keys.slice(1).forEach((target, i) => {
-      const source = chain.keys[i]
-      const id = edgeId(source, target)
-      const had = edges.get(id)
-      const cond = placed[i] ?? {}
-      if (!had) {
-        edges.set(id, { source, target, when: cond })
-      } else if (Object.keys(had.when).length > 0 && Object.keys(cond).length > 0) {
-        // Two chains share a conditional edge: it is for both their values.
-        const when: KeyScope = { ...had.when }
-        for (const [k, vals] of Object.entries(cond)) when[k] = [...new Set([...(when[k] ?? []), ...vals])]
-        edges.set(id, { source, target, when })
-      } else {
-        // Shared by a chain that does not condition it: unconditional.
-        edges.set(id, { source, target, when: {} })
-      }
-    })
-  }
-  return { nodes, edges: [...edges.values()] }
-}
-
-export function graphOfOrders(orders: StoredOrder[]): KeyGraph {
-  const defaultKeys = orders.find(o => o.name === 'default')?.keys ?? []
-  return graphOfChains(chainsOfOrders(orders), defaultKeys)
-}
-
-const conditional = (e: KeyEdge) => Object.keys(e.when).length > 0
-
-/** Does the drawing hold a chain (an edge that is for some values only)? */
-export const drawsChains = (g: KeyGraph) => g.edges.some(conditional)
-
-/**
- * The whole schema, drawn: EVERY key is a node. With scoped orders, their
- * chains (a key no chain uses stands alone). With none, the declared
- * branches (`brand → category`, `brand → location`): a fork with no
- * condition is the tree.
- */
-export function graphOfSchema(orders: StoredOrder[], branches: string[][]): KeyGraph {
-  const defaultKeys = orders.find(o => o.name === 'default')?.keys ?? []
-  const chains = chainsOfOrders(orders)
-  if (chains.length > 0) {
-    const g = graphOfChains(chains, defaultKeys)
-    return { nodes: [...g.nodes, ...defaultKeys.filter(k => !g.nodes.includes(k))], edges: g.edges }
-  }
-  const nodes = [...defaultKeys]
-  const edges = new Map<string, KeyEdge>()
-  for (const branch of branches.length > 0 ? branches : [defaultKeys]) {
-    for (const k of branch) if (!nodes.includes(k)) nodes.push(k)
-    branch.slice(1).forEach((target, i) => edges.set(edgeId(branch[i], target), { source: branch[i], target, when: {} }))
-  }
-  return { nodes, edges: [...edges.values()] }
-}
-
-/**
- * The keys in the order the drawing reads: a key after every key that leads
- * to it; where the drawing does not say, the order of `g.nodes` (the caller
- * lists the stored order first, new keys last).
- */
-export function orderOfGraph(g: KeyGraph): string[] {
-  const waiting = new Map(g.nodes.map(k => [k, g.edges.filter(e => e.target === k).length]))
-  const out: string[] = []
-  while (out.length < g.nodes.length) {
-    const next = g.nodes.find(k => !out.includes(k) && waiting.get(k) === 0)
-    if (next === undefined) break // a loop: refused when drawn
-    out.push(next)
-    for (const e of outOf(g, next)) waiting.set(e.target, (waiting.get(e.target) ?? 1) - 1)
-  }
-  return [...out, ...g.nodes.filter(k => !out.includes(k))]
-}
-
-/**
- * What the drawing declares, in the form `change_schema_keys` takes: a
- * plain list, or one list per branch when a key forks with no condition.
- * A drawing with chains declares the list only (its forks are chains, not
- * branches). Every rule (a key with two parents) is scifor's, on receipt.
- */
-export function declarationOfGraph(g: KeyGraph): string[] | string[][] {
-  const order = orderOfGraph(g)
-  if (drawsChains(g) || g.edges.length === 0) return order
-  const paths: string[][] = []
-  const walk = (key: string, path: string[]) => {
-    const outs = outOf(g, key).filter(e => !path.includes(e.target))
-    if (outs.length === 0) { paths.push(path); return }
-    for (const e of outs) walk(e.target, [...path, e.target])
-  }
-  for (const root of order.filter(k => !g.edges.some(e => e.target === k))) walk(root, [root])
-  return paths.length === 1 ? paths[0] : paths
-}
-
-export interface KeyPath {
-  keys: string[]
-  /** The conditions met on the way ({} for none). */
-  scope: KeyScope
-}
-
-/** Every way from an origin key (one nothing leads to) down to `key`. */
-export function pathsTo(g: KeyGraph, key: string): KeyPath[] {
-  const out: KeyPath[] = []
-  const walk = (at: string, keys: string[], scope: KeyScope) => {
-    const ins = g.edges.filter(e => e.target === at && !keys.includes(e.source))
-    if (ins.length === 0) { out.push({ keys, scope }); return }
-    for (const e of ins) {
-      const next: KeyScope = { ...scope }
-      for (const [k, vals] of Object.entries(e.when)) next[k] = k in next ? next[k].filter(v => vals.includes(v)) : [...vals]
-      walk(e.source, [e.source, ...keys], next)
-    }
-  }
-  if (g.nodes.includes(key)) walk(key, [key], {})
+/** Both scopes' values, key by key. */
+function merged(a: KeyScope, b: KeyScope): KeyScope {
+  const out: KeyScope = { ...a }
+  for (const [k, vals] of Object.entries(b)) out[k] = [...new Set([...(out[k] ?? []), ...vals])]
   return out
 }
 
-/** `subject → session → task → speed   (task = 10MWT)`. */
-export function pathLine(p: KeyPath): string {
-  const when = scopeText(p.scope)
-  return p.keys.join(' → ') + (when ? `   (${when})` : '')
+/** Equal, a key with no value included (`{task: []}` is not `{}`). */
+function sameValues(a: KeyScope, b: KeyScope): boolean {
+  const norm = (s: KeyScope) => JSON.stringify(Object.keys(s).sort().map(k => [k, [...s[k]].sort()]))
+  return norm(a) === norm(b)
 }
 
-const outOf = (g: KeyGraph, key: string) => g.edges.filter(e => e.source === key)
+/** One lane per path: stored lanes with the same keys are one drawn lane. */
+function byKeys(lanes: Lane[]): Map<string, Lane[]> {
+  const out = new Map<string, Lane[]>()
+  for (const lane of lanes) out.set(pathText(lane.keys), [...(out.get(pathText(lane.keys)) ?? []), lane])
+  return out
+}
 
-/** Would `source -> target` close a loop? (target already leads to source.) */
-export function closesLoop(g: KeyGraph, source: string, target: string): boolean {
-  const seen = new Set<string>()
-  const stack = [target]
-  while (stack.length > 0) {
-    const k = stack.pop() as string
-    if (k === source) return true
-    if (seen.has(k)) continue
-    seen.add(k)
-    for (const e of outOf(g, k)) stack.push(e.target)
+/** The tree of these paths: shared first keys once, then one way per path. */
+function treeOf(paths: { keys: string[]; values?: KeyScope }[]): KeyGraph {
+  const nodes = new Map<string, KeyNode>()
+  const edges: KeyEdge[] = []
+  const startsAnother = (keys: string[]) =>
+    paths.some(p => p.keys.length > keys.length && keys.every((k, i) => p.keys[i] === k))
+  for (const { keys, values } of paths) {
+    keys.forEach((key, i) => {
+      const last = i === keys.length - 1
+      // A path that is the start of another ends in a node of its own.
+      const id = pathText(keys.slice(0, i + 1)) + (last && startsAnother(keys) ? ' (end)' : '')
+      if (!nodes.has(id)) {
+        nodes.set(id, { id, key })
+        if (i > 0) edges.push({ source: pathText(keys.slice(0, i)), target: id })
+      }
+      if (last && values) nodes.set(id, { id, key, values })
+    })
   }
-  return false
+  return { nodes: [...nodes.values()], edges }
 }
 
-/** Why this connection is refused, or null when it may be drawn. */
-export function connectRefusal(g: KeyGraph, source: string, target: string): string | null {
-  if (source === target) return 'A key cannot follow itself.'
-  if (g.edges.some(e => e.source === source && e.target === target)) return `${source} → ${target} is already drawn.`
-  if (closesLoop(g, source, target)) return `${target} already leads to ${source}: a chain cannot loop.`
-  return null
+/**
+ * The whole schema, drawn: EVERY key is a node. With stored lanes, the lanes
+ * (a key no lane uses stands alone); with none, the declared branches.
+ */
+export function graphOfSchema(orders: StoredOrder[], branches: string[][]): KeyGraph {
+  const defaultKeys = orders.find(o => o.name === 'default')?.keys ?? []
+  const lanes = [...byKeys(lanesOfOrders(orders)).values()]
+  const g = treeOf(
+    lanes.length > 0
+      ? lanes.map(same => ({ keys: same[0].keys, values: same.map(l => l.scope).reduce(merged) }))
+      : (branches.length > 0 ? branches : [defaultKeys]).map(keys => ({ keys })),
+  )
+  const drawn = new Set(g.nodes.map(n => n.key))
+  return { nodes: [...g.nodes, ...defaultKeys.filter(k => !drawn.has(k)).map(k => ({ id: k, key: k }))], edges: g.edges }
 }
 
-export interface ChainsResult {
-  chains: Chain[]
+const parentOf = (g: KeyGraph, id: string) => g.edges.find(e => e.target === id)?.source ?? null
+const childrenOf = (g: KeyGraph, id: string) => g.edges.filter(e => e.source === id).map(e => e.target)
+const nodeById = (g: KeyGraph, id: string) => g.nodes.find(n => n.id === id)
+
+/** The node ids from the first key down to `id`. */
+function idsTo(g: KeyGraph, id: string): string[] {
+  const out: string[] = []
+  for (let at: string | null = id; at !== null && !out.includes(at); at = parentOf(g, at)) out.unshift(at)
+  return out
+}
+
+/** The keys from the first key down to node `id`. */
+export const pathTo = (g: KeyGraph, id: string): string[] => idsTo(g, id).map(i => nodeById(g, i)?.key ?? '')
+
+/** The last nodes of the lanes that pass through `id`. */
+export function lanesThrough(g: KeyGraph, id: string): string[] {
+  const below = childrenOf(g, id)
+  return below.length === 0 ? [id] : below.flatMap(c => lanesThrough(g, c))
+}
+
+/** The values of the lane that ends at `leaf` (`{}`: none said). */
+export function valuesOf(g: KeyGraph, leaf: string): KeyScope {
+  for (const id of idsTo(g, leaf).reverse()) {
+    const said = nodeById(g, id)?.values
+    if (said) return said
+  }
+  return {}
+}
+
+/**
+ * Where each lane's label goes: `{node id: the lane's last node}`, on the way
+ * into the first node only that lane uses.
+ */
+export function laneLabels(g: KeyGraph): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const n of g.nodes) {
+    if (childrenOf(g, n.id).length > 0 || parentOf(g, n.id) === null) continue
+    const ids = idsTo(g, n.id)
+    const own = ids.findIndex(id => lanesThrough(g, id).length === 1)
+    out[ids[Math.max(own, 1)]] = n.id
+  }
+  return out
+}
+
+/** Only what `label` says: the values shown after choosing another label key
+ * than the stored one. The others are kept, so choosing it back restores them. */
+export const valuesFor = (values: KeyScope | undefined, label: string): KeyScope | undefined =>
+  values?.[label] ? { [label]: values[label] } : undefined
+
+/** The keys in the order the drawing reads, each once: a key after every key
+ * that leads to it; where lanes disagree or do not say, the order of `g.nodes`
+ * (the caller lists the stored order first, new keys last). */
+export function orderOfGraph(g: KeyGraph): string[] {
+  const keyOf = Object.fromEntries(g.nodes.map(n => [n.id, n.key]))
+  const keys = [...new Set(g.nodes.map(n => n.key))]
+  const before = new Map(keys.map(k => [k, new Set(g.edges.filter(e => keyOf[e.target] === k).map(e => keyOf[e.source]))]))
+  const out: string[] = []
+  while (out.length < keys.length) {
+    const left = keys.filter(k => !out.includes(k))
+    out.push(left.find(k => [...(before.get(k) ?? [])].every(b => out.includes(b))) ?? left[0])
+  }
+  return out
+}
+
+const twice = (g: KeyGraph): string[] => {
+  const keys = g.nodes.map(n => n.key)
+  return [...new Set(keys.filter((k, i) => keys.indexOf(k) !== i))]
+}
+
+/** Every path from a first key down, as node ids. A lone node is no path. */
+const pathsOf = (g: KeyGraph): string[][] =>
+  g.nodes.filter(n => childrenOf(g, n.id).length === 0 && parentOf(g, n.id) !== null).map(n => idsTo(g, n.id))
+
+/** Does the drawing hold lanes? Not without a label key, and one path nobody
+ * put a value on is only the key list. */
+export function drawsLanes(g: KeyGraph, label: string): boolean {
+  if (!label) return false
+  const paths = pathsOf(g)
+  return paths.length > 1 || paths.some(p => Object.keys(valuesOf(g, p[p.length - 1])).length > 0)
+}
+
+/**
+ * What the drawing declares, in the form `change_schema_keys` takes: a plain
+ * list, or one list per branch when unlabelled paths fork. Every rule is
+ * scifor's, on receipt.
+ */
+export function declarationOfGraph(g: KeyGraph, label: string): string[] | string[][] {
+  const order = orderOfGraph(g)
+  if (drawsLanes(g, label) || g.edges.length === 0 || twice(g).length > 0) return order
+  const rank = (keys: string[]) => keys.map(k => order.indexOf(k))
+  const lone = g.nodes.filter(n => parentOf(g, n.id) === null && childrenOf(g, n.id).length === 0).map(n => [n.key])
+  const paths = [...pathsOf(g).map(p => p.map(id => nodeById(g, id)?.key ?? '')), ...lone]
+    .sort((a, b) => { const x = rank(a), y = rank(b); const i = x.findIndex((v, n) => v !== y[n]); return i < 0 ? 0 : x[i] - (y[i] ?? -1) })
+  return paths.length === 1 ? paths[0] : paths
+}
+
+export interface LanesResult {
+  lanes: Lane[]
   /** What must be fixed before the drawing can be saved. */
   problems: string[]
   /** Something true and worth saying that blocks nothing. */
   notes: string[]
 }
 
-/**
- * The chains a drawing means: every path from a key nothing leads to, down
- * to a key that leads nowhere. A path's scope is the conditions met on the
- * way (two conditions on one key: the values both allow).
- */
-export function chainsOfGraph(g: KeyGraph): ChainsResult {
+/** The lanes a drawing means, labelled by the key `label` ('' for none). */
+export function lanesOfGraph(g: KeyGraph, label: string): LanesResult {
   const problems: string[] = []
   const notes: string[] = []
-  // No edge is for some values only: the drawing is the key list (or its
-  // branches) and holds no chain.
-  if (!drawsChains(g)) return { chains: [], problems, notes }
-  const linked = new Set(g.edges.flatMap(e => [e.source, e.target]))
-  const loose = g.nodes.filter(k => !linked.has(k))
-  if (loose.length > 0) notes.push(`Not connected, so in no chain: ${loose.join(', ')}.`)
-  const roots = g.nodes.filter(k => linked.has(k) && !g.edges.some(e => e.target === k))
-
-  // A key that branches must say which values each branch is for.
-  for (const key of g.nodes) {
-    const outs = outOf(g, key)
-    if (outs.length < 2) continue
-    for (const e of outs) {
-      if (Object.keys(e.when).length === 0) {
-        problems.push(`${key} → ${e.target}: ${key} branches here, so say which values this branch is for (click the edge).`)
-      }
+  if (!label) {
+    for (const key of twice(g)) {
+      problems.push(`${key} is drawn more than once. Unlabelled lanes cannot share a key: choose above which key the lanes are labelled by.`)
     }
+    return { lanes: [], problems, notes }
   }
-
-  const paths: { keys: string[]; scope: KeyScope; empty: string[] }[] = []
-  const walk = (key: string, keys: string[], scope: KeyScope, empty: string[]) => {
-    const outs = outOf(g, key)
-    if (outs.length === 0) { paths.push({ keys, scope, empty }); return }
-    for (const e of outs) {
-      if (keys.includes(e.target)) continue // a loop: refused when drawn
-      const next: KeyScope = { ...scope }
-      const nowEmpty = [...empty]
-      for (const [k, vals] of Object.entries(e.when)) {
-        next[k] = k in next ? next[k].filter(v => vals.includes(v)) : [...vals]
-        if (next[k].length === 0) nowEmpty.push(k)
-      }
-      walk(e.target, [...keys, e.target], next, nowEmpty)
+  if (!drawsLanes(g, label)) return { lanes: [], problems, notes }
+  const lone = g.nodes.filter(n => parentOf(g, n.id) === null && childrenOf(g, n.id).length === 0).map(n => n.key)
+  if (lone.length > 0) notes.push(`Not connected, so in no lane: ${lone.join(', ')}.`)
+  const lanes: Lane[] = pathsOf(g).map(ids => {
+    const said = valuesOf(g, ids[ids.length - 1])
+    return {
+      name: '',
+      keys: ids.map(id => nodeById(g, id)?.key ?? ''),
+      scope: Object.keys(said).length > 0 ? said : { [label]: [] },
     }
+  })
+  for (const [text, same] of byKeys(lanes)) if (same.length > 1) problems.push(`Two lanes are the same: ${text}.`)
+  for (const lane of lanes) {
+    if (!lane.keys.includes(label)) notes.push(`${pathText(lane.keys)} has no ${label}, so saved data cannot be matched to it.`)
   }
-  for (const root of roots) walk(root, [root], {}, [])
-
-  const chains: Chain[] = []
-  for (const p of paths) {
-    const text = p.keys.join(' / ')
-    if (p.empty.length > 0) {
-      problems.push(`${text}: its conditions on ${[...new Set(p.empty)].join(', ')} allow no value.`)
-      continue
-    }
-    if (Object.keys(p.scope).length === 0) {
-      if (paths.length > 1) problems.push(`${text}: nothing says which values this chain is for. Put a condition on one of its edges.`)
-      continue
-    }
-    const twin = chains.find(c => sameScope(c.scope, p.scope))
-    if (twin) {
-      problems.push(`Two chains are for ${scopeText(p.scope)}: ${twin.keys.join(' / ')} and ${text}.`)
-      continue
-    }
-    chains.push({ name: '', scope: p.scope, keys: p.keys })
-  }
-  return { chains, problems, notes }
+  return { lanes, problems, notes }
 }
 
-/** `task = ROM: subject / session / task / group` — the drawing, in words. */
-export function chainLine(chain: Chain): string {
-  return `${scopeText(chain.scope)}: ${chain.keys.join(' / ')}`
+/** `task = ROM, MMT` or `no task yet`. */
+export function laneLabel(scope: KeyScope, label: string): string {
+  return scopeText(scope) || `no ${label} yet`
+}
+
+export type Edited = { graph: KeyGraph; copied: boolean } | { refusal: string }
+
+/**
+ * Draw `source -> target`. Lanes never rejoin, so when `target` already
+ * follows another key, a copy of it (named `newId`) is drawn after `source`.
+ */
+export function connect(g: KeyGraph, source: string, target: string, newId: string): Edited {
+  const from = nodeById(g, source)
+  const to = nodeById(g, target)
+  if (!from || !to) return { refusal: 'That key is not in the drawing.' }
+  if (source === target) return { refusal: 'A key cannot follow itself.' }
+  const copied = parentOf(g, target) !== null
+  // A loose copy may be connected beside its twin: that is how a lane ends
+  // where another goes on (trial beside trial / cycle).
+  if (copied && childrenOf(g, source).some(c => nodeById(g, c)?.key === to.key)) {
+    return { refusal: `${from.key} → ${to.key} is already drawn. For a lane that ends at ${to.key}, add ${to.key} again above and connect that one.` }
+  }
+  const above = pathTo(g, source)
+  const below: string[] = []
+  const collect = (id: string) => { below.push(nodeById(g, id)?.key ?? ''); childrenOf(g, id).forEach(collect) }
+  if (copied || above.includes(to.key)) below.push(to.key)
+  else collect(target)
+  const again = below.find(k => above.includes(k))
+  if (again) return { refusal: `${again} is already in this lane: a lane names a key once.` }
+  return copied
+    ? { graph: { nodes: [...g.nodes, { id: newId, key: to.key }], edges: [...g.edges, { source, target: newId }] }, copied }
+    : { graph: { nodes: g.nodes, edges: [...g.edges, { source, target }] }, copied }
+}
+
+/** Take one node out; what followed it follows the key before it. */
+export function removeNode(g: KeyGraph, id: string): KeyGraph {
+  const parent = parentOf(g, id)
+  const children = childrenOf(g, id)
+  const said = nodeById(g, id)?.values
+  const heirs = new Set(children.length > 0 ? children : parent !== null && childrenOf(g, parent).length === 1 ? [parent] : [])
+  return {
+    nodes: g.nodes.filter(n => n.id !== id).map(n => (said && heirs.has(n.id) && !n.values ? { ...n, values: said } : n)),
+    edges: [
+      ...g.edges.filter(e => e.source !== id && e.target !== id),
+      ...(parent === null ? [] : children.map(target => ({ source: parent, target }))),
+    ],
+  }
 }
 
 export interface SavePlan {
@@ -303,33 +310,27 @@ export interface SavePlan {
 }
 
 /**
- * The writes that make the stored scoped orders equal the drawn chains. A
- * drawn chain keeps the name of the stored order with its scope; a stored
- * scoped order no drawn chain has is deleted. Presets and the default are
- * never touched. Unchanged orders are not rewritten.
+ * The writes that make the stored lanes equal the drawn ones. Drawn and stored
+ * are paired by their KEYS: a lane the user did not touch is not written, so
+ * a value scidb gave it while the canvas was open stays. Presets and the
+ * default are never touched.
  */
-export function savePlan(orders: StoredOrder[], drawn: Chain[]): SavePlan {
-  const stored = chainsOfOrders(orders)
+export function savePlan(orders: StoredOrder[], drawn: Lane[]): SavePlan {
+  const stored = byKeys(lanesOfOrders(orders))
   const taken = new Set(orders.map(o => o.name))
   const plan: SavePlan = { set: [], remove: [] }
-  for (const s of stored) if (!drawn.some(d => sameScope(d.scope, s.scope))) plan.remove.push(s.name)
-  for (const d of drawn) {
-    const had = stored.find(s => sameScope(s.scope, d.scope))
-    if (had && had.keys.join('\n') === d.keys.join('\n')) continue
-    let name = had?.name ?? scopeText(d.scope).replace(/ = /g, '=')
-    for (let n = 2; !had && taken.has(name); n++) name = `${scopeText(d.scope).replace(/ = /g, '=')} (${n})`
+  const kept = new Set(drawn.map(d => pathText(d.keys)))
+  for (const [keys, same] of stored) if (!kept.has(keys)) plan.remove.push(...same.map(l => l.name))
+  for (const lane of drawn) {
+    const text = pathText(lane.keys)
+    const had = stored.get(text) ?? []
+    if (had.length > 0 && sameValues(had.map(l => l.scope).reduce(merged), lane.scope)) continue
+    plan.remove.push(...had.slice(1).map(l => l.name))
+    let name = had[0]?.name ?? text
+    for (let n = 2; had.length === 0 && taken.has(name); n++) name = `${text} (${n})`
     taken.add(name)
-    const scope = Object.fromEntries(Object.entries(d.scope).map(([k, v]) => [k, v.length === 1 ? v[0] : v]))
-    plan.set.push({ name, keys: d.keys, scope })
+    const scope = Object.fromEntries(Object.entries(lane.scope).map(([k, v]) => [k, v.length === 1 ? v[0] : v]))
+    plan.set.push({ name, keys: lane.keys, scope })
   }
   return plan
-}
-
-/** Do the stored orders survive being drawn? False: saving would change them. */
-export function drawsExactly(orders: StoredOrder[]): boolean {
-  const stored = chainsOfOrders(orders)
-  if (stored.length === 0) return true
-  const { chains, problems } = chainsOfGraph(graphOfOrders(orders))
-  if (problems.length > 0 || chains.length !== stored.length) return false
-  return stored.every(s => chains.some(c => sameScope(c.scope, s.scope) && c.keys.join('\n') === s.keys.join('\n')))
 }

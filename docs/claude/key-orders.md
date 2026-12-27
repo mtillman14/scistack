@@ -13,7 +13,8 @@ decides display only (columns, sorting, location trees, nesting depth).
 | order | scope | meaning |
 |---|---|---|
 | `default` | NULL | the dataset's key list: `DatabaseManager.dataset_schema_keys` |
-| any name | JSON of planning-key values, e.g. `{"task": "10MWT"}` | how that planning group shows |
+| any name | JSON of planning-key values, e.g. `{"task": "10MWT"}` | how that planning group shows: a **lane** (docs/claude/tab-scope.md §3) |
+| any name | JSON with no value, `{"task": []}` | a lane waiting for a task's data |
 | any name | NULL | a named preset |
 
 - An order may list a subset of keys; the rest follow in the default order

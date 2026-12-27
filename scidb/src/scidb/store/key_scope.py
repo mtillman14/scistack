@@ -234,6 +234,33 @@ def current_records_within(
     return found
 
 
+def live_key_sets(key: str, types: "Sequence[str] | None" = None, db=None) -> dict[str, list[frozenset]]:
+    """``{value of *key*: [the distinct sets of keys its CURRENT records name]}``,
+    of the variables *types* (None: every variable).
+
+    Current records only. ``_schema`` keeps a location after its data is gone
+    (the user's 2026-12-27 database: 26 6MWT locations at group / joint /
+    movement, none with data), so it cannot say what a task uses."""
+    from scidb.provenance.query import CURRENT_RECORD_MACRO
+    from scidb.store.key_orders import stored_default
+
+    duck = _duck_of(db)
+    keys = stored_default(duck) or []
+    if key not in keys or not (duck.table_exists("_record") and duck.table_exists("_schema")):
+        return {}
+    flags = ", ".join(f's."{k}" IS NOT NULL' for k in keys)
+    rows = duck.fetchall(
+        f'SELECT DISTINCT CAST(s."{key}" AS VARCHAR), {flags} '  # noqa: S608
+        f"FROM {CURRENT_RECORD_MACRO}(types := ?::VARCHAR[]) r "
+        f'JOIN _schema s ON s.schema_id = r.schema_id WHERE r.is_current AND s."{key}" IS NOT NULL',
+        [None if types is None else sorted({str(t) for t in types})],
+    )
+    found: dict[str, list[frozenset]] = {}
+    for value, *named in rows:
+        found.setdefault(value, []).append(frozenset(k for k, n in zip(keys, named, strict=True) if n))
+    return {v: sorted(sets, key=lambda s: (len(s), sorted(s))) for v, sets in sorted(found.items())}
+
+
 def types_without_data(
     type_names: Sequence[str], values: "Mapping[str, Sequence[str]] | None" = None, db=None
 ) -> list[str]:

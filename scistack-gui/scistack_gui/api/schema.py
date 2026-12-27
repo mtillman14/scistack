@@ -323,12 +323,12 @@ class KeyOrderDelete(BaseModel):
 
 
 def _get_key_orders(db) -> dict:
-    """Every stored order (the default first) and the planning keys a
-    per-group order may be scoped by."""
-    from scidb import key_orders
+    """Every stored order (the default first), the planning keys a per-group
+    order may be scoped by, and the key the lanes are labelled by (or None)."""
+    from scidb import key_orders, lane_key
     from scidb.store.key_roles import planning_keys
 
-    return {"orders": key_orders(db), "planning_keys": planning_keys(db)}
+    return {"orders": key_orders(db), "planning_keys": planning_keys(db), "lane_key": lane_key(db)}
 
 
 def _set_key_order(db, req: KeyOrderUpdate) -> dict:
