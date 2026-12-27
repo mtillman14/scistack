@@ -1,7 +1,7 @@
 {
- "hash": "4f0ff4683219b1d8dd78d67ebede6131a2022c723856ec7ddb7925702b92c901",
+ "hash": "c1eec9321145ef370236684a6edf63bad673f84a1d3e7d8d23739cd0c1c64686",
  "target": "standalone",
- "commit": "d4711ccb-dirty",
+ "commit": "7bebdcfd-dirty",
  "files": {
   "index.html": "def2c28bc82b23c78a7f8b53d99fb075e6eee60bcafbbf819206367f858bfa8e",
   "package-lock.json": "4ea35c82e162a9399f34ac6eff1d2ef4abe8529c80e31f6671664c825ede5a2c",
@@ -179,7 +179,7 @@
   "src/components/Sidebar/ExportLibraryButton.tsx": "14397a76567835c323d226e790cab571b4c8beef9b7726752a5c1884723ed355",
   "src/components/Sidebar/FigureOutputSection.tsx": "06083fc979d5117eb74708cba834e774a7a591d85e7dd188c4db73c7bdcb0238",
   "src/components/Sidebar/FunctionCodeSection.tsx": "8872b7e4e9b5db2a2f3eeeaf83dcaa2f09044cc379ab651e698f90f8bb944d1f",
-  "src/components/Sidebar/FunctionSettingsPanel.tsx": "909cd2ed1a425910ed6490ff40e0eccf9058e114b0d4f88e0d2f33c6ed499a93",
+  "src/components/Sidebar/FunctionSettingsPanel.tsx": "13f557310ce5ee8b63b2c624e5b7d7451a6dc48e8a015e8d4400647b3e6e87c2",
   "src/components/Sidebar/GlueCodeEditor.tsx": "7f574b3b5e1e93cdcb5828d8818805013e2f66834f298275d151491b730cf626",
   "src/components/Sidebar/GlueSettingsPanel.tsx": "333463dc4f9f2fa33af65bae8092b335d8110b7ed25fc78d8b1b4f1b2315fd0e",
   "src/components/Sidebar/KeepRows.tsx": "7a03c23b6a9e3a8a6c5f909c037591898bc620f74204e46ae1252b21ac0c5f92",
@@ -213,7 +213,7 @@
   "src/components/Sidebar/pathInputKeyRegex.ts": "4ee19c263383d675a2956c1e08906711e4361038cd3125867151b7b2ff75880d",
   "src/components/Sidebar/pathInputLocationsText.ts": "b1bc77327c683ca3aa374caef193f68ef9124257f95d5bc4eccf49bcb2f7bf75",
   "src/components/Sidebar/schemaKeyTypes.ts": "4108fda3590d2cd381f32e0c1c9cde4bfeee19e5c2ac70526347aed7ab0e2de0",
-  "src/components/Sidebar/schemaLevelBoxes.ts": "82a5d3fcb9fdf3454b17f36de02caa5ba859681615d8f76a3496fd9ef29e2dde",
+  "src/components/Sidebar/schemaLevelBoxes.ts": "95037b30787ab116c025f6ed9daa3391e04a3456d6c86bf34162b44771f66c48",
   "src/components/Sidebar/sidebarBadges.ts": "2fef69cc23c949cec27ad5d2aedad5ab463a77fb5f8d1326a38700268d185d3c",
   "src/components/Sidebar/sourceLocation.ts": "38645d44482f16bcc3a2bbe2de88e606d4aff65ffaf95af5eedbf61d2eec9dfb",
   "src/components/Sidebar/useSourceEdit.ts": "049c69e79ff9816acdf18d96bba77908b74019ed5fbdc87d64c37b3e3e0a54aa",
