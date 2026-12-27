@@ -279,4 +279,24 @@ def test_folder_text_names_the_root_and_the_folder(lab_share, tmp_path):
     assert text(root="{nas}/raw") == "{nas}/raw -> not set on this computer"
     assert text() == "in the project folder"
     assert text(root=str(tmp_path / "proj" / "data")) == "in the project folder"
+    assert text(root="data") == "in the project folder"
     assert text(template="/mnt/x/{subject}.csv") == "/mnt/x"
+
+
+@pytest.mark.parametrize("root", ["data", "data/", "./data", "data\\", "ABS"])
+def test_a_root_folder_is_put_before_the_template(root, tmp_path, monkeypatch):
+    """The path is root + template however the root is written; a relative one
+    is counted from the project folder, not from where Python was started."""
+    from scifor import PathInput
+    from scifor.pathinput import place_template
+
+    file = tmp_path / "proj" / "data" / "S1" / "a.csv"
+    file.parent.mkdir(parents=True)
+    file.write_text("x")
+    monkeypatch.chdir(tmp_path)
+    root = str(tmp_path / "proj" / "data") if root == "ABS" else root
+    pi = PathInput("{subject}/a.csv", name="Raw", root_folder=root).bound_to(tmp_path / "proj")
+    assert pi.discover() == [{"subject": "S1"}]
+    assert pi.load(subject="S1") == file.resolve()
+    assert pi.missing_root() is None
+    assert place_template("{subject}/a.csv", root, tmp_path / "proj") == ("{subject}/a.csv", "data")

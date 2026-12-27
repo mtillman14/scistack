@@ -181,8 +181,9 @@ class TestProjectTrumpsLibrary:
             _get("/path-inputs"),
         ], installed=[LOAD_A])
         assert out[2] == RAW
-        # The folder is inside the project, so it starts the template.
-        assert _param(out[3]["body"], "EmgFile")["template"] == "data/{subject}_raw.csv"
+        # The folder is inside the project, so it is written from there.
+        mine = _param(out[3]["body"], "EmgFile")
+        assert (mine["template"], mine["root_folder"]) == ("{subject}_raw.csv", "data")
 
 
 # ---------------------------------------------------------------------------

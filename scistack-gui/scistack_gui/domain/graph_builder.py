@@ -1695,6 +1695,8 @@ def build_path_input_nodes(
             undeclared,
             entities_file or "any entities file",
         )
+    from scifor.project.machine import expand_roots
+
     nodes = []
     for pi_name in sorted(path_inputs.keys()):
         pi = path_inputs[pi_name]
@@ -1707,6 +1709,8 @@ def build_path_input_nodes(
                     "label": pi_name,
                     "template": pi["template"],
                     "root_folder": pi.get("root_folder"),
+                    # What the node says: the folder itself, not its {name}.
+                    "root_shown": expand_roots(pi["root_folder"]) if pi.get("root_folder") else None,
                     "aliases": pi.get("aliases") or {},
                     "key_regex": pi.get("key_regex") or {},
                     "alternate_templates": pi.get("alternate_templates", []),

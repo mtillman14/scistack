@@ -151,7 +151,7 @@ project's files (`bundle._rewrite_path_inputs`).
   (`study_2`) and the other project is untouched. No answer and the name is
   mapped: that folder is used. No answer, no mapping: flagged in the report and
   in the GUI's startup notice.
-- An answer inside the new project starts the template instead; no root.
+- An answer inside the new project is written from it (`root_folder = "data"`); no named root.
 - PathInputs declared in Python source cannot be rewritten by an import.
 
 PathInput identity is the **name only** (`to_key`), so none of this forks
@@ -167,7 +167,7 @@ root's name) but not WHERE they are. `PathRedaction.place` is the rule:
 
 | Declared | In the bundle |
 |---|---|
-| in the project folder | as it is; an absolute path into the project becomes a sub-folder of the template |
+| in the project folder | as it is; an absolute path into the project is written from it (`root_folder = "data"`) |
 | `root_folder = "{study}"` | `{study}`; its real folder is removed from logs and error messages |
 | a full folder, or `{lab}/deep/raw` | `{<package>_data}`, one name per folder |
 | an absolute template | its leading folders move behind such a name |

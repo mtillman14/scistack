@@ -229,7 +229,7 @@ def test_a_named_root_keeps_its_name_and_hides_its_folder_everywhere(project, tm
     pis = bundle._toml_loads(read_bundle(out).sections["code"]["src/gait/scistack_entities.toml"].decode())["path_inputs"]
     assert pis["A"]["root_folder"] == pis["B"]["root_folder"] == "{study}"
     assert pis["C"]["root_folder"] == "{gait_data}"  # "{lab}/deep/raw" says where
-    assert pis["D"] == "data/{subject}/d.csv"  # in the project: no root at all
+    assert (pis["D"]["template"], pis["D"]["root_folder"]) == ("{subject}/d.csv", "data")  # in the project: no named root
     path = out.parent / "folders.parquet"
     path.write_bytes(read_bundle(out).sections["history"]["_run_path_folder.parquet"])
     assert duckdb.connect().execute("SELECT count(*) FROM read_parquet(?)", [path.as_posix()]).fetchone() == (0,)
@@ -282,7 +282,7 @@ def test_a_folder_given_inside_the_new_project_needs_no_root(project, tmp_path):
     copy = tmp_path / "copy"
     import_project(out, copy, providers=[RootedSection()], path_roots={"study": str(copy / "data")})
     pis = bundle._toml_loads((copy / "src/gait/scistack_entities.toml").read_text())["path_inputs"]
-    assert pis["A"] == "data/{subject}/a.csv"
+    assert (pis["A"]["template"], pis["A"]["root_folder"]) == ("{subject}/a.csv", "data")
     assert "study" not in machine.machine_config().roots
 
 

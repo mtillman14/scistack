@@ -480,9 +480,12 @@ rto = "Y:/"                  # on the Linux box: "/home/mtillman/mnt/rto"
   a mapped root (the longest root wins; case-insensitive for Windows paths).
   Dedup and `remove_path` compare resolved paths, so the `{root}` form and an
   absolute path to the same folder are one entry.
-- **PathInput `root_folder`**: normally absent (data in the project folder),
-  else a root's name, `"{gait_data}"`. The GUI's **Root Folder** box and a
-  bundle import only ever write the name; the folder goes to this file
+- **PathInput `root_folder`**: the file is always `root_folder + template`, and
+  no save moves one into the other (`pathinput.place_template`; in v0.4.90 and
+  v0.4.91 a folder in the project went into the template). Absent:
+  the project folder. `"data"`: a folder in it, counted from the project folder
+  (not the working directory). Elsewhere: a root's name, `"{gait_data}"`. The GUI's **Root Folder** box and a
+  bundle import write only the name of an outside folder; the folder goes to this file
   (`path_input_service.set_data_folder`, `bundle._rewrite_path_inputs`). A full
   path in `root_folder` still works, and becomes a root the first time a folder
   is chosen for it. `PathInput._root_dir()` expands it, the one place file

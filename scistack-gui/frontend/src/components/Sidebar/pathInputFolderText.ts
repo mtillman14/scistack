@@ -3,7 +3,8 @@
 
 /** `get_path_input_folder`'s answer. */
 export interface DataFolder {
-  /** As declared: a root ("{lab}"), a full path, or null = the project folder. */
+  /** As declared: a root ("{lab}"), a full path, a folder in the
+   *  project ("data"), or null = the project folder. */
   written: string | null
   root: string | null
   folder: string | null
@@ -29,6 +30,7 @@ export function boxText(f: DataFolder): string {
 /** The grey line under the box: its name, when it has one. */
 export function rootLine(f: DataFolder): string | null {
   if (f.written === null) return null
+  if (f.root === null && f.folder === null) return null // in the project
   if (f.root === null) return 'Written out in full in the project, so it is the same on every computer.'
   return `{${f.root}}, saved for this computer only`
 }

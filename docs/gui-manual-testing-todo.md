@@ -7024,7 +7024,7 @@ None of this was checked in a running GUI when it was written (tests only).
 - [ ] Select one of them. **Root Folder** shows that path in a text box. Type this computer's folder and press Enter: the confirmation lists the others that move too. Save. The notice is gone after a reload, `scistack_entities.toml` says `root_folder = "{...}"`, and `~/.scistack/machine.toml` has the folder.
 - [ ] Repeat with **Only this one** ticked: the others keep their folder.
 - [ ] Without running anything, the loader's step view looks in the new folder (no "can't be read").
-- [ ] A PathInput with data in the project folder: the **Root Folder** box is empty, no notice. Type a folder inside the project: the template gains the sub-folder and no root is made.
+- [ ] A PathInput with data in the project folder: the **Root Folder** box is empty, no notice. Type `data`, then its full path: the box and the node's `root:` line both say `data`, the template does not change, and `machine.toml` gets nothing.
 - [ ] A PathInput with `key_regex` task=6MWT, folder away, **Show everything**: ROM reads "not loaded by this step: … only covers task=6MWT".
 - [ ] Run a loader: The Diff's input row says "read from <folder>". Not for data in the project folder.
 - [ ] Ctrl Z after choosing a folder for a PathInput that already had a root: the folder stays (it is the computer's setting) and the edit before it is undone.

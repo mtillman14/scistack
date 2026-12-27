@@ -101,4 +101,18 @@ def test_choosing_a_folder_moves_the_path_inputs_sharing_it(page, opened):  # no
     confirm.get_by_role("button", name="Save").click()
     confirm.wait_for(state="detached")
     assert box.input_value() == "" and "root_folder" not in entities.read_text()
+
+    # A folder in the project stays in the box, however it is typed, and the
+    # template is left alone (2026-12-26: it became "data/data/{subject}/a.csv").
+    inside = entities.parent / "data"
+    inside.mkdir()
+    node = g.canvas_node(page, "pathInputNode", "RAW_A")
+    for typed in ("data", str(inside)):
+        box.fill(typed)
+        box.press("Enter")
+        page.wait_for_function("document.querySelector('[data-testid=path-input-folder]').value === 'data'")
+        node.get_by_text("root: data", exact=True).wait_for()
+        assert node.get_by_text("{subject}/a.csv", exact=True).is_visible()
+    g.screenshot(page, srv, "data_folder_in_project")
+    assert "data/{subject}" not in entities.read_text()
     assert page.smoke_errors == [], page.smoke_errors

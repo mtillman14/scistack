@@ -980,7 +980,9 @@ def _placed_arms(declared: "dict[str, list[dict]]", project: dict) -> "tuple[dic
     exporter wrote out in full gets a name here, so an import never takes the
     exporter's folder for this machine's. THE rule import and preview share."""
     from scifor.pathinput import place_template
-    from scifor.project.machine import machine_config, new_root_name, path_below, root_for, root_name
+    from scifor.project.machine import (
+        is_relative, machine_config, new_root_name, path_below, root_for, root_name,
+    )
 
     placed: dict = {}
     roots: dict[str, dict] = {}
@@ -989,6 +991,9 @@ def _placed_arms(declared: "dict[str, list[dict]]", project: dict) -> "tuple[dic
         placed[name] = []
         for arm in arms:
             template, folder = place_template(arm["template"], arm["root_folder"], project.get("root"))
+            if folder is not None and is_relative(folder):  # in the project: travels with it
+                placed[name].append({**arm, "template": template, "root_folder": folder})
+                continue
             root = root_name(folder or "")
             was = None
             if folder is not None and root is None:
@@ -1017,7 +1022,7 @@ def _rewrite_path_inputs(
     (:func:`_placed_arms`). *path_roots* (``{root name: folder}``, the
     recipient's copy of the raw data, which is never touched) goes to this
     machine's ``machine.toml``, not into the project; a folder inside the new
-    project needs no root and starts the template instead. A root still without
+    project needs no root and is written from it (``data``). A root still without
     a folder is reported, as is a folder given for an unknown name. PathInputs
     declared in Python source cannot be rewritten here."""
     from scifor.pathinput import place_template

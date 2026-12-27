@@ -249,7 +249,7 @@ Resolves the path of an existing file from the current combination, and `fn` rec
 |---|---|---|
 | `path_template` | required | Path with `{key}` placeholders, e.g. `"{subject}/{session}_emg.csv"`. A key may appear more than once. |
 | `name` | required | The PathInput's identity: the only part that reaches record and run ids. Must be non-empty, with no leading or trailing spaces. Moving the files or changing any other argument re-runs nothing. |
-| `root_folder` | `None` | Folder a relative template resolves against. `None`: the `for_each(project_root=)` folder, else the project root (`set_project_root`), else the current directory. |
+| `root_folder` | `None` | Folder put before the template. A relative one (`data`) is counted from the project folder. `None`: the `for_each(project_root=)` folder, else the project root (`set_project_root`), else the current directory. |
 | `aliases` | `None` | `{key: {canonical: [spelling, ...]}}`: several on-disk spellings of one schema-key value. See below. |
 | `key_regex` | `None` | `{key: pattern}`: a regex fragment (no capturing group) that a placeholder must match while discovering files. See below. |
 | `regex` | `False` | Treat the resolved **last** path segment as a regular expression matched against the file names in its folder. Exactly one file must match. |

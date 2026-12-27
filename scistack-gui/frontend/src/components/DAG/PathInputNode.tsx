@@ -22,6 +22,8 @@ export interface PathInputNodeData {
   label: string
   template: string
   root_folder: string | null
+  /** The root folder as the node says it: the real folder, not its `{name}`. */
+  root_shown?: string | null
   aliases?: PathInputAliases
   key_regex?: PathInputKeyRegex
   alternate_templates: PathInputAlternate[]
@@ -58,7 +60,7 @@ export default function PathInputNode({ data }: Props) {
       )}
 
       {data.root_folder && (
-        <div style={styles.rootFolder}>root: {data.root_folder}</div>
+        <div style={styles.rootFolder}>root: {data.root_shown ?? data.root_folder}</div>
       )}
 
       {data.alternate_templates?.length > 0 && (

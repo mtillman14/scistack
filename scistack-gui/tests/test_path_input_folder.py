@@ -2,7 +2,7 @@
 
 The promises: the project's files hold a root's NAME, the folder is in this
 computer's machine.toml only; PathInputs sharing a folder move together; and
-data in the project folder needs no root, notice or question at all.
+data in the project folder needs no named root, notice or question at all.
 """
 
 import pytest
@@ -107,15 +107,54 @@ def test_only_this_one_leaves_the_others(declare, tmp_path_factory):
     assert _roots()[_declared("A")[1].strip("{}")] == str(second)
 
 
-def test_a_folder_inside_the_project_goes_into_the_template(declare, tmp_path):
+def test_a_folder_in_the_project_is_kept_as_the_root_folder(declare, tmp_path):
+    """2026-12-26: it went into the template instead, so the box came back
+    empty and giving the folder again made ``data/data/{subject}``."""
     (tmp_path / "data" / "raw").mkdir(parents=True)
     declare(_row("A", "{subject}/a.csv", "{lab}"))
 
-    assert set_data_folder("A", str(tmp_path / "data" / "raw"))["ok"]
-
-    assert _declared("A") == ("data/raw/{subject}/a.csv", None)
-    assert data_folder("A")["written"] is None
+    for typed in ("data/raw", str(tmp_path / "data" / "raw"), str(tmp_path / "data" / "raw"), "data\\raw\\"):
+        assert set_data_folder("A", typed)["ok"]
+        assert _declared("A") == ("{subject}/a.csv", "data/raw")
+    assert data_folder("A") == {
+        "written": "data/raw", "root": None, "folder": None, "missing": None, "shared_with": [],
+        "editable": True,
+    }
+    assert startup.check_path_input_folders() is None
     assert _roots() == {}
+
+
+def test_path_inputs_sharing_a_folder_in_the_project_move_together(declare, tmp_path):
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data2").mkdir()
+    declare(_row("A", "{subject}/a.csv", "data") + _row("B", "b.csv", str(tmp_path / "data")) + _row("C", "c.csv"))
+    assert data_folder("A")["shared_with"] == ["B"]
+    assert set_data_folder("A", "data2")["moved"] == ["A", "B"]
+    assert _declared("B") == ("b.csv", "data2") and _declared("C") == ("c.csv", None)
+
+
+def test_a_relative_folder_outside_the_project_gets_a_root(declare, tmp_path):
+    outside = tmp_path.parent / f"{tmp_path.name}_out"
+    outside.mkdir()
+    declare(_row("A", "a.csv"))
+    assert set_data_folder("A", f"../{outside.name}")["ok"]
+    assert list(_roots().values()) == [str(outside)]
+
+
+def test_a_refused_folder_says_why_in_the_log(declare, caplog):
+    declare(_row("A", "a.csv"))
+    with caplog.at_level("WARNING"):
+        assert not set_data_folder("A", "nowhere")["ok"]
+    assert "'nowhere' refused" in caplog.text and "no such folder" in caplog.text
+
+
+def test_the_node_shows_the_real_folder(declare, tmp_path_factory):
+    from scistack_gui.domain.graph_builder import build_path_input_nodes
+
+    machine.set_root("lab", str(tmp_path_factory.mktemp("lab")))
+    rows = {n: {"template": "a.csv", "root_folder": r} for n, r in (("A", "{lab}"), ("B", "data"), ("C", None))}
+    shown = {n["data"]["label"]: n["data"]["root_shown"] for n in build_path_input_nodes(rows)}
+    assert shown == {"A": _roots()["lab"], "B": "data", "C": None}
 
 
 def test_back_to_the_project_folder(declare):
@@ -167,7 +206,7 @@ def test_data_in_the_project_folder_needs_nothing(declare, tmp_path):
         "written": None, "root": None, "folder": None, "missing": None, "shared_with": [],
         "editable": True,
     }
-    assert data_folder("B")["written"] is None
+    assert data_folder("B")["written"] == "data"
     assert _roots() == {}
 
 

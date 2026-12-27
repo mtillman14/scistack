@@ -1,8 +1,9 @@
 /**
  * "Root Folder": one text box saying where a PathInput's files are on THIS
- * computer; empty is the project folder. What is typed is saved for this
- * computer only (~/.scistack/machine.toml) while the project keeps just the
- * folder's name: `path_input_service.set_data_folder` decides all of that.
+ * computer; empty is the project folder. The path is this + the template, which
+ * a save never touches. A folder in the project may be typed from it ("data").
+ * One outside is saved for this computer only (~/.scistack/machine.toml) while
+ * the project keeps just its name: `path_input_service.set_data_folder` decides all of that.
  * PathInputs in the same folder move with it unless "Only this one" is
  * ticked; they are listed before anything is saved.
  *

@@ -12,7 +12,7 @@ from typing import Any
 
 from scistacklog import Log
 
-from .project.machine import expand_roots, path_below, root_name, unresolvable_here
+from .project.machine import expand_roots, is_relative, path_below, root_name, unresolvable_here
 from .project.root import project_root
 
 #: ``{directory: (mtime_ns, sorted entries)}`` — directory listings shared by
@@ -219,10 +219,11 @@ def split_template_location(template: str) -> "tuple[str, str]":
 def place_template(
     template: str, root_folder: "str | None", project: "Path | str | None"
 ) -> "tuple[str, str | None]":
-    """``(template, folder)`` with the location in one place: *folder* is where
-    the files are, or None when that is inside *project*, whose sub-folder then
-    starts the template (``data/{subject}.csv``). An absolute template gives up
-    its leading folders; a ``{name}/...`` root is kept as it is.
+    """``(template, folder)``: *folder* is where the files are, None for the
+    project folder. The full path is always ``folder + template``: a root folder
+    never moves into the template. A folder inside *project* is written from it
+    (``data``); a ``{name}/...`` root is kept as it is. Only an absolute
+    template, which has no separate root, is split into the two.
 
     A comparison of text, so an exporter's folders can be placed on another
     system."""
@@ -232,10 +233,11 @@ def place_template(
         return template, None
     if root_name(folder) is not None or project is None:
         return rest, folder
+    if is_relative(folder):
+        parts = [p for p in folder.replace("\\", "/").split("/") if p not in ("", ".")]
+        return rest, "/".join(parts) or None
     inside = path_below(folder, project)
-    if inside is None:
-        return rest, folder
-    return (f"{inside}/{rest}" if inside else rest), None
+    return rest, (folder if inside is None else inside or None)
 
 
 def _expects_file(segment: str) -> bool:
@@ -759,7 +761,8 @@ class PathInput:
         file lookup goes through here. A value that cannot name anything here
         (an unmapped root, another system's absolute path) is returned as
         written: the lookup then finds nothing, as for any missing folder,
-        and one WARN says why.
+        and one WARN says why. A relative one (``data``) is in the project
+        folder.
         """
         if self.root_folder is None:
             return None
@@ -777,6 +780,8 @@ class PathInput:
                 "PathInput %r: root_folder %r -> %r", self.name, raw, expanded,
                 layer="scifor",
             )
+        if is_relative(expanded):
+            return Path(os.path.normpath(self._base_root() / expanded.replace("\\", "/")))
         return Path(expanded)
 
     def data_folder(self) -> "str | None":

@@ -11,6 +11,12 @@ test('data in the project folder is an empty box and names no root', () => {
   assert.equal(rootLine(base), null)
 })
 
+test('a folder in the project stays in the box as it is saved', () => {
+  const f = { ...base, written: 'data' }
+  assert.equal(boxText(f), 'data')
+  assert.equal(rootLine(f), null)
+})
+
 test('a root shows its real folder, with the name underneath', () => {
   const f = { ...base, written: '{lab}', root: 'lab', folder: '/Volumes/lab' }
   assert.equal(boxText(f), '/Volumes/lab')

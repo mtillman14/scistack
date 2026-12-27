@@ -116,19 +116,19 @@ class PathRedaction:
 
     def place(self, name: str, template: str, root_folder: "str | None" = None) -> "tuple[str, str | None]":
         """``(template, root_folder)`` without the location, noting every folder
-        removed. Data inside the project keeps its sub-folder in the template.
+        removed. Data inside the project keeps its folder, written from the project.
         Data elsewhere is a root's NAME, ``{gait_data}``: the exporter's own
         when it is one, else a new one per folder, so the recipient is asked
         for each folder once and never mistakes it for the project folder."""
         from scifor.pathinput import place_template
         from scifor.project.machine import (
-            expand_roots, machine_config, new_root_name, path_below, root_name,
+            expand_roots, is_relative, machine_config, new_root_name, path_below, root_name,
         )
 
         label = f"PathInput {name}"
         rest, folder = place_template(template, root_folder, self._project_root)
-        if folder is None:
-            return rest, None
+        if folder is None or is_relative(folder):
+            return rest, folder
         real = expand_roots(folder)
         bare = root_name(folder)
         if bare is None or real != folder:

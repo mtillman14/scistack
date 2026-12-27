@@ -209,6 +209,13 @@ def _is_absolute(raw: str) -> bool:
     return raw.startswith("/") or _is_windows_absolute(raw)
 
 
+def is_relative(raw: str) -> bool:
+    """Whether *raw* (``data/raw``) is counted from the project folder: neither
+    a full path of any system nor behind a root. It is then the same on every
+    computer, so it needs no name and hides nothing."""
+    return root_name(raw) is None and not _is_absolute(raw)
+
+
 def root_name(raw: str) -> str | None:
     """The ``name`` of a ``{name}/...`` value, else None."""
     match = _ROOT_RE.match(raw)
