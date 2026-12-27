@@ -215,6 +215,13 @@ def node(page, kind: str, label: str):
     return page.locator(f'[data-testid="node-{kind}"][data-label="{label}"]').first
 
 
+def select_node(node_loc) -> None:
+    """Select a node, whatever the zoom. On a slow computer the canvas can be
+    zoomed far out, and a click at a pixel offset opened the status popover
+    instead of the settings (2026-12-26)."""
+    node_loc.dispatch_event("click")
+
+
 def wait_for_frame(page, kind: str, timeout_s: float = STEP_TIMEOUT_MS / 1000) -> dict | None:
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:

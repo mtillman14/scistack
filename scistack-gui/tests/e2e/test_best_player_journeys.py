@@ -251,7 +251,7 @@ def test_j1_build_from_nothing(page, tmp_path_factory):  # noqa: F811
         # season_average runs once per player. The panel shows an unset level
         # as "Automatic" with every key ticked; unticking game hands each
         # player's games to the function together.
-        fn_avg.click(position={"x": 4, "y": 4})
+        g.select_node(fn_avg)
         page.locator("label").filter(has_text="game").locator("input[type=checkbox]").first.click()
         t0 = time.monotonic()
         while True:  # the panel shows the tick at once; wait until it is stored
@@ -278,7 +278,7 @@ def test_j1_build_from_nothing(page, tmp_path_factory):  # noqa: F811
         g.checkpoint(page, srv, "C3", c3)
 
         # 5. Plot Studio on SeasonAvg: a bar per player, saved.
-        var_avg.click(position={"x": 4, "y": 4})
+        g.select_node(var_avg)
         g.open_plot_studio(page, srv, "SeasonAvg")
         # g.click: CI (2026-12-09) found the button covered by "<div> from <div>
         # subtree" for 60 s; on a cover this names its testid/class chain and
