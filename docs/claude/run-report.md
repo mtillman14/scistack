@@ -180,6 +180,14 @@ meaning, parts); the GUI only shows them. The first that fits wins:
   the very same call, else of the same inputs, else the newest with the same
   settings (this step's and earlier steps' Parameters, `branch_params_batch`),
   else the newest. Code is this function's own. One SQL query.
+* **What it replaced** (2026-12-26). The result compared with is not always the
+  one that was in use: a step that read `emgPath_6MWT`, then `emgPath_STS`, then
+  `emgPath_6MWT` again is "reran, values same" (as the first load) while the data
+  in use changed. `query.in_use_before` finds the newest save of the same variant
+  before the run; when another call made it, the row adds "replaced the result in
+  use, which had other values (emgFilePath: emgPath_STS → emgPath_6MWT)". The tile
+  does not change. Logged as `[run_outcomes] … the result in use before the run
+  was not the one compared with`.
 * **Before and now** (`provenance/value_changes.py`, 2026-12-26). `earlier_results`
   pairs each new record with the one it is compared with; one query per variable
   finds the columns that differ. The row says `Distance_6MWT → hr_at_end:

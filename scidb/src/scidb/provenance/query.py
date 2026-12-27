@@ -781,6 +781,8 @@ class InputChange:
 def input_changes(duck, pairs: "list[tuple[str, str]]") -> "dict[tuple[str, str], list[InputChange]]":
     """What differs between the inputs of two calls, per ``(call, earlier
     call)``: ``cutoff: 20 → 30``, or the records an argument now reads."""
+    from scidb.provenance.graph import parse_path_input_spec
+
     ids = list(dict.fromkeys(i for pair in pairs for i in pair))
     edges = invocation_edges_batch(duck, ids)
     options = invocation_run_options_batch(duck, ids)
@@ -813,7 +815,9 @@ def input_changes(duck, pairs: "list[tuple[str, str]]") -> "dict[tuple[str, str]
             a, b = now.get(part) or {}, was.get(part) or {}
             for p in sorted({*a, *b} - set(said)):
                 if a.get(p) != b.get(p):
-                    said[p] = f"{p}: {words}"
+                    names = [(parse_path_input_spec(x.get(p)) or {}).get("name") for x in (b, a)]
+                    named = part == "path_inputs" and all(names) and names[0] != names[1]
+                    said[p] = f"{p}: {names[0]} → {names[1]}" if named else f"{p}: {words}"
         labels = [options.get(i, "") for i in (new, old)]
         if labels[0] != labels[1]:
             now_only, old_only = distinguishing_run_options(labels)
@@ -5234,6 +5238,56 @@ def replaced_by_another_site(duck, variable_name: str, site_of: "dict[str, str]"
     out: dict = {}
     for ((sid, _variant), _site), rids in lost.items():
         out.setdefault(sid, []).append(max(rids, key=lambda r: (str(saved.get(r) or ""), r)))
+    return out
+
+
+def in_use_before(duck, record_ids, before: str) -> "dict[str, dict]":
+    """The result each of *record_ids* took over from: ``{record_id:
+    {record_id, invocation_id, same_values, same_code}}``, the newest save
+    before *before* of the same variant (``scidb_current_record()``'s key) at
+    the same location. Absent where nothing was there.
+
+    :func:`earlier_results` answers another question: which earlier result is
+    the best COMPARISON. That one may have been replaced long before the run,
+    by the same step reading another file (2026-12-26). *before*: on
+    ``_record_save.timestamp``'s clock."""
+    ids = set(record_ids)
+    if not ids:
+        return {}
+    types = [t for (t,) in _chunked_in(
+        duck, "SELECT DISTINCT type FROM _record WHERE record_id IN ({ph})", sorted(ids))]
+    col = {c: i for i, c in enumerate(_VERDICT_COLUMNS)}
+    groups: dict[tuple, list] = {}
+    for row in _current_record_rows(duck, list(dict.fromkeys(types))):
+        groups.setdefault(tuple(row[col[c]] for c in ("type", "schema_id", "variant_key")), []).append(
+            (row[col["record_id"]], row[col["invocation_id"]])
+        )
+    groups = {k: rows for k, rows in groups.items() if any(r in ids for r, _i in rows)}
+    about = {
+        rid: (saved, content) for rid, saved, content in duck.fetchall(
+            "SELECT r.record_id, max(rs.timestamp) FILTER (WHERE rs.timestamp < ?), any_value(r.content_hash) "
+            "FROM _record r JOIN _record_save rs ON rs.record_id = r.record_id "
+            "WHERE r.record_id IN (SELECT unnest(?::VARCHAR[])) GROUP BY r.record_id",
+            [before, [r for rows in groups.values() for r, _i in rows]],
+        )
+    }
+    code = dict(_chunked_in(
+        duck, "SELECT invocation_id, function_hash FROM _invocation WHERE invocation_id IN ({ph})",
+        sorted({i for rows in groups.values() for _r, i in rows if i}),
+    ))
+    out: dict[str, dict] = {}
+    for rows in groups.values():
+        there = [(str(about[r][0]), r, i) for r, i in rows if r in about and about[r][0] is not None]
+        if not there:
+            continue
+        _at, was, was_inv = max(there)
+        for rid, inv in rows:
+            if rid in ids and rid in about:
+                out[rid] = {
+                    "record_id": was, "invocation_id": was_inv,
+                    "same_values": about[rid][1] == about[was][1],
+                    "same_code": code.get(inv) == code.get(was_inv),
+                }
     return out
 
 

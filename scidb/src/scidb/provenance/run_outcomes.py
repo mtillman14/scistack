@@ -347,7 +347,7 @@ def _saved(db, summary, graph, level: list[str], not_saved: dict, only: "tuple |
     """``(place, entry)`` per call that computed a value. A call that read
     files covers every file, so it is one entry per place. *only*: one place,
     its values compared whatever the run's size."""
-    from scidb.provenance.query import earlier_results, input_changes
+    from scidb.provenance.query import earlier_results, in_use_before, input_changes
     from scidb.provenance.run_coverage import place_of
     from scidb.provenance.run_summary import run_local_start
 
@@ -371,10 +371,16 @@ def _saved(db, summary, graph, level: list[str], not_saved: dict, only: "tuple |
         db._duck, summary.function_name,
         [(inv, rid) for (inv, _p), outs in calls.items() for _t, rid in outs], start.isoformat(), level,
     )
+    replaced = _replaced(
+        summary, earlier,
+        {} if start is None else in_use_before(
+            db._duck, {new for found in earlier.values() for f in found for _was, new in f["pairs"]}, start.isoformat()
+        ),
+    )
     changes = input_changes(db._duck, [
         (inv, was["invocation_id"]) for (inv, _p), found in earlier.items() for was in found
         if not (was["same_inputs"] and was["same_options"])
-    ])
+    ] + [(inv, was["invocation_id"]) for (inv, _p), was in replaced.items()])
     pictures = None
     if start is not None and function_role(summary.function_name) == "plot":
         from scidb.run.pictures import pictures_changed
@@ -396,10 +402,47 @@ def _saved(db, summary, graph, level: list[str], not_saved: dict, only: "tuple |
         else:
             n_saved = max(Counter(t for t, _rid in outs).values())
             entry = _compared(inv, types, earlier.get((inv, place), []), changes, compared, pictures, at, only is not None)
+            if (inv, place) in replaced:
+                entry = _with_replaced(entry, inv, replaced[(inv, place)], changes, compared)
             yield place, replace(entry, saved=n_saved)
     for place, n in dropped.items():
         for _ in range(n):
             yield place, Entry(ERROR, "user_value", texts[place])
+
+
+def _replaced(summary: "RunSummary", earlier: dict, in_use: "dict[str, dict]") -> "dict[tuple, dict]":
+    """``{(call, place): what the run replaced there}``, only where that is not
+    the earlier result the tile compares with: the step has since saved over
+    that one from other inputs or code, and this run put it back in use."""
+    out: dict[tuple, dict] = {}
+    for key, found in earlier.items():
+        others = [
+            in_use[new] for f in found for _was, new in f["pairs"]
+            if new in in_use and in_use[new]["invocation_id"] not in (None, f["invocation_id"])
+        ]
+        if others:
+            out[key] = {**others[0], "same_values": all(o["same_values"] for o in others)}
+    if out:
+        Log.info(
+            f"[run_outcomes] run={summary.run_id} fn={summary.function_name}: at {len(out)} place(s) the result "
+            f"in use before the run was not the one compared with, "
+            f"{sum(not o['same_values'] for o in out.values())} of them with other values; "
+            f"made by call(s) {sorted({o['invocation_id'] for o in out.values()})[:5]}"
+        )
+    return out
+
+
+def _with_replaced(entry: Entry, inv: str, was: dict, changes: dict, compared: dict) -> Entry:
+    """*entry*, saying also what result it took over from."""
+    differs = [c for c in changes[(inv, was["invocation_id"])] if c.param or was["same_code"]]
+    why = _input_texts(differs, compared)[0] if differs else []
+    if not was["same_code"]:
+        why.append("an earlier version of this function")
+    text = (
+        f"replaced the result in use, which had {'the same' if was['same_values'] else 'other'} values "
+        f"({'; '.join(why)})"
+    )
+    return replace(entry, text=f"{entry.text}; {text}" if entry.text else text)
 
 
 #: A run comparing more results than this shows before and now only for the

@@ -188,6 +188,47 @@ def test_a_step_that_reads_files(db, tmp_path):
     assert cells["subject=2|trial=1"]["state"] == ro.MATCHES
 
 
+def test_putting_an_earlier_file_back_says_what_it_replaced(db, tmp_path):
+    """2026-12-26: 6MWT trials held another file's data. Loading the right one
+    again read "values same" (as the first load) and said nothing of the data
+    it took over from."""
+    for name, value in (("right", 1), ("wrong", 9)):
+        for t in ("1", "2"):
+            if (name, t) != ("wrong", "2"):
+                (tmp_path / f"{name}_s1_t{t}.txt").write_text(f"{value} {t} 3")
+
+    def load(name):
+        files = PathInput(name + "_s{subject}_t{trial}.txt", name=f"RO_{name}", root_folder=str(tmp_path))
+        _go(ro_load, {"path": files}, (RoRaw,), skip_computed=True, subject=[], trial=[])
+        return _outcomes(db, ro_load)
+
+    load("right")
+    counts, cells, _ = load("wrong")
+    assert cells["subject=1|trial=1"]["text"] == "path: RO_right → RO_wrong", "compared with what it replaced: said once"
+    counts, cells, _ = load("right")
+    assert counts == {SAME: 1, SKIPPED: 1}
+    assert cells["subject=1|trial=1"]["text"] == (
+        "replaced the result in use, which had other values (path: RO_wrong → RO_right)"
+    )
+    assert cells["subject=1|trial=2"]["text"] == "", "never replaced, so skipped"
+
+
+def test_putting_earlier_code_back_says_what_it_replaced(db):
+    _seed()
+    _go(_scaled(1), {"signal": RoRaw, "cutoff": 20})
+
+    def ro_scaled(signal, cutoff):
+        return signal + cutoff
+
+    _go(ro_scaled, {"signal": RoRaw, "cutoff": 20})
+    _go(_scaled(1), {"signal": RoRaw, "cutoff": 20})
+    counts, cells, _ = _outcomes(db, _scaled(1))
+    assert counts == {SAME: 4}
+    assert cells["subject=1|trial=1"]["text"] == (
+        "replaced the result in use, which had other values (an earlier version of this function)"
+    )
+
+
 def test_a_step_that_runs_once_over_everything(db):
     _seed()
 
