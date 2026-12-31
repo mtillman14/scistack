@@ -370,7 +370,7 @@ def test_two_variables_over_the_whole_dataset_make_one_file(page, server, mine):
     assert reply["figure"]["path"] == "plots/force_and_knee/GripForce_KneeAngle.png"
 
     # A second Run is up to date; the node says so and nothing new is written.
-    page.get_by_role("button", name="Close").first.click()
+    page.get_by_role("button", name="Close", exact=True).first.click()
     before = (server["project"] / "plots/force_and_knee/GripForce_KneeAngle.png").stat().st_mtime_ns
     assert run(page, server, "plot_force_and_knee")["success"] is True
     assert (server["project"] / "plots/force_and_knee/GripForce_KneeAngle.png").stat().st_mtime_ns == before

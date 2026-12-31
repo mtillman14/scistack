@@ -55,6 +55,7 @@ def opened(tmp_path):
 def test_choosing_a_folder_moves_the_path_inputs_sharing_it(page, opened):  # noqa: F811
     srv, entities, machine, data = opened
     g.open_canvas(page, srv, min_nodes=0)
+    g.new_pipeline(page, "main study")
     g.place_from_palette(page, srv, "pathInput", "RAW_A", 0.4, 0.4)
     g.canvas_node(page, "pathInputNode", "RAW_A").click(position={"x": 6, "y": 6})
 
