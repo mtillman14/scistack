@@ -6,7 +6,8 @@ node the user clicks. A target's ``constants`` are keyed by the function
 ARGUMENT. For a Parameter declared ``gaitrite_config`` feeding
 ``gaitRiteConfig`` (the real B1 shape), every reader below used to compare
 the two directly and silently match nothing: a staged value never ran, an
-unchecked value ran anyway.
+unchecked value ran anyway. The unticked value's own test is in
+``test_parameter_values_per_tab.py``, with the owner of a tab's values.
 """
 
 from scistack_gui.domain.edge_resolver import (
@@ -14,9 +15,6 @@ from scistack_gui.domain.edge_resolver import (
     declared_by_argument,
     parameter_binding,
     variable_binding,
-)
-from scistack_gui.domain.variant_resolver import (
-    filter_hidden_constant_value_targets,
 )
 from scistack_gui.services import execution_service
 
@@ -47,11 +45,6 @@ class TestTheTranslation:
     def test_by_argument_rekeys_only_this_targets_constants(self):
         named = {DECLARED: {"7"}, "unrelated": {"1"}}
         assert by_argument(named, _target()) == {ARG: {"7"}}
-
-
-def test_an_unchecked_value_drops_the_target():
-    assert filter_hidden_constant_value_targets([_target(5)], {DECLARED: {"5"}}) == []
-    assert len(filter_hidden_constant_value_targets([_target(6)], {DECLARED: {"5"}})) == 1
 
 
 def test_history_targets_bind_the_recorded_parameter(monkeypatch):

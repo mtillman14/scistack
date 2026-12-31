@@ -283,7 +283,7 @@ class TestAttachToNeverRunTargets:
             bindings={"signal": variable_binding(["OtherRaw"])},
             output_types=["OtherOut", "OtherRaw"],
         )
-        targets = _edge_targets(resolved, {})
+        targets = _edge_targets(resolved, {}, {})
         assert targets[0]["bindings"] is targets[1]["bindings"]  # the alias
 
         from scistack_gui.domain import column_selection as cs

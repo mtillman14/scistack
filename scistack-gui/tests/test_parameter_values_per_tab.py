@@ -163,6 +163,22 @@ def test_each_tab_reads_its_own_sheet(tabs, populated_db):
         assert _state(tabs.client, tab, "pandas.read_excel") == "green"
 
 
+def test_the_tabs_value_reaches_an_argument_named_differently(tabs):
+    """``gaitrite_config`` feeding ``gaitRiteConfig`` (cleanup-audit F20): what a
+    tab chose is kept under the Parameter's name, a run's under the argument's."""
+    client, name = tabs.client, "my_sheets"
+    type("CSheet", (BaseVariable,), {})
+    r = client.post("/api/parameters", json={"name": name, "values": ["ROM", "MMT"]})
+    assert r.status_code == 200 and r.json()["ok"], r.text
+    _read_excel_step(client, "fn_c", name, "CSheet", tabs.a)
+    r = client.put(f"/api/parameters/{name}", json={
+        "name": name, "action": "untick", "values": ["ROM"], "pipeline_id": tabs.a})
+    assert r.status_code == 200 and r.json()["ok"], r.text
+    with within_tab(tabs.a):
+        targets = derive_target_for_node(get_db(), _step_writing(client, tabs.a, "CSheet"))
+    assert [t["constants"]["sheet_name"] for t in targets] == ["MMT"]
+
+
 def test_two_values_in_one_tab_run_both_there_only(tabs, populated_db):
     tabs.edit(tabs.b, "add", "MMT")
     assert "note" not in tabs.edit(tabs.b, "add", "GRIP"), "this tab chose, so a second value joins"
