@@ -33,14 +33,15 @@ import {
   lanesThrough, pathTo, removeNode, savePlan, valuesFor, valuesOf,
   type KeyGraph, type StoredOrder,
 } from './keyChainGraph'
+import RoleExample, { RoleExampleLegend, type RoleExampleData } from './RoleExample'
 import type { ChangeResult } from './schemaKeysResult'
 
 const NODE_W = 120
 const NODE_H = 38
 
 export type KeyRole = 'crossed' | 'planning' | 'ragged'
-/** scidb's words for the shared-values checkbox, and for leaving it unticked. */
-export interface RaggedWords { shared: string; own: string }
+/** One of the two project-wide readings of ragged keys, in scidb's words. */
+export interface RaggedChoice { shared: boolean; label: string; text: string }
 const ROLE_ORDER: KeyRole[] = ['crossed', 'planning', 'ragged']
 const ROLE_LABEL: Record<KeyRole, string> = { crossed: 'Crossed', planning: 'Planning', ragged: 'Ragged' }
 
@@ -118,12 +119,13 @@ interface Props {
   meanings: Record<string, string>
   /** Project-wide: a ragged value found in any variable is expected in all. */
   raggedShared: boolean
-  raggedWords: RaggedWords
+  raggedChoices: RaggedChoice[]
+  example: RoleExampleData
   /** Something was written: the owner reads the schema again. */
   onSaved: (saved: DrawingSaved) => void
 }
 
-function Canvas({ orders, branches, laneKey, usedKeys, roles: storedRoles, meanings, raggedShared: storedShared, raggedWords, onSaved }: Props) {
+function Canvas({ orders, branches, laneKey, usedKeys, roles: storedRoles, meanings, raggedShared: storedShared, raggedChoices, example, onSaved }: Props) {
   const defaultKeys = useMemo(() => orders.find(o => o.name === 'default')?.keys ?? [], [orders])
   const [nodes, setNodes, onNodesChange] = useNodesState<CanvasNode>([])
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([])
@@ -357,6 +359,7 @@ function Canvas({ orders, branches, laneKey, usedKeys, roles: storedRoles, meani
   })
   const flattens = keysChanged && branches.length > 1 && drawsLanes(graph, labelName)
 
+  const raggedNames = drawnKeys.filter(k => roleOf(k) === 'ragged').map(k => nameOf[k])
   const laneRow = lane ? (
     <label style={{ ...styles.row, marginTop: 0 }}>
       <span>This lane is for {labelName} =</span>
@@ -458,32 +461,24 @@ function Canvas({ orders, branches, laneKey, usedKeys, roles: storedRoles, meani
             </button>
             {isUsed(selectedKey) && <span style={styles.note}>🔒 Records name this key: it can be moved, not renamed or removed.</span>}
           </div>
-          <div style={styles.note}>Which values of {nameOf[selectedKey] || 'this key'} are expected (only the missing-data counts read this):</div>
-          {ROLE_ORDER.map(role => (
-            <label key={role} style={{ ...styles.row, marginTop: 0, cursor: 'pointer' }}>
-              <input
-                type="radio"
-                name="schema-canvas-role"
-                checked={roleOf(selectedKey) === role}
-                onChange={() => setRoles(r => ({ ...r, [selectedKey]: role }))}
-              />
-              <span><b>{ROLE_LABEL[role]}</b>: {meanings[role] ?? ''}</span>
-            </label>
-          ))}
-          {roleOf(selectedKey) === 'ragged' && (
-            <div style={{ marginLeft: 22 }}>
-              <label style={{ ...styles.row, marginTop: 0, cursor: 'pointer' }}>
-                <input
-                  type="checkbox"
-                  data-testid="ragged-shared"
-                  checked={raggedShared}
-                  onChange={e => setRaggedShared(e.target.checked)}
-                />
-                <span>{raggedWords.shared} (all ragged keys)</span>
+          <div style={styles.note}>Which values of {nameOf[selectedKey] || 'this key'} are expected. Only the missing-data counts read this: runs, plots and statistics never do.</div>
+          <div style={styles.roles}>
+            {ROLE_ORDER.map(role => (
+              <label key={role} style={{ ...styles.role, ...(roleOf(selectedKey) === role ? styles.roleOn : {}) }}>
+                <span>
+                  <input
+                    type="radio"
+                    name="schema-canvas-role"
+                    checked={roleOf(selectedKey) === role}
+                    onChange={() => setRoles(r => ({ ...r, [selectedKey]: role }))}
+                  />
+                  {' '}<b>{ROLE_LABEL[role]}</b>: {meanings[role] ?? ''}
+                </span>
+                <RoleExample example={example} role={role} />
               </label>
-              {!raggedShared && <div style={styles.note}>{raggedWords.own}</div>}
-            </div>
-          )}
+            ))}
+          </div>
+          <div style={styles.note}>The same example data under each role (columns: trials). <RoleExampleLegend /></div>
         </div>
       )}
       {selectedEdge && (
@@ -505,6 +500,24 @@ function Canvas({ orders, branches, laneKey, usedKeys, roles: storedRoles, meani
         <div style={styles.hint}>
           Click a key to see its path from the first key, rename it or say which of its values are expected.
           Drag to a key that is already in another lane to use it again here. Backspace removes what is selected.
+        </div>
+      )}
+
+      {raggedNames.length > 0 && (
+        <div style={styles.strip} data-testid="ragged-choices">
+          <div style={styles.note}>For the whole project, the ragged keys ({raggedNames.join(', ')}):</div>
+          {raggedChoices.map(c => (
+            <label key={String(c.shared)} style={{ ...styles.row, marginTop: 0, cursor: 'pointer', alignItems: 'baseline' }}>
+              <input
+                type="radio"
+                name="schema-canvas-ragged"
+                data-testid={c.shared ? 'ragged-shared' : 'ragged-own'}
+                checked={raggedShared === c.shared}
+                onChange={() => setRaggedShared(c.shared)}
+              />
+              <span><b>{c.label}</b>: {c.text}</span>
+            </label>
+          ))}
         </div>
       )}
 
@@ -558,7 +571,7 @@ const nodeStyle: React.CSSProperties = {
 }
 
 const styles: Record<string, React.CSSProperties> = {
-  body: { display: 'flex', gap: 8, height: 'min(56vh, 520px)' },
+  body: { display: 'flex', gap: 8, height: 'min(36vh, 420px)' },
   canvas: { flex: 1, minWidth: 0, border: '1px solid #2a2a4a', borderRadius: 4, background: '#101024' },
   row: { display: 'flex', alignItems: 'center', gap: 6, marginTop: 6, fontSize: 12, color: '#bbb' },
   hint: { marginTop: 6, fontSize: 11, color: '#888', lineHeight: 1.4 },
@@ -567,6 +580,9 @@ const styles: Record<string, React.CSSProperties> = {
   input: { flex: 1, minWidth: 0, background: '#101024', color: '#ddd', border: '1px solid #3a3a5a', borderRadius: 3, fontSize: 12, padding: '3px 6px' },
   small: { background: '#22223f', border: '1px solid #3a3a5a', borderRadius: 3, color: '#ccc', fontSize: 11, padding: '3px 9px', cursor: 'pointer' },
   strip: { marginTop: 8, padding: '6px 8px', border: '1px solid #2a2a4a', borderRadius: 4, display: 'flex', flexDirection: 'column', gap: 5 },
+  roles: { display: 'flex', flexWrap: 'wrap', gap: 8 },
+  role: { flex: '1 1 200px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 6, padding: '5px 8px', border: '1px solid #2a2a4a', borderRadius: 4, fontSize: 12, color: '#bbb', cursor: 'pointer' },
+  roleOn: { borderColor: '#5b7fd6', background: '#1c2140' },
   path: { fontFamily: 'monospace', fontSize: 13, color: '#e6e9ff' },
   tagNote: { fontSize: 9, color: '#e0b050', marginTop: 1 },
   chains: { marginTop: 8, display: 'flex', flexDirection: 'column', gap: 3 },

@@ -6,7 +6,8 @@
  * | Job                   | VS Code (extension/src/sidePanel.ts) | Browser (App.tsx)            |
  * |-----------------------|--------------------------------------|------------------------------|
  * | session + root graph  | `side_get_state` / `side_state`      | page's db + rootGraphStore   |
- * | open the data view    | `side_reveal_step` → revealStep      | openDataView() directly      |
+ * | show a step           | `side_show_step` → canvas            | showStep() directly          |
+ * | open the data view    | `side_open_data` → canvas            | openDataView() directly      |
  * | Open Pipeline button  | `side_open_pipeline`                 | none: the page is a pipeline |
  * | open a run's report   | `side_open_run_report` → canvas      | openRunReport() directly     |
  * | show a pipeline       | `side_show_pipeline` → canvas        | showPipeline() directly      |
@@ -19,6 +20,7 @@ import { addNotificationHandler, callBackend } from '../api'
 import { openDataView } from '../components/DataView/openDataView'
 import { openRunReport, type RunReportRequest } from '../components/RunReport/openRunReport'
 import { showPipeline, type ShowPipelineRequest } from '../components/Pipelines/showPipeline'
+import { showStep, type ShowStepRequest } from '../components/StepView/showStep'
 import type { GraphPayload } from './pipelineTreeCore'
 import { latestRootGraph, subscribeRootGraph } from './rootGraphStore'
 
@@ -27,18 +29,15 @@ export interface SideState {
   graph: GraphPayload | null
 }
 
-export interface RevealRequest {
-  node_id: string | null
-  variables: string[]
-  states: string[]
-}
-
 export interface SideHost {
   kind: 'vscode' | 'browser'
   getState(): Promise<SideState>
   /** Called with the new state whenever the session or its graph changes. */
   subscribe(fn: (s: SideState) => void): () => void
-  reveal(req: RevealRequest): void
+  /** A step of the open pipeline, in the Step view. */
+  showStep(req: ShowStepRequest): void
+  /** One variable, in the Data view. */
+  openData(variable: string): void
   /** The run report window (the canvas owns it) on one stored run. */
   openRunReport(req: RunReportRequest): void
   /** Put a pipeline on the canvas, opening its tab if it is closed. */
@@ -54,8 +53,11 @@ export const vscodeSideHost: SideHost = {
     addNotificationHandler(msg => {
       if (msg.method === 'side_state') fn(msg.params as SideState)
     }),
-  reveal: req => {
-    void callBackend('side_reveal_step', { ...req }).catch(err => console.warn('[side] reveal failed', err))
+  showStep: req => {
+    void callBackend('side_show_step', { ...req }).catch(err => console.warn('[side] show step failed', err))
+  },
+  openData: variable => {
+    void callBackend('side_open_data', { variables: [variable] }).catch(err => console.warn('[side] open data failed', err))
   },
   openRunReport: req => {
     void callBackend('side_open_run_report', { ...req }).catch(err => console.warn('[side] open run report failed', err))
@@ -78,7 +80,8 @@ export function browserSideHost(label: string): SideHost {
     kind: 'browser',
     getState: () => Promise.resolve(state()),
     subscribe: fn => subscribeRootGraph(() => fn(state())),
-    reveal: req => openDataView({ variables: req.variables.length ? req.variables : null, states: req.states }),
+    showStep,
+    openData: variable => openDataView({ variables: [variable] }),
     openRunReport,
     showPipeline,
     openPipeline: null,

@@ -91,10 +91,9 @@ def notes_of(found: Iterable[MixedSave]) -> list[str]:
     ]
 
 
-def cleanup_of(db: "DatabaseManager", variable: str) -> dict | None:
-    """What the Data view offers to delete, or None when nothing is mixed:
-    everything at the mixed places but each one's newest save."""
-    found = mixed_saves(db, variable)
+def cleanup_of(found: list[MixedSave]) -> dict | None:
+    """What a table offers to delete for the mixed places of one variable, or
+    None when there are none: everything there but each place's newest save."""
     if not found:
         return None
     return {

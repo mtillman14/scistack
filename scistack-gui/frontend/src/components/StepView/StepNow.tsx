@@ -9,13 +9,14 @@
  * state, count and sentence is scidb's (`scidb.provenance.data_view.step_view`).
  */
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { callBackend, isVSCodeMode, revealInOs } from '../../api'
 import type { InputSource } from '../../sidePanel/pipelineTreeCore'
 import type { StandingPart, StepVerdict } from '../DAG/stepVerdict'
 import CellPane, { stepsText, type Selected } from '../DataView/CellPane'
+import Leftovers from '../DataView/Leftovers'
 import LocationTable, { useLocationRows, type LocationRows, type RunBeside } from '../DataView/LocationTable'
-import { judgedColumns, type CellState, type Column, type DataViewReply, type OutcomeCell, type Row } from '../DataView/dataView'
+import { judgedColumns, type Column, type DataViewReply, type OutcomeCell, type Row } from '../DataView/dataView'
 import { styles } from '../DataView/dataViewStyles'
 import { openDataView } from '../DataView/openDataView'
 import { useStepReply } from './useStepReply'
@@ -45,12 +46,14 @@ interface Props {
    *  canvas nor in a submodule on it. */
   sourceOf: ((variable: string) => InputSource) | null
   onGoTo: (source: InputSource) => void
+  /** The states whose rows were asked for (`StepTarget.states`). */
+  states?: string[]
   /** The run The Diff shows: a column here, whose outcomes filter the rows. */
   run: ShownRun | null
 }
 
 /** Mounted once per step (its parent keys it). */
-export default function StepNow({ functionName, nodeId, judgedAs, sourceOf, onGoTo, run }: Props) {
+export default function StepNow({ functionName, nodeId, judgedAs, sourceOf, onGoTo, states, run }: Props) {
   const [selected, setSelected] = useState<Selected | null>(null)
   const [source, setSource] = useState('')
   const [did, setDid] = useState<{ cell: OutcomeCell; row: Row } | null>(null)
@@ -63,8 +66,12 @@ export default function StepNow({ functionName, nodeId, judgedAs, sourceOf, onGo
   const columns = useMemo(() => reply?.columns ?? [], [reply])
   // The sentence is about the step: its counts filter by what it writes.
   const judged = useMemo(() => judgedColumns(columns), [columns])
-  const table = useLocationRows('StepView', reply, judged, undefined, run)
+  const table = useLocationRows('StepView', reply, judged, states, run)
   const runColumn = run?.column
+  // Asked for some rows (a chip): bring them into view, past the run above.
+  const box = useRef<HTMLDivElement>(null)
+  const loaded = reply !== null
+  useEffect(() => { if (states && loaded) box.current?.scrollIntoView({ block: 'start' }) }, [states, loaded])
 
   const openHeader = (col: Column) => {
     if (!sourceOf) return
@@ -74,7 +81,7 @@ export default function StepNow({ functionName, nodeId, judgedAs, sourceOf, onGo
   }
 
   return (
-    <div>
+    <div ref={box}>
       {!sourceOf && (
         <div style={styles.muted} data-testid="step-not-on-canvas">
           This step is not on the open canvas (or is on it more than once), so every use of {functionName} is judged together.
@@ -98,6 +105,7 @@ export default function StepNow({ functionName, nodeId, judgedAs, sourceOf, onGo
           >Show everything ▸</button>
         )}
       </div>
+      <Leftovers columns={judged} onDeleted={() => { setSelected(null); load() }} />
       {reply?.figures?.shared && <div style={styles.warn} data-testid="step-shared-files">⚠ {reply.figures.shared}</div>}
       {error && <div style={styles.error}>{error}</div>}
       {!reply && !error && <div style={styles.muted}>Reading each location…</div>}
@@ -145,13 +153,13 @@ function openFigure(path: string) {
 /** The step's standing, in scidb's words (`StepVerdict.standing`). A part
  *  about some rows is a link that keeps only them; again shows all. */
 export function Standing({ parts, table }: { parts: StandingPart[]; table: LocationRows }) {
-  const [only, setOnly] = useState<string | null>(null)
-  const pick = (state: string) => {
-    const next = only === state ? null : state
-    console.info(`[StepView] rows: ${next ?? 'every state'}`)
-    setOnly(next)
-    table.setStates(next === null ? null : [next as CellState])
+  const on = (state: string) => table.states?.includes(state) ?? false
+  const pick = (state: string | null) => {
+    console.info(`[StepView] rows: ${state ?? 'every state'}`)
+    table.setStates(state === null ? null : [state])
   }
+  // The filtered count went to 0 (a re-run, a delete): its link is gone.
+  const stranded = table.states !== null && !parts.some(p => p.state && on(p.state))
   return (
     <span data-testid="step-standing">
       {parts.map((p, i) => (
@@ -159,15 +167,16 @@ export function Standing({ parts, table }: { parts: StandingPart[]; table: Locat
           {i > 0 && ' · '}
           {p.state
             ? (
-              <button type="button" data-standing={p.state} aria-pressed={only === p.state}
-                style={{ ...styles.linkBtn, textAlign: 'left', fontWeight: only === p.state ? 700 : 400 }}
-                title={only === p.state ? 'Show every row again' : 'Show only these rows'}
-                onClick={() => pick(p.state)}
+              <button type="button" data-standing={p.state} aria-pressed={on(p.state)}
+                style={{ ...styles.linkBtn, textAlign: 'left', fontWeight: on(p.state) ? 700 : 400 }}
+                title={on(p.state) ? 'Show every row again' : 'Show only these rows'}
+                onClick={() => pick(on(p.state) ? null : p.state)}
               >{p.text}</button>
             )
             : p.text}
         </span>
       ))}
+      {stranded && <>{' · '}<button type="button" style={styles.linkBtn} data-testid="show-every-row" onClick={() => pick(null)}>Show every row</button></>}
     </span>
   )
 }

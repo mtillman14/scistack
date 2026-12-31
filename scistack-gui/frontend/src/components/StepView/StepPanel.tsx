@@ -23,6 +23,7 @@ import { useScope, type BindingSpec, type Crumb } from '../../context/ScopeConte
 import { useStepView, type OpenedFrom } from '../../context/StepViewContext'
 import { inputSource, pathThrough, type GraphPayload, type InputSource, type WireNode } from '../../sidePanel/pipelineTreeCore'
 import { NOT_IN_RUN } from '../DataView/dataView'
+import { useBackendMessage } from '../../hooks/useBackendMessage'
 import { descendInto } from '../../context/descendInto'
 import { followSelection } from '../DAG/followSelection'
 import { isNode, useSelectOnCanvas } from '../DAG/useSelectOnCanvas'
@@ -33,6 +34,7 @@ import { styles as report } from '../RunReport/runReportStyles'
 import { feedsOf, startedText, switchesOf, verdictTone, type RunReport, type RunRow } from '../RunReport/runReportTypes'
 import { showMessage } from '../dialogs'
 import LastRun from './LastRun'
+import { SHOW_STEP_EVENT, type ShowStepRequest } from './showStep'
 import StepLine, { TONE_COLOR } from './StepLine'
 import StepNow from './StepNow'
 import { findInside, inOrder, madeInside, stepsOf, type Found, type InsideSubmodule } from './submodule'
@@ -42,6 +44,7 @@ const label = (n: WireNode | Node | undefined) => String((n?.data as { label?: u
 
 export default function StepPanel() {
   const { view } = useStepView()
+  useStepsTab()
   const resize = useResizablePanel({ panel: 'stepView', edge: 'top', min: 140, reserve: 200 })
   const { getViewport, setViewport } = useReactFlow()
   const open = view !== null
@@ -67,6 +70,27 @@ export default function StepPanel() {
       </div>
     </>
   )
+}
+
+/** A step clicked in the left panel (in this page, or by way of the VS Code
+ *  extension): its pipeline, the step selected, and its view. */
+function useStepsTab() {
+  const { openStep } = useStepView()
+  const { breadcrumb, openPath } = useScope()
+  const show = useCallback((req: ShowStepRequest) => {
+    // The panel lists the open tab's own steps (rootGraphStore.ts), so the
+    // way there is the breadcrumb's first place.
+    if (breadcrumb.length > 0) openPath([breadcrumb[0]], req.node_id, 'steps tab')
+    openStep({ nodeId: req.node_id, functionName: req.name, states: req.states }, 'steps tab')
+  }, [breadcrumb, openPath, openStep])
+  useEffect(() => {
+    const onShow = (e: Event) => show((e as CustomEvent<ShowStepRequest>).detail)
+    window.addEventListener(SHOW_STEP_EVENT, onShow)
+    return () => window.removeEventListener(SHOW_STEP_EVENT, onShow)
+  }, [show])
+  useBackendMessage(useCallback(msg => {
+    if (msg.method === 'show_step') show(msg.params as unknown as ShowStepRequest)
+  }, [show]))
 }
 
 function PanelButtons() {
@@ -317,6 +341,7 @@ function StepView() {
           outputs={judgedAs?.outputs ?? data?.output_types}
           runId={step.runId ?? null}
           why={why}
+          states={step.states}
           onGoTo={s => {
             if (s.kind === 'elsewhere') return
             if (inside && findInside(nodes, s.node.id, top)) goInside(s.node.id, label(s.node), s.kind)
@@ -336,12 +361,13 @@ interface BoxesProps {
   outputs?: string[]
   runId: string | null
   why?: string | null
+  states?: string[]
   onGoTo: (source: InputSource) => void
 }
 
 /** One step's two boxes (its parent keys it) and what they share: the run
  *  shown, and which of its outcomes are switched on. */
-function StepBoxes({ functionName, nodeId, judgedAs, sourceOf, outputs, runId, why, onGoTo }: BoxesProps) {
+function StepBoxes({ functionName, nodeId, judgedAs, sourceOf, outputs, runId, why, states, onGoTo }: BoxesProps) {
   const [shown, setShown] = useState<RunReport | null>(null)
   const [on, setOn] = useState<Set<string> | null>(null)
   const run = useMemo(() => {
@@ -360,7 +386,7 @@ function StepBoxes({ functionName, nodeId, judgedAs, sourceOf, outputs, runId, w
       </div>
       <div style={{ ...styles.box, ...styles.now }} data-testid="step-now">
         <div style={{ ...styles.boxTitle, color: '#0e7490' }}>How it stands now</div>
-        <StepNow functionName={functionName} nodeId={nodeId} judgedAs={judgedAs} sourceOf={sourceOf} onGoTo={onGoTo} run={run} />
+        <StepNow functionName={functionName} nodeId={nodeId} judgedAs={judgedAs} sourceOf={sourceOf} onGoTo={onGoTo} states={states} run={run} />
       </div>
     </>
   )

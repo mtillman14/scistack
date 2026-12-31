@@ -19,6 +19,10 @@ Each schema key has a **role** that decides which data is **expected**:
 | **planning** | each combination of these keys has its own expected values |
 | **ragged** | only the values found under each condition are expected (e.g. trial counts) |
 
+The Schema Keys dialog draws the same small dataset under each role, beside it:
+`key_roles.EXAMPLE` (data and answer), checked against the rule by
+`scidb/tests/test_key_roles_example.py`; `RoleExample.tsx` only draws it.
+
 And a record that leaves a key blank, while other records of the same
 variable name it, sits at the value **not recorded** (shown `—`). It is
 processed like any other value.
@@ -57,8 +61,9 @@ existed such records were never processed at all.
 
 ### Ragged values: shared, or each variable's own (2026-12-21)
 
-One project-wide setting, `key_roles.ragged_shared` (the checkbox under
-**Ragged** in the Schema Keys dialog; on by default). It decides what "found
+One project-wide setting, `key_roles.ragged_shared` (two choices in the
+Schema Keys dialog, shown when any key is ragged, in the words of
+`key_roles.RAGGED_CHOICES`; on by default). It decides what "found
 there" means in step 3:
 
 | | "Found" means |

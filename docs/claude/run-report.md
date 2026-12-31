@@ -317,7 +317,8 @@ replaced the run report window and the Failures window. Two boxes:
   a node's latest run while the page is open; an older run shows its stored
   reasons and locations.
 * **Ways in** (`context/StepViewContext.tsx`): right-click → **📋 Step view…**;
-  the red badge; VS Code's "Show failures"; a Runs card's double-click
+  a status chip, or a step in the left panel's Steps tab (`StepTarget.states`: only
+  those rows; `useLocationRows` holds the filter); the red badge; VS Code's "Show failures"; a Runs card's double-click
   (`openRunReport.ts`; VS Code relays `side_open_run_report` →
   `open_run_report`); while open, a click on another function node.
 * **After a run** it opens by itself: one step on that step, several on the

@@ -40,6 +40,7 @@ import {
 } from './dataView'
 import type { DataViewRequest } from './openDataView'
 import CellPane, { planAndDelete, plotCell, type Selected } from './CellPane'
+import Leftovers from './Leftovers'
 import LocationTable, { StateFilter, useLocationRows } from './LocationTable'
 import { styles } from './dataViewStyles'
 import ValuesTable, { STATE_COLOR } from './ValuesTable'
@@ -168,16 +169,6 @@ export default function DataViewPopup({ request, onClose }: { request: DataViewR
     if (done) { setSelected(null); setVariant(undefined); load() }
   }
 
-  // Everything at the mixed places but each one's newest save.
-  const deleteLeftovers = async (col: Column) => {
-    const mixed = col.mixed
-    if (!mixed) return
-    const done = await planAndDelete(
-      `${col.variable} left over at ${mixed.places} place(s), keeping the newest save (${mixed.keeps.join(', ')})`,
-      { variable: col.variable, record_ids: mixed.leftover_ids }, 'left over from an earlier run')
-    if (done) { setSelected(null); load() }
-  }
-
   // The request's step name only while its own variables are shown.
   const title = variables === null
     ? 'Data'
@@ -267,17 +258,7 @@ export default function DataViewPopup({ request, onClose }: { request: DataViewR
             )}
           </div>
         )}
-        {columns.filter(c => c.mixed).map(c => (
-          <div key={c.variable} style={styles.mixedLine} data-testid="mixed-line">
-            <span>⚠ {c.mixed!.notes.join(' ')}</span>
-            <button
-              type="button"
-              style={{ ...styles.action, ...styles.danger }}
-              title={`Keeps the newest save at each place (${c.mixed!.keeps.join(', ')}) and deletes the rest, with everything computed from it. Shows what goes first.`}
-              onClick={() => deleteLeftovers(c)}
-            >Delete leftovers…</button>
-          </div>
-        ))}
+        <Leftovers columns={columns} onDeleted={() => { setSelected(null); load() }} />
         {error && <div style={styles.error}>{error}</div>}
         {!reply && !error && <div style={styles.muted}>Loading…</div>}
         {reply && table && (

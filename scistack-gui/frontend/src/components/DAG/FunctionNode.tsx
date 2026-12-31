@@ -14,7 +14,6 @@ import { chipKind, chipTone, statesForReason, verdictTitle, type StepVerdict } f
 import { columnChipTitle, filterGone, type UnusedSelection } from './columnChipTitle'
 import { describeColumnSelection, type SelectionLike } from '../Sidebar/columnSelectionText'
 import { withKeep } from '../Sidebar/keepFilter'
-import { openDataView } from '../DataView/openDataView'
 import { useState, useCallback, useEffect, useRef } from 'react'
 import { Handle, Position, useReactFlow, useUpdateNodeInternals } from '@xyflow/react'
 import { callBackend, isVSCodeMode } from '../../api'
@@ -197,7 +196,9 @@ function PipelineFunctionNode({ id, data }: Props) {
   const { startRun, appendLine, finishRun, markCancelling, setRunMeta, updateProgress } = useRunLog()
   // This node's failures from its last run (badge; the step view shows them).
   const { failures, runStarted, comboFailed, runDone } = useNodeFailures()
-  const { showFailures } = useStepView()
+  const { showFailures, openStep } = useStepView()
+  /** A status chip: the Step view, with only the rows the chip is about. */
+  const openRows = (states: string[]) => openStep({ nodeId: id, functionName: data.label, states }, 'chip')
   const nodeFailed = failedCount(failures[id])
   // Ref (not state) so the WebSocket handler always sees the current value
   // without waiting for a React re-render — critical when the pipeline
@@ -594,8 +595,7 @@ function PipelineFunctionNode({ id, data }: Props) {
               title={verdictTitle(data.verdict) + '\nClick to see where.'}
               onClick={e => {
                 e.stopPropagation()
-                const states = data.verdict ? statesForReason(chipKind(data.verdict)) : []
-                openDataView({ variables: data.output_types ?? null, states, functionName: data.label })
+                openRows(data.verdict ? statesForReason(chipKind(data.verdict)) : [])
               }}
             >
               {data.verdict.chip}
@@ -610,7 +610,7 @@ function PipelineFunctionNode({ id, data }: Props) {
               title={verdictTitle(data.verdict) + '\nClick to see them and delete the leftovers.'}
               onClick={e => {
                 e.stopPropagation()
-                openDataView({ variables: data.verdict?.mixed_variables ?? null, functionName: data.label })
+                openRows([])
               }}
             >
               {data.verdict.mixed_chip}
@@ -625,7 +625,7 @@ function PipelineFunctionNode({ id, data }: Props) {
               title="New input data is waiting; the next run processes it. Click to see where."
               onClick={e => {
                 e.stopPropagation()
-                openDataView({ variables: data.output_types ?? null, states: ['new'], functionName: data.label })
+                openRows(['new'])
               }}
             >
               {data.verdict.new_chip}

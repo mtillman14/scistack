@@ -284,6 +284,12 @@ function relayNotice(sessionId, method, params) {
   if (LIST_NOTICES.has(method))
     provider?.notice(sessionId, method, params);
 }
+var CANVAS_JOBS = {
+  side_show_pipeline: "show_pipeline",
+  side_open_run_report: "open_run_report",
+  side_show_step: "show_step",
+  side_open_data: "open_data_view"
+};
 var SidePanelProvider = class {
   constructor(context, sessions2, channel) {
     this.context = context;
@@ -351,43 +357,18 @@ var SidePanelProvider = class {
       this.reply(msg.id, { result: { ok: true } });
       return;
     }
-    if (method === "side_reveal_step") {
-      await vscode.commands.executeCommand(
-        "scistack.revealStep",
-        this.sessions.active?.id,
-        params.node_id ?? void 0,
-        params.variables ?? [],
-        params.states ?? []
-      );
-      this.reply(msg.id, { result: { ok: true } });
-      return;
-    }
-    if (method === "side_show_pipeline") {
-      const session2 = this.sessions.active;
-      if (!session2?.dagPanel) {
-        this.channel.appendLine(`[side] open pipeline ${String(params.name)}: no canvas open`);
+    const forCanvas = CANVAS_JOBS[method];
+    if (forCanvas) {
+      const what = `${method} ${String(params.name ?? params.functionName ?? params.variables)}`;
+      const canvas = this.sessions.active?.dagPanel;
+      if (!canvas) {
+        this.channel.appendLine(`[side] ${what}: no canvas open`);
         this.reply(msg.id, { error: { message: "Open the pipeline canvas first." } });
         return;
       }
-      session2.dagPanel.reveal();
-      session2.dagPanel.postMessage({ method: "show_pipeline", params });
-      this.channel.appendLine(`[side] open pipeline ${String(params.name)} \u2192 canvas`);
-      this.reply(msg.id, { result: { ok: true } });
-      return;
-    }
-    if (method === "side_open_run_report") {
-      const session2 = this.sessions.active;
-      if (!session2?.dagPanel) {
-        this.channel.appendLine(`[side] open run report ${String(params.runId)}: no canvas open`);
-        this.reply(msg.id, { error: { message: "Open the pipeline canvas to see a run report." } });
-        return;
-      }
-      session2.dagPanel.reveal();
-      session2.dagPanel.postMessage({
-        method: "open_run_report",
-        params: { functionName: params.functionName, runId: params.runId }
-      });
-      this.channel.appendLine(`[side] open run report ${String(params.runId)} (${String(params.functionName)}) \u2192 canvas`);
+      canvas.reveal();
+      canvas.postMessage({ method: forCanvas, params });
+      this.channel.appendLine(`[side] ${what} \u2192 canvas`);
       this.reply(msg.id, { result: { ok: true } });
       return;
     }
@@ -4164,22 +4145,6 @@ function activate(context) {
     new SidePanelProvider(context, sessions, outputChannel),
     { webviewOptions: { retainContextWhenHidden: true } }
   );
-  const revealStep = vscode10.commands.registerCommand(
-    "scistack.revealStep",
-    (sessionId, nodeId, variables, states) => {
-      const session = sessions.resolveForCommand("revealStep", sessionId);
-      if (!session?.dagPanel) {
-        outputChannel.appendLine(`[side] revealStep: no canvas open for ${sessionId ?? "(active)"}`);
-        return;
-      }
-      session.dagPanel.reveal();
-      session.dagPanel.postMessage({
-        method: "reveal_step",
-        params: { node_id: nodeId ?? null, variables: variables ?? [], states: states ?? [] }
-      });
-      outputChannel.appendLine(`[side] revealStep ${nodeId} \u2192 data view (${(states ?? []).join(",") || "all"})`);
-    }
-  );
   const cleanUpOutdated = vscode10.commands.registerCommand(
     "scistack.cleanUpOutdated",
     (item) => {
@@ -4202,7 +4167,6 @@ function activate(context) {
     plotCsv,
     importBundle,
     sideView,
-    revealStep,
     cleanUpOutdated,
     outputChannel
   );

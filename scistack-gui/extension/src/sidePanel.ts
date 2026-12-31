@@ -14,8 +14,8 @@
  *   and the Data tab's out-of-date colours read the canvas's verdicts);
  * - pushes `side_state` ({session, graph}) when the active session or its
  *   graph changes;
- * - answers `side_get_state`, `side_reveal_step`, `side_open_run_report`,
- *   `side_show_pipeline` and `side_open_pipeline`;
+ * - answers `side_get_state` and `side_open_pipeline`, and hands the canvas
+ *   what it owns (`CANVAS_JOBS`);
  * - passes on the server's notices that the list of pipelines changed;
  * - forwards every other method to the active session's server.
  */
@@ -49,6 +49,14 @@ const LIST_NOTICES = new Set(['pipelines_changed', 'dag_updated']);
 export function relayNotice(sessionId: string, method: string, params: Record<string, unknown>): void {
   if (LIST_NOTICES.has(method)) provider?.notice(sessionId, method, params);
 }
+
+/** What the panel asks of the canvas, and the message the canvas gets. */
+const CANVAS_JOBS: Record<string, string> = {
+  side_show_pipeline: 'show_pipeline',
+  side_open_run_report: 'open_run_report',
+  side_show_step: 'show_step',
+  side_open_data: 'open_data_view',
+};
 
 export class SidePanelProvider implements vscode.WebviewViewProvider {
   private view: vscode.WebviewView | undefined;
@@ -123,47 +131,20 @@ export class SidePanelProvider implements vscode.WebviewViewProvider {
       this.reply(msg.id, { result: { ok: true } });
       return;
     }
-    if (method === 'side_reveal_step') {
-      await vscode.commands.executeCommand(
-        'scistack.revealStep',
-        this.sessions.active?.id,
-        params.node_id ?? undefined,
-        params.variables ?? [],
-        params.states ?? [],
-      );
-      this.reply(msg.id, { result: { ok: true } });
-      return;
-    }
-
-    if (method === 'side_show_pipeline') {
-      // Which canvas shows is the canvas's own state (ScopeContext).
-      const session = this.sessions.active;
-      if (!session?.dagPanel) {
-        this.channel.appendLine(`[side] open pipeline ${String(params.name)}: no canvas open`);
+    // Jobs of the canvas: which pipeline shows is ScopeContext's, the Step view
+    // StepPanel's, the Data view App's.
+    const forCanvas = CANVAS_JOBS[method];
+    if (forCanvas) {
+      const what = `${method} ${String(params.name ?? params.functionName ?? params.variables)}`;
+      const canvas = this.sessions.active?.dagPanel;
+      if (!canvas) {
+        this.channel.appendLine(`[side] ${what}: no canvas open`);
         this.reply(msg.id, { error: { message: 'Open the pipeline canvas first.' } });
         return;
       }
-      session.dagPanel.reveal();
-      session.dagPanel.postMessage({ method: 'show_pipeline', params });
-      this.channel.appendLine(`[side] open pipeline ${String(params.name)} → canvas`);
-      this.reply(msg.id, { result: { ok: true } });
-      return;
-    }
-
-    if (method === 'side_open_run_report') {
-      // The step view lives on the canvas (StepViewContext).
-      const session = this.sessions.active;
-      if (!session?.dagPanel) {
-        this.channel.appendLine(`[side] open run report ${String(params.runId)}: no canvas open`);
-        this.reply(msg.id, { error: { message: 'Open the pipeline canvas to see a run report.' } });
-        return;
-      }
-      session.dagPanel.reveal();
-      session.dagPanel.postMessage({
-        method: 'open_run_report',
-        params: { functionName: params.functionName, runId: params.runId },
-      });
-      this.channel.appendLine(`[side] open run report ${String(params.runId)} (${String(params.functionName)}) → canvas`);
+      canvas.reveal();
+      canvas.postMessage({ method: forCanvas, params });
+      this.channel.appendLine(`[side] ${what} → canvas`);
       this.reply(msg.id, { result: { ok: true } });
       return;
     }

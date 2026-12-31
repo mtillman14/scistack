@@ -106,7 +106,7 @@ def data_view(
     step's verdict uses; the reply's ``within`` holds it.
     """
     from scidb.model.figure_identity import is_figure_type
-    from scidb.provenance.mixed import cleanup_of
+    from scidb.provenance.mixed import cleanup_of, mixed_saves
     from scidb.provenance.query import variable_type_edges, variable_types_in_pipeline_order
 
     t0 = time.perf_counter()
@@ -148,7 +148,7 @@ def data_view(
         columns.append({**_column(vs, schema_keys), "data_kind": _data_kind(db, name)})
         if variables is not None:
             # Results of more than one save at one place (scidb.provenance.mixed).
-            columns[-1]["mixed"] = cleanup_of(db, name)
+            columns[-1]["mixed"] = cleanup_of(mixed_saves(db, name))
         if variant is not None:
             table = focused_table(db, vs, where=where, resolve_class=resolve_class)
     focused = variables is not None
@@ -182,8 +182,11 @@ def step_view(
     with the canvas node. An input's column answers "where is there data?"
     (``status.location_status``), narrowed by the same key scope and
     *locations* selection. The reply is :func:`data_view`'s shape, each
-    column with its ``role``, plus ``verdict``.
+    column with its ``role``, plus ``verdict``. An output column's ``mixed``
+    is the clean-up of the very places the step's ``⚠ mixed`` chip counts.
     """
+    from scidb.provenance.mixed import cleanup_of
+
     t0 = time.perf_counter()
     schema_keys = list(db.dataset_schema_keys)
     location_filter = _scope_filter(locations)
@@ -201,7 +204,14 @@ def step_view(
             columns.append({"variable": name, "role": "input", "error": f"{type(e).__name__}: {e}"})
         timings[name] = time.perf_counter() - t1
     n_inputs = len(columns)
-    columns += [{**_column(vs, schema_keys), "role": "output"} for vs in outputs]
+    columns += [
+        {
+            **_column(vs, schema_keys),
+            "role": "output",
+            "mixed": cleanup_of([m for m in verdict.mixed if m.variable == vs.variable]),
+        }
+        for vs in outputs
+    ]
     reply = _reply(db, columns)
     figures = _figures(db, verdict, outputs, columns[n_inputs:])
     Log.info(

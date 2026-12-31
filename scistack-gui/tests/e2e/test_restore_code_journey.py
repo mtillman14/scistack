@@ -89,6 +89,13 @@ def test_use_last_run_code_clears_code_changed(page, tmp_path_factory):  # noqa:
         assert "would become" in (button.get_attribute("title") or "")
         g.screenshot(page, srv, "R1-offered")
 
+        # Where: the step view, on the out-of-date rows only.
+        chip.click()
+        cells = page.locator('[data-testid="step-now"] td[data-variable="RfcOut"]')
+        cells.first.wait_for()
+        assert {cells.nth(i).get_attribute("data-state") for i in range(cells.count())} == {"outdated"}
+        assert page.get_by_test_id("data-view").count() == 0
+
         # Cancel writes nothing.
         button.click()
         page.get_by_role("button", name="Cancel", exact=True).click()

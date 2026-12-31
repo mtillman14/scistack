@@ -10,7 +10,7 @@ After a run, three questions come up again and again: did that step work, where 
 
 ## The chip on each step
 
-Every function node carries a short **chip** under its name: the most important thing to know about it, such as **✕ 3 failed**, **↓ 2 missing input** or **○ not run**. A step with nothing to report has no chip. Click the chip to open the [data view](#the-data-view) on exactly those locations.
+Every function node carries a short **chip** under its name: the most important thing to know about it, such as **✕ 3 failed**, **↓ 2 missing input** or **○ not run**. A step with nothing to report has no chip. Click the chip to open the step's **Step view** below the canvas, showing exactly those locations. Click the count in its sentence to see every location again.
 
 A second chip, **＋4 new · run to include**, means new data arrived after the step last finished. The step still succeeded (new data never makes a finished step look broken), but the node is red because running it again would add those four locations.
 
@@ -42,7 +42,7 @@ When a step finishes with nothing to run, or with no input data anywhere, its re
 
 ## The data view
 
-Click **▦ Data** in the header to answer "what data do I have, and where did it go?". You can also right-click a function or variable and choose **▦ Data view** to open it on just that step.
+Click **▦ Data** in the header to answer "what data do I have, and where did it go?". You can also right-click a variable and choose **▦ Data view** to open it on just that variable. For one step's inputs and outputs, right-click the function and choose **📋 Step view…**.
 
 There's one row per location (subject, trial, …) and one narrow column per variable, in pipeline order. Each cell is a symbol, so the view reads without colour:
 
@@ -70,7 +70,7 @@ Click a cell to see that location in the right pane: what made the value, why it
 
 ### Which locations a step should cover
 
-A step should cover every combination of the levels of the keys it runs once per. That assumes every subject has every trial. If each subject has their own trials, or each site its own subjects, open **Schema keys…** in the header and tick that key under **Between keys**. Levels are then combined within each subject, so a subject with no trial 3 isn't counted as missing it.
+A step should cover every combination of the levels of the keys it runs once per. That assumes every subject has every trial. If each subject has their own trials, or each site its own subjects, open **Schema keys…** in the header, click that key, and choose **Planning**. Levels are then combined within each subject, so a subject with no trial 3 isn't counted as missing it. If trial counts simply differ from one condition to the next, make the trial key **Ragged** instead. Each role has a small picture of what it counts as missing.
 
 ## Data from old code
 

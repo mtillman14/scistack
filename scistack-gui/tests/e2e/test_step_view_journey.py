@@ -16,6 +16,8 @@ from gui_e2e import require_playwright  # noqa: E402
 
 require_playwright()
 
+from playwright.sync_api import expect  # noqa: E402
+
 from gui_e2e import STEP_TIMEOUT_MS, fit_view, gui_server, node, open_canvas, page, run, screenshot, seed  # noqa: E402,F401
 
 MODULE = textwrap.dedent(
@@ -280,3 +282,47 @@ def test_a_plot_step(page, server):
         files.nth(2).get_by_role("button", name="Open").click()
     assert "all.png" in figure.value.url
     assert page.smoke_errors == [], page.smoke_errors
+
+
+def test_a_chip_and_the_steps_tab_open_the_step_view_on_their_rows(page, server):
+    """A function node leads to the Step view, never the Data view
+    (.claude/plan-function-nodes-step-view.md)."""
+    open_canvas(page, server)
+    step = node(page, "function", "sv_check")
+    step.click(button="right")
+    page.get_by_role("button", name="Step view…").wait_for(timeout=STEP_TIMEOUT_MS)
+    assert page.get_by_role("button", name="Data view").count() == 0
+    page.keyboard.press("Escape")
+
+    chip = step.get_by_test_id("verdict-chip")
+    assert "1 failed" in chip.inner_text()
+    chip.dispatch_event("click")
+    _name(page, "sv_check")
+    assert _cells(page, "SvOut") == ["failed"], "only what the chip counts"
+    page.get_by_test_id("diff-tiles").wait_for(timeout=STEP_TIMEOUT_MS)
+    expect(page.locator('[data-testid="step-now"] td[data-variable="SvOut"]')).to_be_in_viewport()
+    failed = page.locator('[data-standing="failed"]')
+    assert failed.get_attribute("aria-pressed") == "true"
+    screenshot(page, server, "step_view_from_chip")
+    failed.click()
+    assert _cells(page, "SvOut") == ["present", "present", "failed"]
+    # The same chip again, with the view already open: filtered again.
+    chip.dispatch_event("click")
+    page.locator('[data-standing="failed"][aria-pressed="true"]').wait_for(timeout=STEP_TIMEOUT_MS)
+    assert _cells(page, "SvOut") == ["failed"]
+
+    # The left panel: a step, then a variable listed under it.
+    page.get_by_test_id("step-view").get_by_title("Close", exact=True).click()
+    panel = page.get_by_test_id("side-panel")
+    panel.get_by_role("tab", name="Steps").click()
+    panel.get_by_text("sv_check", exact=True).click()
+    _name(page, "sv_check")
+    assert _cells(page, "SvOut") == ["failed"]
+    panel.get_by_text("sv_double", exact=True).click()
+    _name(page, "sv_double")
+    assert _cells(page, "SvMid") == ["present"] * 3
+    assert page.get_by_test_id("data-view").count() == 0
+    panel.locator("div", has=page.get_by_text("sv_check", exact=True)).last.get_by_text("▸").click()
+    panel.get_by_text("SvOut", exact=False).last.click()
+    page.get_by_test_id("data-view").wait_for(timeout=STEP_TIMEOUT_MS)
+    assert page.smoke_errors == []

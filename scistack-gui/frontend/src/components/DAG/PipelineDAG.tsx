@@ -1448,17 +1448,6 @@ export default function PipelineDAG() {
           </button>
           <button
             style={styles.contextMenuItem}
-            title="Every location of this step's outputs, with what is there and why"
-            onClick={() => {
-              openDataView({ variables: contextMenu.fnOutputs ?? null, functionName: contextMenu.fnLabel ?? null })
-              setContextMenu(null)
-            }}
-            type="button"
-          >
-            ▦ Data view
-          </button>
-          <button
-            style={styles.contextMenuItem}
             onClick={handleRefreshFunctionSource}
             type="button"
             title="Re-read only this node's file, after editing it outside the GUI. Much faster than Refresh Code."

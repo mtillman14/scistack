@@ -277,19 +277,18 @@ export default function App() {
   const [pathsSection, setPathsSection] = useState<PathsSection | undefined>();
   const [inventoryOpen, setInventoryOpen] = useState(false);
   const [coverageOpen, setCoverageOpen] = useState(false);
-  // The data view (GitHub #28): opened from the header, a node chip, a
-  // variable's right-click, or the Activity Bar tree (openDataView).
+  // The data view (GitHub #28): opened from the header, a variable's
+  // right-click, or the left panel (openDataView).
   const [dataViewRequest, setDataViewRequest] = useState<DataViewRequest | null>(null);
-  // The Activity Bar tree (extension host): a step or reason clicked there,
-  // or "Clean up outdated…" on a session.
+  // VS Code's left panel (extension host): a variable clicked there, or
+  // "Clean up outdated…" on a session.
   useBackendMessage(useCallback((msg: Record<string, unknown>) => {
     const kind = (msg.type ?? msg.method) as string | undefined;
-    if (kind !== "reveal_step" && kind !== "open_data_view") return;
-    const p = (msg.params ?? {}) as { variables?: string[]; states?: string[]; cleanup?: boolean; node_id?: string };
+    if (kind !== "open_data_view") return;
+    const p = (msg.params ?? {}) as { variables?: string[]; cleanup?: boolean };
     console.info(`[DataView] ${kind} from the extension`, p);
     openDataView({
       variables: p.variables && p.variables.length ? p.variables : null,
-      states: p.states ?? [],
       cleanup: Boolean(p.cleanup),
     });
   }, []));

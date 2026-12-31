@@ -7198,3 +7198,17 @@ Checked in a browser on a small project, not on real MATLAB steps.
 - [ ] Pick locations on one tab: the other tab's step still says everything.
 - [ ] Duplicate the 6MWT tab: the copy has its settings; changing one there leaves 6MWT's alone.
 - [ ] MATLAB: a run over data where only some records have a trial saves blank trials as blank (`—`), never `[]`.
+
+## Function nodes open the Step view — added 2026-12-31
+
+Checked in a browser on small projects, not in VS Code.
+
+- [ ] VS Code, left panel, **Steps**: clicking a step or its reason shows the canvas with that step selected and its Step view open on those rows; clicking an output variable under it opens the Data view.
+- [ ] The same while the canvas is inside a submodule: it goes back up to the pipeline first.
+- [ ] On the afl project, click a chip such as **✕ N failed**: the Step view has N rows with a failed cell.
+- [ ] Re-run so that count goes to 0 while filtered: **Show every row** brings the rows back.
+
+## Key roles drawn; ragged keys for the whole project — added 2026-12-31
+
+- [ ] afl project, **Schema keys…**, click `trial`: the three small pictures make the roles' difference clear without other help.
+- [ ] The two whole-project choices show without clicking a key (a key is ragged), and go away when no key is.

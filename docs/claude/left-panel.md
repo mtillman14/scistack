@@ -27,7 +27,8 @@ Only the host differs (`sidePanel/sideHost.ts`):
 | Host job | VS Code (`extension/src/sidePanel.ts`) | Browser |
 |---|---|---|
 | session + root graph | `side_get_state` / `side_state`, graph relayed by dagPanel.ts | the page's db name; graph from `rootGraphStore.ts`, published by PipelineDAG on every `whole_pipeline` `get_pipeline` reply |
-| open the data view | `side_reveal_step` → `scistack.revealStep` | `openDataView()` directly |
+| show a step (Step view) | `side_show_step` → canvas `show_step` | `showStep()` directly |
+| open the data view (a variable) | `side_open_data` → canvas `open_data_view` | `openDataView()` directly |
 | show a pipeline on the canvas | `side_show_pipeline` → `show_pipeline` message to the canvas | `showPipeline()` event |
 | Open Pipeline | `side_open_pipeline` | none (the page is the pipeline) |
 | `list_runs`, `list_data_tables` | forwarded to the active session's server | HTTP, `/api/runs`, `/api/data-tables` |
@@ -41,7 +42,7 @@ start screen uses it in both GUIs.
 | Pipelines | every top-level pipeline: + New, Import, search, open ones, then Closed (N) | `list_hypotheses` (`components/Pipelines/`) |
 | Runs (default) | one card per stored run, newest first: function name, time, status line, non-default settings as chips. Green = `ok`, red = `failed`/`partial`, neutral = cancelled / stopped / nothing ran | `list_runs` → `scidb.provenance.run_summary.run_summaries` (`_run_summary`) |
 | Data | one card per Variable: name, last save, current record count (what a `latest` load returns, `provenance.query.current_record_counts`; the total follows as "(88 in all)" only when re-runs left superseded records) and variant count. Green = up to date, red = some variant outdated, neutral = not in this pipeline or any submodule in it ("not in pipeline"). Sort: A–Z (default), Z–A, modified newest first, modified oldest first. Click → data view filtered to it | `list_data_tables` → `Inspector.variables()` (counts, `last_saved_by_variable`); colour from the graph's `pipeline_members.variables` |
-| Steps | the former native tree (GitHub #28): steps in pipeline order with verdict, reasons, outputs, Exclusions (N). Click → data view | the canvas graph (`pipelineTreeCore.ts`) |
+| Steps | the former native tree (GitHub #28): steps in pipeline order with verdict, reasons, outputs, Exclusions (N). A step or reason → its Step view, only the rows it is about; an output variable → data view | the canvas graph (`pipelineTreeCore.ts`) |
 
 The "Clean Up Outdated Variants…" command, formerly a right-click on the
 tree's session row, is in the VS Code panel's "⋯" title menu. Both GUIs
@@ -155,10 +156,10 @@ canvas webview ──get_pipeline──▶ dagPanel.ts ──▶ Python
                                     ▼
 side webview ◀── side_state {session, graph} ── SidePanelProvider
 side webview ── list_runs / list_data_tables ──▶ SidePanelProvider ──▶ active session's Python
-side webview ── side_reveal_step ──▶ scistack.revealStep ──▶ canvas data view
+side webview ── side_show_step ──▶ sidePanel.ts CANVAS_JOBS ──▶ canvas StepPanel
 ```
 
-Host-only methods: `side_get_state`, `side_reveal_step`, `side_show_pipeline`,
+Host-only methods: `side_get_state`, `side_show_step`, `side_open_data`, `side_show_pipeline`,
 `side_open_run_report`, `side_open_pipeline`.
 Every other method is forwarded to the active session's server.
 
@@ -172,7 +173,7 @@ Data cards stay neutral and the Steps tab says to open the canvas.
 
 | Where | Line |
 |---|---|
-| SciStack output channel | `[side] state → <label> (<why>; graph yes/no)`, `[side] list_runs → <label> in N ms`, `[side] <method> failed …`, `[side] revealStep …`, `[side] open pipeline <name> → canvas` |
+| SciStack output channel | `[side] state → <label> (<why>; graph yes/no)`, `[side] list_runs → <label> in N ms`, `[side] <method> failed …`, `[side] side_show_step <function> → canvas` (also for `side_open_data`, `side_show_pipeline`, `side_open_run_report`) |
 | scistack.log (Python) | `[pipelines] 'ROM' (pipe_…) closed (source=strip); 3 open, 6 closed`, `[side_panel] list_runs n=… in … ms`, `[side_panel] list_data_tables n=… in … ms`, `[scope_service] pipeline_members <id>: N canvas(es) […], N variable(s), N function(s)`, `[step_status] pipeline_members: N variable(s) (N inside submodules, N outdated)` |
 | scidb debug log | `[run_summary] non_default fn=… -> [...]` (and `… not computed: <err>` if it raised; the run still goes on) |
 | webview / browser console | `[scope] first canvas: <name> (N open)`, `[scope] nothing open: start screen`, `[side] host=vscode|browser`, `[side] graph published (N nodes, …)` (browser), `[side] list_runs in N ms`, `[side] runs|data: showing N of M (this pipeline only|all pipelines)`, `[side] scistack.sidePanel.*.thisPipelineOnly = …`, `[side] getState failed …`, `[side] left panel opened|collapsed` (browser), `[runsDock] showing N of M runs` |

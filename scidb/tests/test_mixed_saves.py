@@ -210,3 +210,17 @@ def test_the_data_view_offers_the_leftovers(db):
     mixed = data_view(db, ["MxSeg"])["columns"][0]["mixed"]
     assert mixed["places"] == 1 and mixed["keeps"] == ["mx_new"]
     assert len(mixed["leftover_ids"]) == 3
+
+
+def test_the_step_view_offers_the_places_its_chip_counts(db):
+    from scidb.provenance.data_view import data_view, step_view
+
+    run(OLD_3)
+    clean = step_view(db, verdict(db, "mx_old"))["columns"]
+    assert [c.get("mixed") for c in clean] == [None, None]  # the input, the output
+    run(NEW_2, ["S1"], ["1"])
+    for name in ("mx_old", "mx_new"):
+        v = verdict(db, name)
+        (out,) = [c for c in step_view(db, v)["columns"] if c["role"] == "output"]
+        assert v.mixed_chip() == "⚠ 1 trial mixed" and out["mixed"]["places"] == 1
+        assert out["mixed"] == data_view(db, ["MxSeg"])["columns"][0]["mixed"]

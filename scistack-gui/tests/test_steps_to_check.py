@@ -326,5 +326,4 @@ def test_a_mixed_place_reaches_every_node_that_saved_part_of_it(project):
     for label in ("stc_summarize", "stc_other"):
         verdict = _data(graph, label)["verdict"]
         assert verdict["mixed_chip"] == "⚠ 2 sessions mixed", label
-        assert verdict["mixed_variables"] == ["StcSummary"]
     assert _data(graph, "stc_unrelated")["verdict"]["mixed_chip"] == ""

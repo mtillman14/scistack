@@ -36,7 +36,6 @@ export interface StepVerdict {
   new_chip: string
   /** `⚠ 2 trials mixed`: results of more than one save at one place. */
   mixed_chip: string
-  mixed_variables: string[]
   reasons: VerdictReason[]
   new: number
   excluded: number
@@ -96,7 +95,8 @@ export function verdictTitle(v: StepVerdict): string {
   return [...new Set(lines.filter(Boolean))].join('\n')
 }
 
-/** The states the data view filters to when a chip is clicked. */
+/** The states the Step view's rows are filtered to when a chip or a left-panel
+ *  reason is clicked; none = every row. */
 export function statesForReason(kind: string | undefined): string[] {
   switch (kind) {
     case 'failed': return ['failed']
@@ -106,9 +106,9 @@ export function statesForReason(kind: string | undefined): string[] {
     case 'code_changed':
     case 'inputs_changed': return ['outdated']
     case 'excluded': return ['excluded']
-    // Left out by the step, so what matters is whether anything saved it.
-    case 'not_selected': return ['not_run', 'missing_input', 'new']
     case 'new': return ['new']
+    // Among them `not_selected`: the Step view's rows are the places the step
+    // covers, so what it leaves out is a sentence there, never a row.
     default: return []
   }
 }

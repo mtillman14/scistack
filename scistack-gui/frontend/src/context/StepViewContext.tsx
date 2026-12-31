@@ -8,6 +8,8 @@
  *    `opensByItself` (RunReport/runReportTypes.ts);
  *  - a function node's right-click, its red badge, or, while the view is
  *    open, a click on the node or the view's own arrows (`openStep`);
+ *  - a status chip on a function node, or a step or its reason in the left
+ *    panel's Steps tab: the same, with only the rows it is about (`states`);
  *  - a card in the left panel's Runs tab (`openRunReport`, or VS Code's
  *    `open_run_report` message);
  *  - a submodule node's right-click, the line under its bar, or a click on it
@@ -40,6 +42,9 @@ export interface StepTarget {
   /** Opened from inside a submodule: the placement on the canvas it was
    *  reached through. The step is read from it, not from the canvas. */
   via?: string
+  /** Show only the rows in these states (a chip, a left-panel reason); [] =
+   *  every row. Absent = leave the rows as they are. */
+  states?: string[]
 }
 
 export interface SubmoduleTarget {
@@ -50,7 +55,7 @@ export interface SubmoduleTarget {
 }
 
 /** `inside` = from a submodule's list or table, or back up to it. */
-export type OpenedFrom = 'inside' | 'back' | 'menu' | 'arrow' | 'input' | 'badge' | 'canvas' | 'run' | 'summary' | 'runs tab'
+export type OpenedFrom = 'inside' | 'back' | 'menu' | 'arrow' | 'input' | 'badge' | 'chip' | 'steps tab' | 'canvas' | 'run' | 'summary' | 'runs tab'
 
 interface StepViewValue {
   view: 'step' | 'submodule' | 'run' | null
@@ -116,7 +121,7 @@ export function StepViewProvider({ children }: { children: React.ReactNode }) {
   const endedRunsOf = useCallback((nodeId: string) => ended.current.get(nodeId) ?? [], [])
 
   const openStep = useCallback((target: StepTarget, from: OpenedFrom) => {
-    console.info(`[StepView] open ${target.nodeId ?? target.functionName} from=${from}${target.runId ? ` run=${target.runId}` : ''}`)
+    console.info(`[StepView] open ${target.nodeId ?? target.functionName} from=${from}${target.runId ? ` run=${target.runId}` : ''}${target.states ? ` states=${target.states.join(',') || 'all'}` : ''}`)
     setStep(target)
     if (!['arrow', 'input', 'inside', 'back'].includes(from)) setPathNode(target.nodeId)
     if (from !== 'inside') setCameFrom(null)

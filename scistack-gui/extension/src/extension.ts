@@ -335,22 +335,6 @@ export function activate(context: vscode.ExtensionContext) {
     new SidePanelProvider(context, sessions, outputChannel),
     { webviewOptions: { retainContextWhenHidden: true } },
   );
-  const revealStep = vscode.commands.registerCommand(
-    'scistack.revealStep',
-    (sessionId?: string, nodeId?: string, variables?: string[], states?: string[]) => {
-      const session = sessions.resolveForCommand('revealStep', sessionId);
-      if (!session?.dagPanel) {
-        outputChannel.appendLine(`[side] revealStep: no canvas open for ${sessionId ?? '(active)'}`);
-        return;
-      }
-      session.dagPanel.reveal();
-      session.dagPanel.postMessage({
-        method: 'reveal_step',
-        params: { node_id: nodeId ?? null, variables: variables ?? [], states: states ?? [] },
-      });
-      outputChannel.appendLine(`[side] revealStep ${nodeId} → data view (${(states ?? []).join(',') || 'all'})`);
-    },
-  );
   const cleanUpOutdated = vscode.commands.registerCommand(
     'scistack.cleanUpOutdated',
     (item?: { sessionId?: string }) => {
@@ -373,7 +357,6 @@ export function activate(context: vscode.ExtensionContext) {
     plotCsv,
     importBundle,
     sideView,
-    revealStep,
     cleanUpOutdated,
     outputChannel
   );

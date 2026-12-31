@@ -26,7 +26,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { callBackend } from '../api'
 import { statesForReason } from '../components/DAG/stepVerdict'
-import { exclusionRows, stepRows, type GraphPayload } from './pipelineTreeCore'
+import { exclusionRows, stepRows, type GraphPayload, type StepRow } from './pipelineTreeCore'
 import PipelinesList from '../components/Pipelines/PipelinesList'
 import { BROWSER_THEME } from './panelTheme'
 import { startedMinute } from '../components/RunReport/runReportTypes'
@@ -88,7 +88,8 @@ function useStoredFlag(key: string): [boolean, (on: boolean) => void] {
   return [on, set]
 }
 
-type Reveal = (nodeId: string | null, variables: string[], reasonKind?: string) => void
+type OpenData = (variable: string) => void
+type ShowStep = (step: StepRow, reasonKind?: string) => void
 
 export default function SidePanel({ host }: { host: SideHost }) {
   const [state, setState] = useState<SideState>({ session: null, graph: null })
@@ -107,11 +108,11 @@ export default function SidePanel({ host }: { host: SideHost }) {
     return off
   }, [host])
 
-  const reveal: Reveal = useCallback(
-    (nodeId, variables, reasonKind) =>
-      host.reveal({ node_id: nodeId, variables, states: statesForReason(reasonKind) }),
+  const showStep: ShowStep = useCallback(
+    (step, reasonKind) => host.showStep({ node_id: step.nodeId, name: step.label, states: statesForReason(reasonKind) }),
     [host],
   )
+  const openData: OpenData = useCallback(variable => host.openData(variable), [host])
 
   const chooseTab = (t: Tab) => {
     setTab(t)
@@ -163,9 +164,9 @@ export default function SidePanel({ host }: { host: SideHost }) {
             source="list"
           />
         )}
-        {tab === 'steps' && <StepsTab graph={state.graph} reveal={reveal} />}
+        {tab === 'steps' && <StepsTab graph={state.graph} showStep={showStep} openData={openData} />}
         {tab === 'runs' && <RunsTab sessionId={state.session.id} graph={state.graph} host={host} />}
-        {tab === 'data' && <DataTab sessionId={state.session.id} graph={state.graph} reveal={reveal} />}
+        {tab === 'data' && <DataTab sessionId={state.session.id} graph={state.graph} openData={openData} />}
       </div>
     </div>
   )
@@ -175,7 +176,7 @@ export default function SidePanel({ host }: { host: SideHost }) {
 // Steps
 // ---------------------------------------------------------------------------
 
-function StepsTab({ graph, reveal }: { graph: GraphPayload | null; reveal: Reveal }) {
+function StepsTab({ graph, showStep, openData }: { graph: GraphPayload | null; showStep: ShowStep; openData: OpenData }) {
   const [open, setOpen] = useState<Record<string, boolean>>({})
   const [exclusionsOpen, setExclusionsOpen] = useState(false)
   if (!graph) return <p style={styles.muted}>Open the canvas to see the steps.</p>
@@ -203,7 +204,7 @@ function StepsTab({ graph, reveal }: { graph: GraphPayload | null; reveal: Revea
               </span>
               <span
                 style={styles.treeLabel}
-                onClick={() => reveal(r.nodeId, r.outputs.map(o => o.variable), r.reasons[0]?.kind)}
+                onClick={() => showStep(r, r.reasons[0]?.kind)}
               >
                 {r.label}
               </span>
@@ -215,13 +216,13 @@ function StepsTab({ graph, reveal }: { graph: GraphPayload | null; reveal: Revea
                   <div
                     key={`r${i}`}
                     style={styles.treeChild}
-                    onClick={() => reveal(r.nodeId, r.outputs.map(o => o.variable), reason.kind)}
+                    onClick={() => showStep(r, reason.kind)}
                   >
                     {reason.text}
                   </div>
                 ))}
                 {r.outputs.map(o => (
-                  <div key={o.variable} style={styles.treeChild} onClick={() => reveal(r.nodeId, [o.variable])}>
+                  <div key={o.variable} style={styles.treeChild} onClick={() => openData(o.variable)}>
                     {o.variable} <span style={styles.treeDesc}>{o.description}</span>
                   </div>
                 ))}
@@ -325,7 +326,7 @@ function RunsTab({ sessionId, graph, host }: { sessionId: string; graph: GraphPa
   )
 }
 
-function DataTab({ sessionId, graph, reveal }: { sessionId: string; graph: GraphPayload | null; reveal: Reveal }) {
+function DataTab({ sessionId, graph, openData }: { sessionId: string; graph: GraphPayload | null; openData: OpenData }) {
   const { value: tables, error, refresh } = useFetched('list_data_tables', sessionId, graph, pickTables)
   const [sort, setSort] = useState<SortMode>(() => {
     const stored = readStored(SORT_KEY)
@@ -376,7 +377,7 @@ function DataTab({ sessionId, graph, reveal }: { sessionId: string; graph: Graph
                 ? `${c.outdated_variants} outdated variant(s)`
                 : 'Up to date'
           }
-          onClick={() => reveal(null, [c.name])}
+          onClick={() => openData(c.name)}
         >
           <div style={styles.cardTitle}>
             <span>{c.name}</span>

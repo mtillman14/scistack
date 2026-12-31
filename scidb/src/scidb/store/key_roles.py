@@ -55,12 +55,46 @@ MEANINGS = {
     RAGGED: "only the values found under each condition are expected (e.g. trial counts)",
 }
 
-#: The project-wide setting's words: the checkbox, and what unticking costs.
-RAGGED_SHARED_MEANING = "A value found in any variable is expected in every variable"
-RAGGED_OWN_WARNING = (
-    "Each variable is expected only at values of its own. "
-    "Data that should exist but was never saved or found is not reported."
-)
+#: The project-wide setting's two choices, by the value they store.
+RAGGED_CHOICES = {
+    True: {
+        "label": "All variables share the same values",
+        "text": "A value found in any variable is expected in every variable, so one that was lost is reported missing.",
+    },
+    False: {
+        "label": "Each variable has its own values",
+        "text": "Each variable is expected only at values of its own. "
+        "Data that should exist but was never saved or found is not reported.",
+    },
+}
+
+#: One small dataset, read under each role: what the dialog draws beside the
+#: roles. ``places`` are (subject, session); each lists the trials saved there.
+#: Every place without data is ``missing`` where the role expects it, and not
+#: expected otherwise. ``test_key_roles_example.py`` checks it against the rule.
+EXAMPLE = {
+    "keys": ["subject", "session", "trial"],
+    "trials": ["1", "2", "3"],
+    "places": [
+        {"at": ["S1", "pre"], "saved": ["1", "2", "3"]},
+        {"at": ["S1", "post"], "saved": ["1", "2"]},
+        {"at": ["S2", "pre"], "saved": ["1", "2"]},
+        {"at": ["S2", "post"], "saved": ["1", "2"]},
+    ],
+    "roles": {
+        CROSSED: {
+            "key": None,
+            "caption": "Every key crossed",
+            "missing": [["S1", "post", "3"], ["S2", "pre", "3"], ["S2", "post", "3"]],
+        },
+        PLANNING: {
+            "key": "subject",
+            "caption": "subject is planning: S2 has no trial 3 at all",
+            "missing": [["S1", "post", "3"]],
+        },
+        RAGGED: {"key": "trial", "caption": "trial is ragged: the counts may differ", "missing": []},
+    },
+}
 
 
 def ragged_shared(db: "DatabaseManager") -> bool:

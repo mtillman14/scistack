@@ -1,8 +1,9 @@
 /**
  * Who asks for the data view, and with what filter (GitHub #28). The same
  * window-event pattern as `openDataPreview`: the header's Data button, a
- * node's reason chip, a variable's right-click and the Activity Bar tree all
- * call `openDataView`; App mounts the one popup.
+ * variable's right-click and the left panel's variables all call
+ * `openDataView`; App mounts the one popup. It is about Variables: a function
+ * node and its chips open the Step view (StepViewContext).
  */
 
 /**
@@ -18,7 +19,7 @@ export interface DataViewRequest {
   variables?: string[] | null
   /** Show only rows where a column has one of these states. */
   states?: string[]
-  /** The step whose chip was clicked, for the title. */
+  /** The step the Step view was showing, for the title. */
   functionName?: string | null
   /** Every location, not only the asking tab's "Within: …". */
   everything?: boolean

@@ -351,13 +351,14 @@ def data_view(
         out = cell_detail(db, variable, list(record_ids or []))
     elif part == "roles":
         from scidb.store.key_roles import (
-            MEANINGS, RAGGED_OWN_WARNING, RAGGED_SHARED_MEANING, key_roles, ragged_shared,
+            EXAMPLE, MEANINGS, RAGGED_CHOICES, key_roles, ragged_shared,
         )
 
         out = {"roles": key_roles(db), "meanings": dict(MEANINGS),
                "schema_keys": list(db.dataset_schema_keys),
                "ragged_shared": ragged_shared(db),
-               "ragged_words": {"shared": RAGGED_SHARED_MEANING, "own": RAGGED_OWN_WARNING}}
+               "ragged_choices": [{"shared": shared, **words} for shared, words in RAGGED_CHOICES.items()],
+               "example": EXAMPLE}
     elif part == "view":
         from scidb.provenance.query import variable_type_edges, variable_types_in_pipeline_order
         from scidb.provenance.status import _producers

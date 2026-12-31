@@ -66,8 +66,9 @@ def test_the_chip_leads_to_the_leftovers_and_goes_with_them(page, tmp_path_facto
         g.screenshot(page, srv, "M1-chips")
 
         chips.first.click()
-        line = page.get_by_test_id("mixed-line")
+        line = page.get_by_test_id("step-now").get_by_test_id("mixed-line")
         line.wait_for()
+        assert page.get_by_test_id("data-view").count() == 0, "a chip is about its step"
         assert "mj_new (cycle 1-2) and mj_old (cycle 1-3)" in line.inner_text()
         line.get_by_role("button", name="Delete leftovers…").click()
         page.get_by_text("Delete MjSeg left over at 1 place(s), keeping the newest save (mj_new): 3 record(s)").wait_for()

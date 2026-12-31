@@ -43,6 +43,8 @@ export interface LocationRows {
   /** The rows the switched-on tiles keep. */
   shown: Row[]
   ticked: string[]
+  /** The states asked for; null = no filter. */
+  states: string[] | null
   /** Show exactly these states; null = all of them. */
   setStates: React.Dispatch<React.SetStateAction<string[] | null>>
   expanded: Set<string>
@@ -57,7 +59,8 @@ export interface RunBeside {
   filtered: boolean
 }
 
-/** *opening* names the states switched on at first; none = all of them. */
+/** *opening* names the states switched on; none = all of them. A new list is
+ *  a new request (a chip clicked while the view is open), and is applied. */
 export function useLocationRows(
   who: string,
   reply: DataViewReply | null,
@@ -66,6 +69,7 @@ export function useLocationRows(
   run?: RunBeside | null,
 ): LocationRows {
   const [states, setStates] = useState<string[] | null>(opening?.length ? opening : null)
+  useEffect(() => { if (opening) setStates(opening.length ? opening : null) }, [opening])
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const runColumn = run?.column ?? null
   const rows = useMemo(() => (reply ? buildRows(
@@ -87,7 +91,7 @@ export function useLocationRows(
   useEffect(() => {
     if (reply) console.info(`[${who}] filter: ${ticked.length === allStates.length ? 'every state' : ticked.join(', ') || 'no state'}; ${allRowIds(shown).length} of ${allRowIds(rows).length} row(s) shown`)
   }, [who, reply, ticked, allStates, shown, rows])
-  return { rows, shown, ticked, setStates, expanded, setExpanded }
+  return { rows, shown, ticked, states, setStates, expanded, setExpanded }
 }
 
 /** Every state as a tile: how many locations are in it, its meaning on hover.

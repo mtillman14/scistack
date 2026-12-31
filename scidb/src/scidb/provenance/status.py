@@ -446,7 +446,6 @@ class StepVerdict:
             "chip": self.chip(),
             "new_chip": self.new_chip(),
             "mixed_chip": self.mixed_chip(),
-            "mixed_variables": sorted({m.variable for m in self.mixed}),
             "reasons": [r.to_dict() for r in self.reasons],
             "new": self.new,
             "excluded": self.excluded,

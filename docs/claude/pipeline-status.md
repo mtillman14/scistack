@@ -18,7 +18,7 @@ The canvas colour follows this verdict too: `function-node-colour.md`.
 |---|---|---|
 | Did that step / run work? | node reason chip and coverage bar, the step view's "Now", Activity Bar Steps tab | `scidb.provenance.status.step_status` |
 | What did one run do, at each combination? | the step view's "The Diff", the run summary (`run-report.md`) | `scidb.provenance.run_report`, `run_outcomes` |
-| Why not, and where? | a reason → the data view filtered to those states | same |
+| Why not, and where? | a reason → the Step view filtered to those states | same |
 | What data do I have? | the data view (▦ Data), one column per variable; footer `present/expected` (expected = planned locations minus excluded); the rows are the locations the shown columns have cells at, in every view (`data_view._row_locations`, one rule): the full view lists every variable's planned locations at any depth, so "Expand all" shows every key's status as a focused view does, and focused on one variable it lists only that variable's locations (until 2026-12-08 the full view listed only `_schema` rows non-NULL at every key, so session-level data had no row: `.claude/plan-data-view-full-rows.md`). Variables in different planning groups: a variable whose keys have no values in a group plans nothing there (`·`); one planned in a group it is not part of reads ○ / ↓ there, rolled up on the group's row, where **Exclude <var> only…** marks the whole group ⊘ and uncounted (no new rule: the footer and step verdict read the same planned locations); a coarser variable on a finer row (subject-level on a trial row) shows its own cell DIMMED (`dataView.inheritedFrom`, the one owner; the tooltip and pane say where it is saved), since the data view has no iteration and the value is not saved per trial (2026-12-08); a column is listed at the keys its records are SAVED at (`status.saved_keys`: the step's level, or deeper for `distribute`, e.g. run per session, a row per trial); status plans those saved locations by THE rule (`status._at_saved_keys`, under each run location the step saved at), so a trial other data has but the output lacks is ∅ missing; its footer counts those cells (10 saved trials, trial 11 in RawEMG -> 10/11; excluded -> 10/10) and heads its column "status", with a "Data type:" line (`sciduckdb.describe_data_kind`, e.g. "dict of vectors") and a variant picker (`data_view._variant_choice`: the asked variant, else the one current variant, else all pooled; "Run report ▸" opens that variant's newest run) — see [data-view-variant-picker.md](data-view-variant-picker.md) | `scidb.provenance.data_view.data_view` |
 | What is the value here / what made it? | data view cell → right pane | `inspect.preview` + `data_view.cell_detail` |
 | Does a result look odd? | nothing shows it (user, 2026-12-24); computed and stored | `scidb.provenance.findings` |
@@ -110,8 +110,8 @@ compared within one `variant_key`, so Parameter values side by side are not a
 mix. Its own chip (`⚠ 2 trials mixed`), so a reason never hides it, and never
 part of the word: running the step again removes nothing. Also a `mixed_saves`
 problem in the run report, a `[mixed]` WARN after the save, and "Delete
-leftovers…" in the Data view (`mixed.cleanup_of`: all but each place's newest
-save). Tests: `scidb/tests/test_mixed_saves.py`.
+leftovers…" in the Step view (the very places the chip counts) and in the Data
+view of the variable (`mixed.cleanup_of`: all but each place's newest save). Tests: `scidb/tests/test_mixed_saves.py`.
 
 Resolved 5 of the plan said "a ✅ step flips to ○ N not run (new
 locations)"; the verdict rules ("new data never makes a finished step look
@@ -374,7 +374,7 @@ The data view is limited to the asking tab's key scope (`tab-scope.md`).
 | GUI | `[step_status] N verdict(s), F failed, in … ms (slowest …)` |
 | GUI | `[data_view] part=… in … ms`; `[run_thread] Try: save off, nothing recorded` |
 | browser | `[DataView] open …`, `[DataView] N column(s) …`, `[Try] run_done …` |
-| extension | `[tree] <db>: N step(s), M need running`, `[tree] revealStep …` |
+| extension | `[tree] <db>: N step(s), M need running` |
 
 ## A checkout that is behind: `scimatlab.restore.restore_last_run` (2026-12-12)
 

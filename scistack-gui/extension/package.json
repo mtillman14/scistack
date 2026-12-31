@@ -70,10 +70,6 @@
         "title": "SciStack: New Project from Bundle…"
       },
       {
-        "command": "scistack.revealStep",
-        "title": "SciStack: Show Step in the Data View"
-      },
-      {
         "command": "scistack.cleanUpOutdated",
         "title": "SciStack: Clean Up Outdated Variants…"
       }

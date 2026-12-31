@@ -5,7 +5,7 @@ import { coverageParts, chipKind, chipTone, statesForReason, verdictTitle, type 
 function verdict(over: Partial<StepVerdict> = {}): StepVerdict {
   return {
     function_name: 'f', word: 'succeeded', glyph: '✅', label: 'Succeeded',
-    status_line: '✅ Succeeded · 4 of 4 up to date', standing: [], chip: '', new_chip: '', mixed_chip: '', mixed_variables: [], reasons: [],
+    status_line: '✅ Succeeded · 4 of 4 up to date', standing: [], chip: '', new_chip: '', mixed_chip: '', reasons: [],
     new: 0, excluded: 0, not_selected: 0, counted: 4, present: 4, needs_running: false, ...over,
   }
 }
@@ -32,7 +32,7 @@ test('locations the step is not set to run are informational, and a click shows 
   const v = verdict({ chip: '◌ 3 not selected', not_selected: 3 })
   assert.equal(chipTone(v), 'info')
   assert.equal(chipKind(v), 'not_selected')
-  assert.deepEqual(statesForReason(chipKind(v)), ['not_run', 'missing_input', 'new'])
+  assert.deepEqual(statesForReason(chipKind(v)), [])
   assert.equal(chipKind({ ...v, excluded: 1 }), 'excluded')
   const red = verdict({ not_selected: 3, reasons: [{ kind: 'not_run', count: 1, glyph: '○', text: '○ 1 not run' }] })
   assert.equal(chipKind(red), 'not_run')
