@@ -44,6 +44,8 @@ import type { KeyScope } from './keyScope'
 export interface HypothesisInfo {
   pipeline_id: string
   name: string
+  /** Whether it has a tab; a closed one differs in nothing else. */
+  open: boolean
   research_question: string
   hypothesis_statement: string
   evidence_for: string[]
@@ -80,23 +82,20 @@ export default function HypothesisTabs() {
     callBackend('list_hypotheses')
       .then(d => {
         const reply = d as { hypotheses: HypothesisInfo[]; key_scope_choices?: Record<string, string[]> }
-        setHypotheses(reply.hypotheses)
+        setHypotheses(reply.hypotheses.filter(h => h.open))
+        setHiddenPipelines(reply.hypotheses.filter(h => !h.open).map(h => ({ ...h, is_hypothesis: true })))
         setScopeChoices(reply.key_scope_choices ?? {})
       })
       .catch(console.error)
   }, [])
 
-  const fetchHidden = useCallback(() => {
-    callBackend('get_hidden_pipelines')
-      .then(d => setHiddenPipelines((d as { pipelines: HiddenPipelineInfo[] }).pipelines))
-      .catch(console.error)
-  }, [])
+  const fetchHidden = fetchHypotheses
 
-  useEffect(() => { fetchHypotheses(); fetchHidden() }, [fetchHypotheses, fetchHidden])
+  useEffect(() => { fetchHypotheses() }, [fetchHypotheses])
 
   useBackendMessage(useCallback((msg) => {
-    if (msg.type === 'dag_updated' || msg.method === 'dag_updated') { fetchHypotheses(); fetchHidden() }
-  }, [fetchHypotheses, fetchHidden]))
+    if (msg.type === 'dag_updated' || msg.method === 'dag_updated') fetchHypotheses()
+  }, [fetchHypotheses]))
 
   // If the breadcrumb's root was hidden in a prior session (e.g. 'main'
   // itself), the page reloads pointed at a scope that's no longer visible
@@ -112,7 +111,7 @@ export default function HypothesisTabs() {
   }, [hypotheses])
 
   const handleRestore = (pid: string) => {
-    callBackend('unhide_pipeline', { pipeline_id: pid })
+    callBackend('set_pipeline_open', { pipeline_id: pid, open: true, source: 'strip' })
       .then(() => { setError(''); fetchHypotheses(); fetchHidden() })
       .catch(err => setError((err as Error).message))
   }
@@ -257,7 +256,7 @@ export default function HypothesisTabs() {
           }
           setError('')
           const listRes = await callBackend('list_hypotheses') as { hypotheses: HypothesisInfo[] }
-          setHypotheses(listRes.hypotheses)
+          setHypotheses(listRes.hypotheses.filter(h => h.open))
           fetchHidden()
           const imported = listRes.hypotheses.find(h => h.pipeline_id === r.pipeline_id)
           jumpToRoot(r.pipeline_id, imported?.name ?? r.pipeline_id)
@@ -284,7 +283,7 @@ export default function HypothesisTabs() {
   }
 
   const handleDelete = (pid: string) => {
-    callBackend('delete_hypothesis', { pipeline_id: pid })
+    callBackend('set_pipeline_open', { pipeline_id: pid, open: false, source: 'strip' })
       .then(() => {
         setError('')
         fetchHypotheses()

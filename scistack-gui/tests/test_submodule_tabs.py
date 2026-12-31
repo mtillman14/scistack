@@ -401,6 +401,18 @@ class TestEachTabHasItsOwnSettings:
         assert facts(two_tabs["sts"])["LoadedEMG"][0]["locations"] == [{"subject": "3"}]
 
 
+class TestAClosedTabStillHoldsItsSubmodules:
+    def test_closing_changes_no_tab_question(self, client, two_tabs):
+        from scistack_gui.domain.tabs import tab_for, tabs_placing
+
+        db, pre, sts = get_db(), two_tabs["pre"], two_tabs["sts"]
+        ps.set_open(db, sts, False)
+        assert tabs_placing(db, pre) == {"main", sts}
+        assert tab_for(db, pre) is None, "two tabs hold it and none was named"
+        with within_tab(sts):
+            assert tab_for(db, pre) == sts
+
+
 class TestSettingsFollowTheTab:
     def test_a_submodule_set_up_before_it_is_placed_keeps_its_settings(self, client):
         new = lambda n: client.post("/api/pipelines", json={"name": n}).json()["pipeline_id"]

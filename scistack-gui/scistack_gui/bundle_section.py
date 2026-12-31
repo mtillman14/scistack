@@ -11,8 +11,8 @@ and the root canvas ``main`` is filled
 rather than forked into "main (imported)". The new database has no starter
 rows (plan D13), so the root comes from the bundle like every pipeline.
 
-Hidden pipelines are not exported (hidden means removed from the project's
-working set; feedback_never_delete_mark_hidden). Hidden edges are captured
+Removed submodules are not exported (feedback_never_delete_mark_hidden). A
+closed pipeline is, and arrives closed (``open``). Hidden edges are captured
 but applied only when the bundle carries run history (portability Stage 7),
 since they hide history-derived connections.
 """
@@ -38,7 +38,7 @@ class GuiSection:
     name = "gui"
 
     def export(self, ctx) -> "dict[str, bytes]":
-        """Capture every visible pipeline. The project must be open WITH
+        """Capture every pipeline, closed ones too. The project must be open WITH
         discovery (``headless.open_for_export``): the canvas is built with the
         code registry."""
         from scistack_gui.stores import pipeline_store as ps
@@ -53,6 +53,7 @@ class GuiSection:
         library_ids = {r["pipeline_id"] for r in ps.list_library_pipelines(db)}
         pipelines = [p for p in ps.list_pipelines(db) if p["pipeline_id"] not in library_ids]
         pipeline_ids = [p["pipeline_id"] for p in pipelines]
+        closed = {h["pipeline_id"] for h in ps.list_hypotheses(db) if not h["open"]}
         snap = canvas_snapshot.capture(db, pipeline_ids)
         payload = {
             "gui_format": GUI_FORMAT,
@@ -65,6 +66,7 @@ class GuiSection:
                     "pipeline_id": p["pipeline_id"],
                     "name": p["name"],
                     "hypothesis": portability_service.hypothesis_of(db, p["pipeline_id"]),
+                    "open": p["pipeline_id"] not in closed,
                 }
                 for p in pipelines
             ],
@@ -126,6 +128,8 @@ class GuiSection:
                 raise ValueError(f"the new project already has pipeline {pid!r}")
             resolution[pid] = pid
             portability_service.apply_hypothesis(db, pid, p.get("hypothesis"))
+            if p.get("open") is False:
+                ps.set_open(db, pid, False, source="bundle")
 
         # Library pipelines arrive EMPTY, owned, with no definition hash: the
         # first open with discovery finds the hash differs and seeds their

@@ -2,10 +2,10 @@
 Nested-pipeline scopes and hypotheses — the handler table for both
 transports (``api/handlers.py``; plan-gui-nested-pipelines.md Part A).
 
-    GET    /api/pipelines                      list_pipelines — VISIBLE scopes + use edges
+    GET    /api/pipelines                      list_pipelines — scopes (closed too) + use edges
     POST   /api/pipelines                      create_pipeline
     PUT    /api/pipelines/{pipeline_id}        rename_pipeline (root included)
-    DELETE /api/pipelines/{pipeline_id}        delete_pipeline — hide (guards apply;
+    DELETE /api/pipelines/{pipeline_id}        delete_pipeline — remove a submodule (guards apply;
                                                never deletes data — pipeline_store.hide_pipeline)
     POST   /api/pipelines/{pipeline_id}/unhide unhide_pipeline
     GET    /api/pipelines/hidden               get_hidden_pipelines (restore panel)
@@ -25,14 +25,14 @@ transports (``api/handlers.py``; plan-gui-nested-pipelines.md Part A).
     POST   /api/pipelines/{pipeline_id}/uses         add_pipeline_use
     PUT    /api/pipeline-uses/{use_id}/binding       update_use_binding
     DELETE /api/pipeline-uses/{use_id}               remove_pipeline_use
-    GET    /api/hypotheses                     list_hypotheses (tabs)
+    GET    /api/hypotheses                     list_hypotheses (top-level pipelines, open or closed)
     POST   /api/hypotheses                     create_hypothesis
     PUT    /api/hypotheses/{pipeline_id}       update_hypothesis (research question,
                                                statement, evidence)
-    DELETE /api/hypotheses/{pipeline_id}       delete_hypothesis — hide
+    POST   /api/hypotheses/{pipeline_id}/open  set_pipeline_open — open or close its tab
     POST   /api/hypotheses/{pipeline_id}/duplicate  duplicate_hypothesis (new tab)
 
-Store-level ValueErrors (cycles, last-visible-pipeline guard, duplicate
+Store-level ValueErrors (cycles, duplicate
 names, unknown ids, binding-key whitelist) map to HTTP 400 with the store's
 message; the RPC transport reports them through its one error frame.
 """
@@ -89,8 +89,17 @@ class PasteNodes(BaseModel):
     y: float | None = 0.0
 
 
+class PipelineOpen(BaseModel):
+    pipeline_id: str
+    open: bool
+    #: What asked, for the log: strip, list, start, link.
+    source: str = "api"
+
+
 class ImportPipeline(BaseModel):
     document: dict
+    #: False: a top-level pipeline arrives closed ("Open after import").
+    open: bool = True
 
 
 class PortRename(BaseModel):
@@ -191,9 +200,8 @@ def _update_hypothesis(req: HypothesisUpdate) -> dict:
     )
 
 
-def _delete_hypothesis(req: PipelineRef) -> dict:
-    """Hides the hypothesis (never deletes data) — see scope_service.hide_hypothesis."""
-    return scope_service.hide_hypothesis(req.pipeline_id)
+def _set_pipeline_open(req: PipelineOpen) -> dict:
+    return scope_service.set_pipeline_open(req.pipeline_id, req.open, req.source)
 
 
 def _get_pipeline_interface(req: PipelineRef) -> dict:
@@ -252,7 +260,7 @@ def _export_pipeline_code(req: PipelineRef) -> dict:
 
 def _import_pipeline(req: ImportPipeline) -> dict:
     """Recreate an exported document with fresh ids (to-do #7)."""
-    return scope_service.import_pipeline(req.document)
+    return scope_service.import_pipeline(req.document, is_open=req.open)
 
 
 def _get_pipeline_plan(db, req: PipelinePlanQuery) -> list:
@@ -305,15 +313,15 @@ _NO_DB = {"needs_db": False}
 
 SCOPE_HANDLERS: tuple[Handler, ...] = (
     Handler("list_pipelines", "/pipelines", None, _list_pipelines, http_method="GET", **_NO_DB),
-    Handler("create_pipeline", "/pipelines", PipelineCreate, _create_pipeline, http_errors=_BAD_REQUEST, **_NO_DB, undoable=True, undo_label="new pipeline"),
-    Handler("rename_pipeline", "/pipelines/{pipeline_id}", PipelineRename, _rename_pipeline, http_method="PUT", http_errors=_BAD_REQUEST, **_NO_DB, undoable=True, undo_label="rename pipeline"),
+    Handler("create_pipeline", "/pipelines", PipelineCreate, _create_pipeline, http_errors=_BAD_REQUEST, **_NO_DB, undoable=True, undo_label="new pipeline", notify_pipelines_changed=True),
+    Handler("rename_pipeline", "/pipelines/{pipeline_id}", PipelineRename, _rename_pipeline, http_method="PUT", http_errors=_BAD_REQUEST, **_NO_DB, undoable=True, undo_label="rename pipeline", notify_pipelines_changed=True),
     Handler("delete_pipeline", "/pipelines/{pipeline_id}", PipelineRef, _delete_pipeline, http_method="DELETE", http_errors=_BAD_REQUEST, **_NO_DB, undoable=True, undo_label="remove pipeline"),
     Handler("unhide_pipeline", "/pipelines/{pipeline_id}/unhide", PipelineRef, _unhide_pipeline, http_errors=_BAD_REQUEST, body=False, **_NO_DB, undoable=True, undo_label="restore pipeline"),
     Handler("get_hidden_pipelines", "/pipelines/hidden", None, _get_hidden_pipelines, http_method="GET", **_NO_DB),
     Handler("list_hypotheses", "/hypotheses", None, _list_hypotheses, http_method="GET", **_NO_DB),
-    Handler("create_hypothesis", "/hypotheses", PipelineCreate, _create_hypothesis, http_errors=_BAD_REQUEST, **_NO_DB, undoable=True, undo_label="new hypothesis"),
-    Handler("update_hypothesis", "/hypotheses/{pipeline_id}", HypothesisUpdate, _update_hypothesis, http_method="PUT", http_errors=_BAD_REQUEST, **_NO_DB, undoable=True, undo_label="edit hypothesis"),
-    Handler("delete_hypothesis", "/hypotheses/{pipeline_id}", PipelineRef, _delete_hypothesis, http_method="DELETE", http_errors=_BAD_REQUEST, **_NO_DB, undoable=True, undo_label="remove hypothesis"),
+    Handler("create_hypothesis", "/hypotheses", PipelineCreate, _create_hypothesis, http_errors=_BAD_REQUEST, **_NO_DB, undoable=True, undo_label="new hypothesis", notify_pipelines_changed=True),
+    Handler("update_hypothesis", "/hypotheses/{pipeline_id}", HypothesisUpdate, _update_hypothesis, http_method="PUT", http_errors=_BAD_REQUEST, **_NO_DB, undoable=True, undo_label="edit hypothesis", notify_pipelines_changed=True),
+    Handler("set_pipeline_open", "/hypotheses/{pipeline_id}/open", PipelineOpen, _set_pipeline_open, http_errors=_BAD_REQUEST, **_NO_DB, undoable=True, undo_label="open or close pipeline", notify_pipelines_changed=True),
     Handler("get_pipeline_interface", "/pipelines/{pipeline_id}/interface", PipelineRef, _get_pipeline_interface, http_method="GET", **_NO_DB),
     Handler("rename_port", "/ports/rename", PortRename, _rename_port, http_errors=_BAD_REQUEST, **_NO_DB, undoable=True, undo_label="rename port"),
     Handler("get_port_default_info", "/ports/{node_id}/default", PortRef, _get_port_default_info, http_method="GET", http_errors=_BAD_REQUEST, **_NO_DB),
@@ -321,11 +329,11 @@ SCOPE_HANDLERS: tuple[Handler, ...] = (
     Handler("duplicate_placement", "/pipeline-uses/{use_id}/duplicate", PlacementDuplicate, _duplicate_placement, http_errors=_BAD_REQUEST, **_NO_DB, undoable=True, undo_label="duplicate submodule"),
     Handler("extract_to_submodule", "/pipelines/{pipeline_id}/extract", ExtractToSubmodule, _extract_to_submodule, http_errors=_BAD_REQUEST, **_NO_DB, undoable=True, undo_label="extract to submodule"),
     Handler("duplicate_pipeline", "/pipelines/{pipeline_id}/duplicate", PipelineRename, _duplicate_pipeline, http_errors=_BAD_REQUEST, **_NO_DB, undoable=True, undo_label="duplicate pipeline"),
-    Handler("duplicate_hypothesis", "/hypotheses/{pipeline_id}/duplicate", PipelineRename, _duplicate_hypothesis, http_errors=_BAD_REQUEST, **_NO_DB, undoable=True, undo_label="duplicate hypothesis"),
+    Handler("duplicate_hypothesis", "/hypotheses/{pipeline_id}/duplicate", PipelineRename, _duplicate_hypothesis, http_errors=_BAD_REQUEST, **_NO_DB, undoable=True, undo_label="duplicate hypothesis", notify_pipelines_changed=True),
     Handler("paste_nodes", "/pipelines/{pipeline_id}/paste-nodes", PasteNodes, _paste_nodes, http_errors=_BAD_REQUEST, **_NO_DB, undoable=True, undo_label="paste"),
     Handler("export_pipeline", "/pipelines/{pipeline_id}/export", PipelineRef, _export_pipeline, http_method="GET", http_errors=_BAD_REQUEST, **_NO_DB),
     Handler("export_pipeline_code", "/pipelines/{pipeline_id}/export-code", PipelineRef, _export_pipeline_code, http_method="GET", http_errors=_BAD_REQUEST, **_NO_DB),
-    Handler("import_pipeline", "/pipelines/import", ImportPipeline, _import_pipeline, http_errors=_BAD_REQUEST, **_NO_DB, undoable=True, undo_label="import pipeline"),
+    Handler("import_pipeline", "/pipelines/import", ImportPipeline, _import_pipeline, http_errors=_BAD_REQUEST, **_NO_DB, undoable=True, undo_label="import pipeline", notify_pipelines_changed=True),
     Handler("get_pipeline_plan", "/pipelines/{pipeline_id}/plan", PipelinePlanQuery, _get_pipeline_plan, http_method="GET", http_errors=_BAD_REQUEST, shares_reads=True),
     Handler("start_pipeline_run", "/pipelines/{pipeline_id}/run", PipelineRunRequest, _start_pipeline_run, http_errors=_BAD_REQUEST, wants_transport=True, **_NO_DB, undoable=False),
     Handler("add_pipeline_use", "/pipelines/{parent_pipeline_id}/uses", UseCreate, _add_pipeline_use, http_errors=_BAD_REQUEST, **_NO_DB, undoable=True, undo_label="place pipeline"),

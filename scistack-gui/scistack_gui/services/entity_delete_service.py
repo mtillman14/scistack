@@ -321,9 +321,6 @@ def _submodule_plan(db, pipeline_id: str) -> dict:
             library_lock.check_scope(db, u["parent_pipeline_id"], "removing a submodule")
         except Exception as exc:
             blocked.append(f"{entry['pipeline_name']}: {exc}")
-    visible = [p for p in pipelines.values() if not p.get("hidden")]
-    if not me.get("hidden") and len(visible) <= 1:
-        blocked.append("It is the last visible pipeline.")
     return {
         "ok": True,
         "kind": "submodule",

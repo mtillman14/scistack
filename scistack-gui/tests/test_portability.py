@@ -15,6 +15,8 @@ Two flavors:
 
 from __future__ import annotations
 
+import pytest
+
 from scistack_gui.stores import pipeline_store as ps
 from scistack_gui.runtime.db import get_db
 from scistack_gui.services.portability_service import (
@@ -499,6 +501,35 @@ class TestHiddenPipelineReimport:
         assert result["pipeline_id"] == pid
         assert pid in {p["pipeline_id"] for p in ps.list_pipelines(db)}  # visible again
         assert [p["name"] for p in ps.list_pipelines(db)].count("test") == 1  # no duplicate
+
+    def _tab_document(self, client, name="ROM"):
+        pid = client.post("/api/hypotheses", json={"name": name}).json()["pipeline_id"]
+        client.put("/api/layout/v_in", json={
+            "x": 0, "y": 0, "node_type": "variableNode", "label": "RawSignal", "pipeline_id": pid,
+        })
+        return pid, export_pipeline(get_db(), pid)
+
+    @pytest.mark.parametrize("was_open, asked, ends_open", [
+        (False, True, True),    # importing it again opens it
+        (False, False, False),  # "Open after import" off: stays closed
+        (True, False, True),    # it had a tab already: that is not taken away
+    ])
+    def test_reimport_of_an_identical_pipeline(self, client, was_open, asked, ends_open):
+        pid, document = self._tab_document(client)
+        db = get_db()
+        ps.set_open(db, pid, was_open)
+        r = client.post("/api/pipelines/import", json={"document": document, "open": asked})
+        assert r.status_code == 200 and r.json()["pipeline_id"] == pid, r.text
+        tabs = {h["pipeline_id"]: h["open"] for h in ps.list_hypotheses(db)}
+        assert tabs == {"main": True, pid: ends_open}, "no duplicate"
+
+    def test_a_new_import_can_arrive_closed(self, client, tmp_path):
+        pid, document = self._tab_document(client)
+        target_db = self._second_db(tmp_path)
+        import_pipeline_document(target_db, document, is_open=False)
+        assert {h["pipeline_id"]: h["open"] for h in ps.list_hypotheses(target_db)} == {
+            "main": True, pid: False,
+        }
 
     def test_reimport_name_collision_with_unrelated_hidden_pipeline_is_suffixed(self, client, tmp_path):
         """The latent gap the bug report actually hit: the colliding name

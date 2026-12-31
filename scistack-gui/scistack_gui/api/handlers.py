@@ -111,6 +111,10 @@ class Handler:
     #: ``"graph_changed": False`` sends the notice with that field: the side
     #: panels read again, the canvas does not rebuild.
     notify_dag_updated: bool = False
+    #: Push ``pipelines_changed`` to every client after a successful call: the
+    #: list of pipelines, a name, a description or what is open changed. The tab
+    #: strip and the Pipelines lists read again; no canvas is rebuilt.
+    notify_pipelines_changed: bool = False
     #: Run the call inside scidb's ``current_record_snapshot``: "which records
     #: are current", lineage and settings are each read once per call and
     #: again after a write. For read-only calls that ask them of many
@@ -213,6 +217,10 @@ class Handler:
                     change.get("id"),
                 )
             result = self.call(*args, **kwargs)
+        if self.notify_pipelines_changed and _succeeded(result):
+            from scistack_gui.runtime.ws_hub import push_message
+
+            push_message({"type": "pipelines_changed", "method": self.name})
         if self.notify_dag_updated and _succeeded(result):
             from scistack_gui.runtime.ws_hub import push_message
 

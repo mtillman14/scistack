@@ -559,7 +559,9 @@ def apply_globals(
     }
 
 
-def import_pipeline_document(db, document: dict, *, discovered: bool = True) -> dict:
+def import_pipeline_document(
+    db, document: dict, *, discovered: bool = True, is_open: bool = True
+) -> dict:
     """Recreate an exported document in ``db``. Pipeline ids are preserved
     as the portable identity used for reuse/fork decisions — see module
     docstring's "Identity-based reuse"; node/edge/use ids are always fresh
@@ -572,7 +574,10 @@ def import_pipeline_document(db, document: dict, *, discovered: bool = True) -> 
     that need the code registry -- adding missing PathInputs/Sweeps to the
     target's source, and checking that every label resolves -- and reports
     them as ``deferred`` / ``unresolved_labels=None`` instead. Nothing here
-    imports user code."""
+    imports user code.
+
+    ``is_open=False``: a top-level pipeline arrives closed (the "Open after
+    import" box). One reused because it was already here and open stays open."""
     from scistack_gui.stores import pipeline_store as ps
     from scistack_gui.services import canvas_snapshot
 
@@ -590,6 +595,7 @@ def import_pipeline_document(db, document: dict, *, discovered: bool = True) -> 
     # uniqueness check, so a name suffix decided here never turns out to
     # collide with a hidden pipeline down the line.
     existing_names = {p["name"] for p in ps.list_all_pipelines(db)}
+    was_open = {h["pipeline_id"] for h in ps.list_hypotheses(db) if h["open"]}
     resolution: dict[str, str] = {}
     reused_pipelines: set[str] = set()
     new_root_pid = _resolve_pipeline(
@@ -601,6 +607,8 @@ def import_pipeline_document(db, document: dict, *, discovered: bool = True) -> 
         for old_pid in reused_pipelines
     )
     apply_hypothesis(db, new_root_pid, document.get("hypothesis"))
+    if any(h["pipeline_id"] == new_root_pid for h in ps.list_hypotheses(db)):
+        ps.set_open(db, new_root_pid, is_open or new_root_pid in was_open, source="import")
 
     # A reused pipeline's own content already exists verbatim as part of the
     # local match; only created/forked pipelines receive the snapshot. A use

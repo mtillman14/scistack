@@ -81,27 +81,10 @@ class TestPipelineScopes:
         names = {p["pipeline_id"]: p["name"] for p in ps.list_pipelines(db)}
         assert names["main"] == "other"
 
-    def test_cannot_hide_last_remaining_pipeline(self, layout_path):
+    def test_a_top_level_pipeline_is_closed_never_removed(self, layout_path):
         db = get_db()
-        with pytest.raises(ValueError, match="last remaining"):
+        with pytest.raises(ValueError, match="closed, not removed"):
             ps.hide_pipeline(db, "main")
-
-    def test_root_can_be_hidden_when_sibling_exists(self, layout_path):
-        db = get_db()
-        sibling = ps.create_pipeline(db, "sibling")
-
-        ps.hide_pipeline(db, "main")
-
-        assert "main" not in {p["pipeline_id"] for p in ps.list_pipelines(db)}
-        hidden = {p["pipeline_id"]: p for p in ps.list_hidden_pipelines(db)}
-        assert "main" in hidden
-
-        # Hiding the last visible one now (only `sibling` left) is rejected.
-        with pytest.raises(ValueError, match="last remaining"):
-            ps.hide_pipeline(db, sibling)
-
-        ps.unhide_pipeline(db, "main")
-        assert "main" in {p["pipeline_id"] for p in ps.list_pipelines(db)}
 
     def test_hide_used_pipeline_rejected(self, layout_path):
         db = get_db()
@@ -179,33 +162,87 @@ class TestHypotheses:
         with pytest.raises(ValueError, match="not a hypothesis"):
             ps.update_hypothesis(db, pid, research_question="x")
 
-    def test_hide_hypothesis_preserves_pipeline_and_tag(self, layout_path):
+    def test_closing_changes_only_open(self, layout_path):
         db = get_db()
-        pid = ps.create_hypothesis(db, "gait symmetry")
+        pid = ps.create_hypothesis(db, "ROM")
         ps.update_hypothesis(db, pid, research_question="Does symmetry change?")
+        before = {h["pipeline_id"]: h for h in ps.list_hypotheses(db)}[pid]
+        assert before["open"] is True
 
-        ps.hide_hypothesis(db, pid)
+        ps.set_open(db, pid, False)
 
-        assert pid not in {p["pipeline_id"] for p in ps.list_pipelines(db)}
-        assert pid not in {h["pipeline_id"] for h in ps.list_hypotheses(db)}
-        hidden = {p["pipeline_id"]: p for p in ps.list_hidden_pipelines(db)}
-        assert hidden[pid]["is_hypothesis"] is True
+        after = {h["pipeline_id"]: h for h in ps.list_hypotheses(db)}[pid]
+        assert after == {**before, "open": False}
+        # Still in what exports, names and pickers read, and not "removed".
+        assert {"pipeline_id": pid, "name": "ROM"} in ps.list_pipelines(db)
+        assert ps.list_hidden_pipelines(db) == []
+        assert ps.get_pipeline(db, pid)["hidden"] is False
+        assert not any(p["hidden"] for p in ps.list_all_pipelines(db))
 
-        ps.unhide_pipeline(db, pid)
-        (hyp,) = [h for h in ps.list_hypotheses(db) if h["pipeline_id"] == pid]
-        # Never delete data: research question survived the hide untouched.
-        assert hyp["research_question"] == "Does symmetry change?"
+        ps.set_open(db, pid, True)
+        assert {h["pipeline_id"]: h for h in ps.list_hypotheses(db)}[pid] == before
 
-    def test_hide_root_hypothesis_rejected_when_alone(self, layout_path):
+    def test_the_last_open_pipeline_can_be_closed(self, layout_path):
         db = get_db()
-        with pytest.raises(ValueError, match="last remaining"):
-            ps.hide_hypothesis(db, "main")
+        ps.set_open(db, "main", False)
+        assert [h["open"] for h in ps.list_hypotheses(db)] == [False]
 
-    def test_hide_root_hypothesis_allowed_with_sibling(self, layout_path):
+    def test_a_closed_canvas_is_still_top_level(self, layout_path):
+        """A closed tab counted as a submodule would offer ports and lose its
+        run states."""
+        from scistack_gui.services import scope_service
+
         db = get_db()
-        ps.create_hypothesis(db, "gait symmetry")
-        ps.hide_hypothesis(db, "main")
-        assert "main" not in {h["pipeline_id"] for h in ps.list_hypotheses(db)}
+        ps.set_open(db, "main", False)
+        assert scope_service.is_hypothesis(db, "main")
+        assert not scope_service.accepts_ports(db, "main")
+
+    def test_closing_a_placed_pipeline_keeps_its_placement(self, layout_path):
+        db = get_db()
+        pid = ps.create_hypothesis(db, "shared")
+        use = ps.add_pipeline_use(db, "main", pid)
+        ps.set_open(db, pid, False)
+        assert [u["use_id"] for u in ps.get_pipeline_uses(db)] == [use]
+        ps.add_pipeline_use(db, "main", pid)  # and it can be placed again
+
+    def test_a_submodule_has_no_tab_to_close(self, layout_path):
+        db = get_db()
+        pid = ps.create_pipeline(db, "loading")
+        with pytest.raises(ValueError, match="not a top-level pipeline"):
+            ps.set_open(db, pid, False)
+
+
+class TestNewProject:
+    """Decision D2: the start screen shows while nothing has been done."""
+
+    def _new(self, client):
+        return client.get("/api/hypotheses").json()["new_project"]
+
+    def test_only_an_untouched_main_is_new(self, client):
+        client_db = get_db()
+        from scistack_gui.services.scope_service import is_new_project
+
+        # The fixture database has runs, so it is not new.
+        assert self._new(client) is False
+        assert is_new_project(client_db, ps.list_hypotheses(client_db)) is False
+
+    def test_an_empty_database(self, tmp_path):
+        from scidb import configure_database
+        from scistack_gui.services.scope_service import is_new_project
+
+        db = configure_database(tmp_path / "new.duckdb", ["subject"])
+        new = lambda: is_new_project(db, ps.list_hypotheses(db))
+        assert new() is True
+        ps.write_manual_node(db, "n1", "functionNode", "fn_a")
+        assert new() is False, "a step is placed"
+
+    def test_naming_main_ends_it(self, tmp_path):
+        from scidb import configure_database
+        from scistack_gui.services.scope_service import is_new_project
+
+        db = configure_database(tmp_path / "new.duckdb", ["subject"])
+        ps.rename_pipeline(db, "main", "ROM")
+        assert is_new_project(db, ps.list_hypotheses(db)) is False
 
 
 class TestHypothesisApi:
@@ -221,7 +258,7 @@ class TestHypothesisApi:
         ids = {h["pipeline_id"] for h in client.get("/api/hypotheses").json()["hypotheses"]}
         assert ids == {"main", pid}
 
-    def test_update_and_delete(self, client):
+    def test_update_and_close(self, client):
         pid = client.post("/api/hypotheses", json={"name": "gait symmetry"}).json()[
             "pipeline_id"
         ]
@@ -238,18 +275,16 @@ class TestHypothesisApi:
         assert hyps[pid]["research_question"] == "Does symmetry change over time?"
         assert hyps[pid]["evidence_for"] == ["week 4 trend"]
 
-        assert client.delete(f"/api/hypotheses/{pid}").status_code == 200
-        ids = {h["pipeline_id"] for h in client.get("/api/hypotheses").json()["hypotheses"]}
-        assert pid not in ids
+        r = client.post(f"/api/hypotheses/{pid}/open", json={"open": False, "source": "strip"})
+        assert r.status_code == 200, r.text
+        hyps = {h["pipeline_id"]: h for h in client.get("/api/hypotheses").json()["hypotheses"]}
+        assert hyps[pid]["open"] is False and hyps["main"]["open"] is True
 
-    def test_last_remaining_hypothesis_delete_is_400(self, client):
-        assert client.delete("/api/hypotheses/main").status_code == 400
+    def test_closing_the_last_one_is_accepted(self, client):
+        assert client.post("/api/hypotheses/main/open", json={"open": False}).status_code == 200
 
-    def test_root_hypothesis_delete_succeeds_with_sibling(self, client):
-        client.post("/api/hypotheses", json={"name": "gait symmetry"})
-        assert client.delete("/api/hypotheses/main").status_code == 200
-        ids = {h["pipeline_id"] for h in client.get("/api/hypotheses").json()["hypotheses"]}
-        assert "main" not in ids
+    def test_opening_an_unknown_one_is_400(self, client):
+        assert client.post("/api/hypotheses/nope/open", json={"open": True}).status_code == 400
 
 
 # ---------------------------------------------------------------------------
@@ -431,15 +466,25 @@ class TestScopeApi:
         assert r.status_code == 200
         assert r.json()["pipeline_id"] != pid
 
-    def test_last_remaining_pipeline_guard_is_400_but_rename_succeeds(self, client):
-        # 'main' has no special protection — only the "don't hide the last
-        # visible pipeline" guard applies, same as any other pipeline.
+    def test_a_tab_is_never_removed_and_main_can_be_renamed(self, client):
+        client.post("/api/pipelines", json={"name": "submodule"})
         assert client.delete("/api/pipelines/main").status_code == 400
-        r = client.put("/api/pipelines/main", json={"name": "x"})
-        assert r.status_code == 200
+        assert client.put("/api/pipelines/main", json={"name": "x"}).status_code == 200
 
-        client.post("/api/pipelines", json={"name": "sibling"})
-        assert client.delete("/api/pipelines/main").status_code == 200
+    def test_only_changes_to_the_list_say_so(self, client, monkeypatch):
+        """`pipelines_changed` is how every list and the tab strip read again."""
+        from scistack_gui.runtime import ws_hub
+
+        sent = []
+        monkeypatch.setattr(ws_hub, "push_message", lambda m: sent.append(m["type"]))
+        pid = client.post("/api/hypotheses", json={"name": "ROM"}).json()["pipeline_id"]
+        client.put(f"/api/pipelines/{pid}", json={"name": "ROM 2"})
+        client.post(f"/api/hypotheses/{pid}/open", json={"open": False})
+        assert sent.count("pipelines_changed") == 3
+        assert "dag_updated" not in sent, "no canvas is rebuilt for these"
+        client.get("/api/hypotheses")
+        client.post("/api/hypotheses/nope/open", json={"open": True})
+        assert sent.count("pipelines_changed") == 3
 
     def test_use_flow_and_pipeline_node_on_parent_canvas(self, client):
         pid = client.post("/api/pipelines", json={"name": "loading"}).json()[

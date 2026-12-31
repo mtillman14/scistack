@@ -104,6 +104,19 @@ def test_a_whole_project_imports_into_a_new_project(client, tmp_path):
     assert layout_store.read_notes()["variable:RawSignal"] == "from the force plate"
 
 
+def test_a_closed_pipeline_is_exported_and_arrives_closed(client, tmp_path):
+    from scistack_gui.headless import import_project_bundle
+
+    hid = _build_source(client)
+    ps.set_open(get_db(), hid, False)
+    import_project_bundle(_export(tmp_path), tmp_path / "copy")
+    db = get_db()
+    assert {h["pipeline_id"]: h["open"] for h in ps.list_hypotheses(db)} == {
+        "main": True, hid: False,
+    }
+    _node_by_label(db, hid, "custom_proc")  # with its canvas
+
+
 def test_import_runs_none_of_the_bundles_code(client, tmp_path):
     """The new project's code is not imported while it is being created
     (the bundle has not been trusted)."""

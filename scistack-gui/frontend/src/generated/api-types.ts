@@ -173,7 +173,6 @@ export interface ApiParams {
   delete_entity: EntityDeleteRequest
   delete_entity_plan: EntityDeleteRequest
   delete_glue: GlueName
-  delete_hypothesis: PipelineRef
   delete_key_order: KeyOrderDelete
   delete_layout: NodeRef
   delete_parameter: NamedInScope
@@ -314,6 +313,7 @@ export interface ApiParams {
   set_output_folder: PathBody
   set_output_ports: OutputPorts
   set_path_input_folder: PathInputFolder
+  set_pipeline_open: PipelineOpen
   set_port_default: PortDefault
   set_schema_key_type: SchemaKeyTypeUpdate
   set_shown_argument: ShownArgument
@@ -570,13 +570,6 @@ export interface GlueName {
 }
 /**
  * This interface was referenced by `ApiParams`'s JSON-Schema
- * via the `definition` "PipelineRef".
- */
-export interface PipelineRef {
-  pipeline_id: string
-}
-/**
- * This interface was referenced by `ApiParams`'s JSON-Schema
  * via the `definition` "KeyOrderDelete".
  */
 export interface KeyOrderDelete {
@@ -589,6 +582,13 @@ export interface KeyOrderDelete {
 export interface NamedInScope {
   name: string
   pipeline_id?: string | null
+}
+/**
+ * This interface was referenced by `ApiParams`'s JSON-Schema
+ * via the `definition` "PipelineRef".
+ */
+export interface PipelineRef {
+  pipeline_id: string
 }
 /**
  * This interface was referenced by `ApiParams`'s JSON-Schema
@@ -911,6 +911,7 @@ export interface ImportRequest {
  */
 export interface ImportPipeline {
   document: object
+  open?: boolean
 }
 /**
  * This interface was referenced by `ApiParams`'s JSON-Schema
@@ -2195,6 +2196,15 @@ export interface PathInputFolder {
   folder?: string | null
   name: string
   only_this?: boolean
+}
+/**
+ * This interface was referenced by `ApiParams`'s JSON-Schema
+ * via the `definition` "PipelineOpen".
+ */
+export interface PipelineOpen {
+  open: boolean
+  pipeline_id: string
+  source?: string
 }
 /**
  * This interface was referenced by `ApiParams`'s JSON-Schema

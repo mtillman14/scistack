@@ -1252,41 +1252,52 @@ def delete_manual_edge(db, edge_id: str) -> None:
 # ---------------------------------------------------------------------------
 
 
+#: What the ``hidden`` column means, decided HERE and nowhere else. A top-level
+#: pipeline (tagged in ``_hypotheses``) that is hidden is CLOSED: only the tab
+#: strip and the pipeline lists care (``list_hypotheses``' ``open``), and it is
+#: exported, named and offered like any other. A submodule that is hidden is
+#: REMOVED. Every reader below reports ``hidden`` as "removed", so no caller
+#: can mistake a closed pipeline for a removed one.
+#: (.claude/plan-pipelines-list.md; `_pipelines` must be aliased ``p``.)
+_REMOVED = (
+    "(p.hidden AND p.pipeline_id NOT IN (SELECT pipeline_id FROM _hypotheses))"
+)
+
+
 def list_pipelines(db) -> list[dict]:
-    """All VISIBLE pipeline scopes: [{"pipeline_id", "name"}], root first.
-    Hidden pipelines (see hide_pipeline) are excluded — use
-    list_hidden_pipelines for those."""
+    """Every pipeline scope of the project: [{"pipeline_id", "name"}], root
+    first. Closed ones included; removed submodules (see ``hide_pipeline``)
+    are not: ``list_hidden_pipelines`` has those."""
     _ensure_tables(db)
     rows = _duck(db).fetchall(
-        "SELECT pipeline_id, name FROM _pipelines WHERE NOT hidden "
-        "ORDER BY (pipeline_id != ?), name",
+        f"SELECT p.pipeline_id, p.name FROM _pipelines p WHERE NOT {_REMOVED} "
+        "ORDER BY (p.pipeline_id != ?), p.name",
         [ROOT_SCOPE],
     )
     return [{"pipeline_id": r[0], "name": r[1]} for r in rows]
 
 
 def list_all_pipelines(db) -> list[dict]:
-    """Every pipeline scope regardless of hidden state:
-    [{"pipeline_id", "name", "hidden"}], root first. Used where a name
-    collision must be avoided against hidden pipelines too (see
-    ``list_pipelines``'s docstring and ``create_pipeline``'s uniqueness
-    check, which already does this)."""
+    """Every pipeline scope, removed submodules too:
+    [{"pipeline_id", "name", "hidden"}], root first; ``hidden`` = removed.
+    Used where a name must not repeat a removed pipeline's either."""
     _ensure_tables(db)
     rows = _duck(db).fetchall(
-        "SELECT pipeline_id, name, hidden FROM _pipelines "
-        "ORDER BY (pipeline_id != ?), name",
+        f"SELECT p.pipeline_id, p.name, {_REMOVED} FROM _pipelines p "
+        "ORDER BY (p.pipeline_id != ?), p.name",
         [ROOT_SCOPE],
     )
     return [{"pipeline_id": r[0], "name": r[1], "hidden": bool(r[2])} for r in rows]
 
 
 def get_pipeline(db, pipeline_id: str) -> "dict | None":
-    """Single pipeline scope by id, regardless of hidden state —
-    {"pipeline_id", "name", "hidden"}, or None if no such pipeline
-    exists locally."""
+    """Single pipeline scope by id, removed or not —
+    {"pipeline_id", "name", "hidden"} (``hidden`` = removed), or None if no
+    such pipeline exists locally."""
     _ensure_tables(db)
     rows = _duck(db).fetchall(
-        "SELECT pipeline_id, name, hidden FROM _pipelines WHERE pipeline_id = ?",
+        f"SELECT p.pipeline_id, p.name, {_REMOVED} FROM _pipelines p "
+        "WHERE p.pipeline_id = ?",
         [pipeline_id],
     )
     if not rows:
@@ -1348,7 +1359,7 @@ def rename_pipeline(db, pipeline_id: str, name: str) -> None:
 def _hard_delete_pipeline(db, pipeline_id: str) -> None:
     """Internal-only, REAL delete of a pipeline scope and its contents.
 
-    Not the user-facing "delete" operation (see hide_pipeline for that —
+    Not the user-facing "delete" operation (see hide_pipeline and set_open for that —
     per project ethos, user-facing removal never deletes data). This exists
     only to roll back a pipeline that never became valid, e.g.
     duplicate_pipeline's post-copy compile-sanity-check failure: there is no
@@ -1379,18 +1390,19 @@ def _hard_delete_pipeline(db, pipeline_id: str) -> None:
 
 
 def hide_pipeline(db, pipeline_id: str) -> None:
-    """Hide a pipeline scope (user-facing "delete") without touching its
-    contents — never delete data, per project ethos (see hide_node/
-    hide_edge/hide_combo for the same pattern at node/edge granularity).
+    """Remove a SUBMODULE from the project's lists (user-facing "delete")
+    without touching its contents — never delete data, per project ethos (see
+    hide_node/hide_edge/hide_combo for the same pattern at node/edge
+    granularity). Positions are left intact so unhide_pipeline fully restores
+    the canvas.
 
-    Refuses any pipeline still placed on another canvas (remove those
-    pipeline nodes first — fail fast beats a canvas silently pointing at
-    invisible content) and refuses to hide the last remaining VISIBLE
-    pipeline — 'main' has no special protection beyond that; it is simply
-    the default hypothesis (see module docstring). Positions are left
-    intact so unhide_pipeline fully restores the canvas.
+    Refuses a submodule still placed on another canvas (remove those pipeline
+    nodes first — fail fast beats a canvas silently pointing at removed
+    content), and a top-level pipeline: that one is closed (``set_open``).
     """
     _ensure_tables(db)
+    if _current(db, HYPOTHESES, "pipeline_id = ?", [pipeline_id]):
+        raise ValueError("a top-level pipeline is closed, not removed")
     consumers = _duck(db).fetchall(
         "SELECT p.name FROM _pipeline_uses u JOIN _pipelines p "
         "ON p.pipeline_id = u.parent_pipeline_id WHERE u.child_pipeline_id = ?",
@@ -1401,11 +1413,6 @@ def hide_pipeline(db, pipeline_id: str) -> None:
         raise ValueError(
             f"pipeline is still used by {names} — remove those pipeline nodes first"
         )
-    visible_count = _duck(db).fetchall(
-        "SELECT COUNT(*) FROM _pipelines WHERE NOT hidden"
-    )[0][0]
-    if visible_count <= 1:
-        raise ValueError("cannot hide the last remaining pipeline")
     _set_columns(
         db, PIPELINES, "pipeline_id = ?", [pipeline_id], {"hidden": True}, "hide_pipeline"
     )
@@ -1422,19 +1429,13 @@ def unhide_pipeline(db, pipeline_id: str) -> None:
 
 
 def list_hidden_pipelines(db) -> list[dict]:
-    """Hidden pipelines: [{"pipeline_id", "name", "is_hypothesis"}] — the
-    restore panel's data (both the hypothesis-tab strip and the plain
-    Submodules list draw from this same set)."""
+    """Removed submodules: [{"pipeline_id", "name"}] — the restore panel's
+    data. A closed top-level pipeline is not one (``list_hypotheses``)."""
     _ensure_tables(db)
     rows = _duck(db).fetchall(
-        "SELECT p.pipeline_id, p.name, h.pipeline_id IS NOT NULL "
-        "FROM _pipelines p LEFT JOIN _hypotheses h ON h.pipeline_id = p.pipeline_id "
-        "WHERE p.hidden ORDER BY p.name"
+        f"SELECT p.pipeline_id, p.name FROM _pipelines p WHERE {_REMOVED} ORDER BY p.name"
     )
-    return [
-        {"pipeline_id": r[0], "name": r[1], "is_hypothesis": bool(r[2])}
-        for r in rows
-    ]
+    return [{"pipeline_id": r[0], "name": r[1]} for r in rows]
 
 
 # ---------------------------------------------------------------------------
@@ -1644,29 +1645,29 @@ def _loads_list(raw: "str | None") -> list:
 
 
 def list_hypotheses(db) -> list[dict]:
-    """VISIBLE hypothesis-tagged pipelines, root first: [{"pipeline_id",
-    "name", "research_question", "hypothesis_statement", "evidence_for",
-    "evidence_against"}]. Hidden ones (see hide_pipeline) are excluded —
-    their _hypotheses metadata row is left untouched so unhide_pipeline
-    brings the tab back with research question/evidence intact."""
+    """Every top-level pipeline, root first: [{"pipeline_id", "name", "open",
+    "research_question", "hypothesis_statement", "evidence_for",
+    "evidence_against"}]. ``open`` is whether it has a tab; a closed one
+    differs in nothing else (``set_open``)."""
     _ensure_tables(db)
     rows = _duck(db).fetchall(
-        "SELECT p.pipeline_id, p.name, h.research_question, "
+        "SELECT p.pipeline_id, p.name, NOT p.hidden, h.research_question, "
         "h.hypothesis_statement, h.evidence_for, h.evidence_against "
         "FROM _hypotheses h JOIN _pipelines p ON p.pipeline_id = h.pipeline_id "
-        "WHERE NOT p.hidden ORDER BY (p.pipeline_id != ?), p.name",
+        "ORDER BY (p.pipeline_id != ?), p.name",
         [ROOT_SCOPE],
     )
     return [
         {
             "pipeline_id": pipeline_id,
             "name": name,
+            "open": bool(is_open),
             "research_question": question or "",
             "hypothesis_statement": statement or "",
             "evidence_for": _loads_list(ev_for),
             "evidence_against": _loads_list(ev_against),
         }
-        for pipeline_id, name, question, statement, ev_for, ev_against in rows
+        for pipeline_id, name, is_open, question, statement, ev_for, ev_against in rows
     ]
 
 
@@ -1715,13 +1716,24 @@ def update_hypothesis(
     logger.info("[pipeline_store] update_hypothesis: %s", pipeline_id)
 
 
-def hide_hypothesis(db, pipeline_id: str) -> None:
-    """Hide a hypothesis tab (reuses hide_pipeline's consumer/last-visible
-    guards). Its _hypotheses metadata row is left untouched — unhiding
-    brings the tab back with research question/evidence intact."""
+def set_open(db, pipeline_id: str, is_open: bool, source: str = "api") -> None:
+    """Open or close a top-level pipeline: whether it has a tab. Nothing else
+    changes, so nothing is refused: any of them may be closed, the last open
+    one and one placed on another canvas included. *source*: what asked, for
+    the log (strip, list, start, link, import, bundle)."""
     _ensure_tables(db)
-    hide_pipeline(db, pipeline_id)
-    logger.info("[pipeline_store] hide_hypothesis: %s", pipeline_id)
+    tabs = {h["pipeline_id"]: h for h in list_hypotheses(db)}
+    if pipeline_id not in tabs:
+        raise ValueError(f"'{pipeline_id}' is not a top-level pipeline")
+    _set_columns(
+        db, PIPELINES, "pipeline_id = ?", [pipeline_id], {"hidden": not is_open}, "set_open"
+    )
+    n_open = sum(h["open"] for pid, h in tabs.items() if pid != pipeline_id) + bool(is_open)
+    logger.info(
+        "[pipelines] '%s' (%s) %s (source=%s); %d open, %d closed",
+        tabs[pipeline_id]["name"], pipeline_id, "opened" if is_open else "closed",
+        source, n_open, len(tabs) - n_open,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -2194,7 +2206,7 @@ def list_library_pipelines(db) -> list[dict]:
     _ensure_tables(db)
     rows = _duck(db).fetchall(
         "SELECT l.pipeline_id, p.name, l.library, l.pipeline_name, l.doc_pipeline_id, "
-        "l.definition_hash, p.hidden FROM _library_pipelines l "
+        f"l.definition_hash, {_REMOVED} FROM _library_pipelines l "
         "JOIN _pipelines p ON p.pipeline_id = l.pipeline_id "
         "ORDER BY l.library, l.pipeline_name, p.name"
     )

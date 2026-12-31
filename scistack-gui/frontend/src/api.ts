@@ -457,7 +457,7 @@ async function callFetch(method: string, rawParams: Record<string, unknown>): Pr
     list_hypotheses:        { path: '/api/hypotheses' },
     create_hypothesis:      { path: '/api/hypotheses', method: 'POST', body: true },
     update_hypothesis:      { path: (p) => `/api/hypotheses/${encodeURIComponent(p.pipeline_id as string)}`, method: 'PUT', body: true },
-    delete_hypothesis:      { path: (p) => `/api/hypotheses/${encodeURIComponent(p.pipeline_id as string)}`, method: 'DELETE' },
+    set_pipeline_open:      { path: (p) => `/api/hypotheses/${encodeURIComponent(p.pipeline_id as string)}/open`, method: 'POST', body: true },
     get_pipeline_interface: { path: (p) => `/api/pipelines/${encodeURIComponent(p.pipeline_id as string)}/interface` },
     rename_port:            { path: () => `/api/ports/rename`, method: 'POST', body: true },
     set_port_default:       { path: () => `/api/ports/default`, method: 'POST', body: true },

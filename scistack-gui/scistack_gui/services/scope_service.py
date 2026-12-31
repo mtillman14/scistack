@@ -80,7 +80,8 @@ def list_hidden_pipelines() -> dict:
 
 
 def list_hypotheses() -> dict:
-    """Hypothesis-tagged pipelines — the tab strip's data."""
+    """Every top-level pipeline, open or closed: the tab strip's, the
+    Pipelines list's and the start screen's data."""
     from scistack_gui.stores import pipeline_store as ps
     from scistack_gui.runtime.db import get_db
 
@@ -92,7 +93,11 @@ def list_hypotheses() -> dict:
     for hyp in hypotheses:
         # The tab's key scope (`task = ROM`); {} when it has none.
         hyp["key_scope"] = stated.get(hyp["pipeline_id"], {})
-    return {"hypotheses": hypotheses, "key_scope_choices": key_scope_service.choices(db)}
+    return {
+        "hypotheses": hypotheses,
+        "key_scope_choices": key_scope_service.choices(db),
+        "new_project": is_new_project(db, hypotheses),
+    }
 
 
 def create_hypothesis(name: str) -> dict:
@@ -132,14 +137,31 @@ def update_hypothesis(
     return {"ok": True}
 
 
-def hide_hypothesis(pipeline_id: str) -> dict:
-    """Hide a hypothesis tab (store guards apply). Positions and hypothesis
-    metadata are left intact — unhide_pipeline fully restores the tab."""
+def set_pipeline_open(pipeline_id: str, is_open: bool, source: str = "api") -> dict:
+    """Open or close a top-level pipeline's tab (``pipeline_store.set_open``)."""
     from scistack_gui.stores import pipeline_store as ps
     from scistack_gui.runtime.db import get_db
 
-    ps.hide_hypothesis(get_db(), pipeline_id)
+    ps.set_open(get_db(), pipeline_id, is_open, source)
     return {"ok": True}
+
+
+def is_new_project(db, hypotheses: "list[dict]") -> bool:
+    """Whether nobody has done anything here yet: the one pipeline is ``main``
+    under its first name, with no step placed and no run or variable recorded.
+    The start screen shows then (user decision D2, plan-pipelines-list.md)."""
+    from scistack_gui.ids import ROOT_SCOPE
+    from scistack_gui.stores import pipeline_store as ps
+
+    if [(h["pipeline_id"], h["name"]) for h in hypotheses] != [(ROOT_SCOPE, ROOT_SCOPE)]:
+        return False
+    if len(ps.list_all_pipelines(db)) > 1 or ps.get_manual_nodes(db):
+        return False
+    from scidb.provenance.run_summary import run_summaries
+
+    from scidb.provenance.query import current_record_counts
+
+    return not run_summaries(db._duck, limit=1) and not current_record_counts(db._duck)
 
 
 def add_pipeline_use(
@@ -1420,13 +1442,13 @@ def export_pipeline(pipeline_id: str) -> dict:
     return export_pipeline_to_file(get_db(), pipeline_id)
 
 
-def import_pipeline(document: dict) -> dict:
+def import_pipeline(document: dict, is_open: bool = True) -> dict:
     """Recreate an exported document with fresh ids (to-do #7) — see
     services.portability_service."""
     from scistack_gui.runtime.db import get_db
     from scistack_gui.services.portability_service import import_pipeline_document
 
-    return import_pipeline_document(get_db(), document)
+    return import_pipeline_document(get_db(), document, is_open=is_open)
 
 
 def export_pipeline_code(pipeline_id: str) -> dict:

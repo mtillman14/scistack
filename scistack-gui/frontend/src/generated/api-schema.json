@@ -3162,6 +3162,10 @@
           "additionalProperties": true,
           "tsType": "object",
           "type": "object"
+        },
+        "open": {
+          "default": true,
+          "type": "boolean"
         }
       },
       "required": [
@@ -4910,6 +4914,26 @@
         "name"
       ],
       "title": "PipelineCreate",
+      "type": "object"
+    },
+    "PipelineOpen": {
+      "properties": {
+        "open": {
+          "type": "boolean"
+        },
+        "pipeline_id": {
+          "type": "string"
+        },
+        "source": {
+          "default": "api",
+          "type": "string"
+        }
+      },
+      "required": [
+        "pipeline_id",
+        "open"
+      ],
+      "title": "PipelineOpen",
       "type": "object"
     },
     "PipelinePlanQuery": {
@@ -8034,9 +8058,6 @@
     "delete_glue": {
       "$ref": "#/$defs/GlueName"
     },
-    "delete_hypothesis": {
-      "$ref": "#/$defs/PipelineRef"
-    },
     "delete_key_order": {
       "$ref": "#/$defs/KeyOrderDelete"
     },
@@ -8457,6 +8478,9 @@
     "set_path_input_folder": {
       "$ref": "#/$defs/PathInputFolder"
     },
+    "set_pipeline_open": {
+      "$ref": "#/$defs/PipelineOpen"
+    },
     "set_port_default": {
       "$ref": "#/$defs/PortDefault"
     },
@@ -8609,7 +8633,6 @@
     "delete_entity",
     "delete_entity_plan",
     "delete_glue",
-    "delete_hypothesis",
     "delete_key_order",
     "delete_layout",
     "delete_parameter",
@@ -8750,6 +8773,7 @@
     "set_output_folder",
     "set_output_ports",
     "set_path_input_folder",
+    "set_pipeline_open",
     "set_port_default",
     "set_schema_key_type",
     "set_shown_argument",
