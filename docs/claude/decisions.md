@@ -8,6 +8,31 @@ by adding a new entry that supersedes it, not by editing the old one.
 
 ---
 
+## D-2026-12-31-1 — A tab is a pipeline; closing it removes nothing; the code still says "hypothesis"
+
+**Context.** Each tab once stood for one research hypothesis, with a question, a
+statement and evidence for and against. Tabs now hold any pipeline, there are often more
+than eight, and × (which hid the tab's pipeline everywhere, project exports included)
+looked like delete.
+**Decision (user, `.claude/plan-pipelines-list.md`).** On screen the word is "pipeline",
+and the question is its Description. × closes a tab and nothing deletes; open or closed is
+saved with the project; every tab may be closed, which shows a start screen. "Start open"
+is a choice for imports only (D1a). A brand-new project shows the start screen, and "+ New"
+there names its empty `main` (D2a).
+**Consequences.** One stored mark, `_pipelines.hidden`, means closed on a top-level
+pipeline and removed on a submodule. Only `pipeline_store` reads it (`_REMOVED`); others get
+`open` from `list_hypotheses`, or a list without the removed ones.
+**To be ported, in one pass** (names only, no behaviour depends on them):
+
+- the `_hypotheses` table and its `research_question` column (the Description);
+  `hypothesis_statement`, `evidence_for` and `evidence_against` have no screen;
+- the `/api/hypotheses` routes and the `list_`, `create_`, `update_`, `duplicate_hypothesis(es)`
+  handlers, and the functions of those names in `pipeline_store` and `scope_service`;
+- `scope_service.is_hypothesis`, `pipeline_store.tag_as_hypothesis`;
+- `HypothesisTabs.tsx`, and `hypotheses` in the browser code's replies;
+- the `hypothesis` field in exported `.json` and `.sciproject` files: files people already
+  have use it, so the reader must keep accepting it.
+
 ## D-2026-12-26-1 — A submodule step's level, locations and filters belong to the tab
 
 **Context.** `preprocess_emg` is one submodule on 6MWT (trials) and 5x STS (none). Its

@@ -12,14 +12,15 @@ The canvas shows the steps but doesn't hold your science. Your functions are ord
 
 | Area | What it's for |
 |---|---|
-| **Header** (top) | The database name, and buttons for the whole project: **🔄 Refresh Code**, **📄 Report**, **▦ Data**, **Schema keys…** and **⋯** (more: **⟳ Restart Python**, **📁 Paths…**, **Clear data…**, **🐞 Report bug…**). Your schema keys are listed on the right. |
-| **Hypothesis tabs** (under the header) | One tab per research question. Each tab is its own canvas, with a **Research Question** line so you never lose track of what you're trying to answer. |
+| **Header** (top) | The database name, and buttons for the whole project: **🔄 Refresh Code**, **📄 Report**, **▦ Data**, **Schema keys…** and **⋯** (more: **⟳ Restart Python**, **📁 Paths…**, **⇧ Export project…**, **✓ Verify reproduction…**, **Clear data…**, **🐞 Report bug…**). Your schema keys are listed on the right. |
+| **Tabs** (under the header) | One tab per open pipeline. Each is its own canvas, with a **Description** line for what it is for. **×** closes the tab; nothing is deleted. |
+| **Left panel** | **Pipelines** lists every pipeline, open and closed. **Runs**, **Data** and **Steps** show what has run and what you have. In VS Code it is the SciStack icon in the Activity Bar. |
 | **Canvas** (centre) | Your pipeline. Drag to move around, scroll to zoom. |
 | **Sidebar** (right) | When nothing is selected, the **palette**: everything you can add to the canvas. When you click a node, that node's **settings**. Drag its left edge to make it wider. |
 | **Runs dock** (bottom-left) | The status of every run. Click it to see progress, failures and messages. |
 
 /// info | 📷 Screenshot
-**Show:** the full window with each of the five areas labelled.
+**Show:** the full window with each of the six areas labelled.
 ///
 
 **🔄 Refresh Code** re-reads your Python and MATLAB files. Click it after you edit a function or add a new file, so the canvas sees the change. **⋯ → ⟳ Restart Python** restarts SciStack's Python process; you rarely need it, but it's there if something gets stuck.
@@ -197,17 +198,17 @@ Removing a node or edge from the canvas never deletes data. A step you remove is
 
 - **Submodules** pack a group of steps into one node. Double-click it to go inside. The breadcrumb above the canvas shows where you are. To make one from steps already on the canvas, select them and click **⧉ Extract N nodes to submodule**, then name it. Changed your mind? **Ctrl+Z** puts the steps back exactly as they were. Extracting and undoing only rearrange the canvas: no results are lost and nothing needs to run again.
 - **Ports** are how a submodule connects to the rest of the canvas. Extracting creates them for you: one for each connection that crosses the edge of your selection. Inside the submodule they appear as small **in** and **out** nodes. Building one by hand? Open it and click **⇥ Add input port** or **Add output port ⇥**. Double-click a port's name to rename it. Ports run in the same top-to-bottom order as these nodes, so drag one up or down to reorder. A selection where a path leaves and comes back in can't be extracted: include the nodes in between. A submodule has one set of connections, wherever it is placed. To connect one placement differently, click **⎘ Duplicate** on it first: it gets its own copy, keeps its connections, and later edits to one no longer reach the other.
-- **Hypothesis tabs** keep separate research questions on separate canvases while they share the same data and functions.
+- **Pipelines** keep separate questions on separate canvases while they share the same data and functions. The **Pipelines** tab of the left panel lists them all. Click one to open it; search looks at names and descriptions. **⋯** on a pipeline copies, renames, exports, opens or closes it. Close the ones that need no attention: they move to **Closed**, keep their data and results, and stay in project exports. With none open, a start screen shows the same list.
 
 ## Sharing and reporting
 
 - **📄 Report** collects every saved figure and statistical result into one web page, each labelled with where it came from.
-- **⇧ export project** packs the project into a single bundle file. A colleague opens it with **SciStack: Import Project Bundle…** from the Command Palette.
-- **⇧** on a hypothesis tab or submodule node saves just that piece; **⇩ import** adds one to your project.
+- **⋯ → Export project…** in the header packs the project into a single bundle file. A colleague opens it with **SciStack: Import Project Bundle…** from the Command Palette.
+- **⋯ → Export to share** on a pipeline in the **Pipelines** list, or **⇧** on a submodule node, saves just that piece. **Import** in the **Pipelines** list adds a pipeline to your project.
 - **⇪ Share as library** packages a submodule so other projects can install it and get your updates. The library lives in your project's `libs/` folder and stays editable; **⇪** on its row under **Libraries** publishes your later changes into it.
 - **Libraries** in the sidebar lists the libraries the project uses: yours (✏) and installed ones (🔒, read-only). **✎ Make my own copy** turns an installed library into one of yours under a new name. Steps renamed by any of these keep their results when their code didn't change.
 - **⚙** on a placed library pipeline shows its **tunables**: the Parameters and path inputs it needs (your project's values win) and step values you can set for that placement only.
-- **✓ verify** compares your re-run of an imported project with the results the original author got. It runs nothing itself.
+- **⋯ → Verify reproduction…** in the header compares your re-run of an imported project with the results the original author got. It runs nothing itself.
 
 [What Can I Share?](../sharing/overview.md) explains which to use, and which copies stay linked to where they came from.
 

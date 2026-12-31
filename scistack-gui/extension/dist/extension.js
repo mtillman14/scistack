@@ -279,6 +279,11 @@ function relayGraph(sessionId, graph) {
   graphs.set(sessionId, graph);
   provider?.graphChanged(sessionId);
 }
+var LIST_NOTICES = /* @__PURE__ */ new Set(["pipelines_changed", "dag_updated"]);
+function relayNotice(sessionId, method, params) {
+  if (LIST_NOTICES.has(method))
+    provider?.notice(sessionId, method, params);
+}
 var SidePanelProvider = class {
   constructor(context, sessions2, channel) {
     this.context = context;
@@ -310,6 +315,10 @@ var SidePanelProvider = class {
   graphChanged(sessionId) {
     if (this.sessions.active?.id === sessionId)
       this.pushState("graph relayed");
+  }
+  notice(sessionId, method, params) {
+    if (this.sessions.active?.id === sessionId)
+      void this.view?.webview.postMessage({ method, params });
   }
   state() {
     const s = this.sessions.active;
@@ -350,6 +359,19 @@ var SidePanelProvider = class {
         params.variables ?? [],
         params.states ?? []
       );
+      this.reply(msg.id, { result: { ok: true } });
+      return;
+    }
+    if (method === "side_show_pipeline") {
+      const session2 = this.sessions.active;
+      if (!session2?.dagPanel) {
+        this.channel.appendLine(`[side] open pipeline ${String(params.name)}: no canvas open`);
+        this.reply(msg.id, { error: { message: "Open the pipeline canvas first." } });
+        return;
+      }
+      session2.dagPanel.reveal();
+      session2.dagPanel.postMessage({ method: "show_pipeline", params });
+      this.channel.appendLine(`[side] open pipeline ${String(params.name)} \u2192 canvas`);
       this.reply(msg.id, { result: { ok: true } });
       return;
     }
@@ -1052,6 +1074,11 @@ var DagPanel = class {
               error: { message: String(err) }
             });
           }
+          return;
+        }
+        if (method === "forget_canvas_graph") {
+          relayGraph(this.session.id, null);
+          this.panel.webview.postMessage({ id: msg.id, result: { ok: true } });
           return;
         }
         if (method === "set_plot_theme") {
@@ -2752,7 +2779,7 @@ var Session = class _Session {
   }
   /**
    * Deliver a push notification from this session's server to this
-   * session's panels — and to nothing else.
+   * session's panels (the left panel's list included) — and to nothing else.
    */
   route(method, params) {
     const plotPanels = this.plots.send({ method, params });
@@ -2761,6 +2788,7 @@ var Session = class _Session {
         `[notify] ${method} (job=${params.job_id}) \u2192 ${plotPanels} plot panel(s)`
       );
     }
+    relayNotice(this.id, method, params);
     if (!this.dagPanel)
       return;
     this.dagPanel.postMessage({ method, params });

@@ -96,7 +96,7 @@ export function usePipelineCanvas() {
         console.info('[dag picker] top-level canvases', next.map(r => r.pipeline_id))
         setRoots(next)
       })
-      .catch(err => console.warn('[dag picker] could not list the hypothesis tabs; only main is offered', err))
+      .catch(err => console.warn('[dag picker] could not list the pipelines; only main is offered', err))
     return () => { cancelled = true }
   }, [])
   const openRoot = useCallback((pipeline_id: string) => {

@@ -64,7 +64,7 @@ MATLAB itself and its toolboxes aren't installed by an import. The export record
 
 /// tab | GUI
 
-Click **⇧ export project** in the bar above the canvas. Tick whether to include the run history and the saved results, then choose where to save the file.
+Click **⋯ → ⇧ Export project…** in the header. Tick whether to include the run history and the saved results, then choose where to save the file.
 
 ///
 

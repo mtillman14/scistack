@@ -1,16 +1,16 @@
 # Export & Import Projects
 
-<!-- Ground truth: scistack-gui ProjectExportButton.tsx (⇧ export project;
+<!-- Ground truth: scistack-gui ProjectExportDialog.tsx (header ⋯, Export project;
      choices from bundle_cli.export_choices / EXPORT_FLAGS, defaults from
      scidb.project.bundle.ExportOptions), extension command scistack.importProjectBundle
      (extension/src/bundleImport.ts: folder, schema, key map, PathInput roots,
      history, "Trust, Install and Open" / "Trust and Open"; scidb/project/schema_map.py),
-     VerifyButton.tsx (✓ verify, compares only), scidb/project/bundle.py,
+     VerifyDialog.tsx (header ⋯, Verify, compares only), scidb/project/bundle.py,
      scidb/project/environment.py, design docs/claude/portability.md. -->
 
-A whole project (its code, settings, every hypothesis, saved plots and run history) can be exported as one `.sciproject` file and imported on another computer. Use it to hand a project to a labmate, move to a new machine, or publish an analysis so others can reproduce it.
+A whole project (its code, settings, every pipeline, saved plots and run history) can be exported as one `.sciproject` file and imported on another computer. Use it to hand a project to a labmate, move to a new machine, or publish an analysis so others can reproduce it.
 
-To share less than a whole project, see [Share a Hypothesis or Submodule](pipelines.md). For worked examples, see the [Export & Import Walkthrough](export-import-walkthrough.md) (three typical hand-offs of one project) and [Best Popcorn, Step 14](../examples/best-popcorn.md#step-14-optional-share-the-project-with-a-colleague) (importing into a schema with a renamed key).
+To share less than a whole project, see [Share a Pipeline or Submodule](pipelines.md). For worked examples, see the [Export & Import Walkthrough](export-import-walkthrough.md) (three typical hand-offs of one project) and [Best Popcorn, Step 14](../examples/best-popcorn.md#step-14-optional-share-the-project-with-a-colleague) (importing into a schema with a renamed key).
 
 ## What travels, and what doesn't
 
@@ -18,7 +18,7 @@ To share less than a whole project, see [Share a Hypothesis or Submodule](pipeli
 | --- | --- |
 | Your code (`src/`, `.m` files, glue functions) and `pyproject.toml` | always |
 | `scistack.toml` and the entities file | always |
-| Every hypothesis and submodule, the canvas layout, saved plots and presets | always |
+| Every pipeline and submodule, the canvas layout, saved plots and presets | always |
 | The exact version of every installed package, your Python version and platform | always |
 | Run history: what was run, on which inputs, with which code | on by default |
 | Saved results (the data itself) | off by default; can be large |
@@ -58,12 +58,12 @@ MATLAB itself and its toolboxes aren't installed by an import. The export record
 ## Export
 
 1. Let any run finish first, so the export doesn't catch a run halfway through.
-2. Click **⇧ export project** at the right end of the hypothesis tab strip.
+2. Click **⋯** at the right end of the header, then **⇧ Export project…**.
 3. Tick what to include besides the code, settings and canvases: **History**, **Data**, **Wheelhouse**, **Logs** and **Data folder locations** (see below).
 4. Click **Export…** and choose where to save the file.
 
 /// info | 📷 Screenshot
-**Show:** the **Export project** popover open under the **⇧ export project** button, with the History, Data and Wheelhouse checkboxes (History ticked) and the **Export…** button.
+**Show:** the **Export project** window open, with the History, Data and Wheelhouse checkboxes (History ticked) and the **Export…** button.
 ///
 
 ### Which boxes to tick
@@ -101,7 +101,7 @@ An import always makes a **new** project folder. It runs none of the bundle's co
     - **Your schema.** Keep the exporter's schema, or enter your own keys. With your own schema the exporter's history isn't loaded (it describes a dataset of a different shape), and every node starts as not run.
     - **Which of your keys each of the exporter's keys is**, for every exporter key that isn't in your schema: pick one of yours, or **drop it** if there's no counterpart. Path input templates, saved plots, saved tables and iteration settings that mention the key are renamed to yours; anything mentioning a dropped key loses that mention and is listed in the report.
     - **Where each data folder is on this computer**, one question per folder, however many path inputs use it: **Choose my folder…**, **Use the folder already set on this computer** (when there is one), or **Decide later (in the PathInput's settings)**. The answer is saved for this computer only. Data that lives in the project folder isn't asked about.
-    - **History** (when the bundle has it): **Import history** or **Skip history**. It's loaded into your database only when the bundle carries the data too and you kept the schema; otherwise it's kept as files, read-only, in `.scistack/imported/run-history/` for **✓ verify**.
+    - **History** (when the bundle has it): **Import history** or **Skip history**. It's loaded into your database only when the bundle carries the data too and you kept the schema; otherwise it's kept as files, read-only, in `.scistack/imported/run-history/` for **⋯ → ✓ Verify reproduction…**.
     - **Will this project run on the same data as the exporter's?** Asked only when you import the history with the exporter's schema, and the project has rules that name the exporter's own values (an exclusion, an Expected / Not expected mark at a particular subject, declared key values). **Same data** applies them all. **Other data** applies only the rules about keys (such as key types). The rest are kept in the imported run history, unapplied, and listed as a warning in the report.
 4. A report opens when it's done: what was imported, any keys renamed, anything that needs a look (a plot or table that mentioned a renamed or dropped key, a data folder you didn't choose).
 5. Click **Trust, Install and Open**: SciStack installs the packages the project lists that you don't have yet, at the exporter's versions, and opens the project. **Trust and Open** opens it without installing anything.
@@ -122,7 +122,7 @@ The imported project is a copy. Nothing links it back to the exporter's project:
 
 ## Check that the results reproduce
 
-After running the imported pipelines on your copy of the raw data, click **✓ verify** in the hypothesis tab strip. It compares your results with the ones the exporter recorded, using the history that came in the bundle (or a `.sciproject` file you name).
+After running the imported pipelines on your copy of the raw data, click **⋯ → ✓ Verify reproduction…** in the header. It compares your results with the ones the exporter recorded, using the history that came in the bundle (or a `.sciproject` file you name).
 
 It runs no code. It reports, step by step, which results match, which differ (and whether the difference starts at that step or upstream), and which steps' code changed or haven't been run yet.
 

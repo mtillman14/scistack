@@ -11,6 +11,25 @@ steps (clicks in the GUI), and what you should see.
 
 ---
 
+## Pipelines list, tabs that close, start screen (2026-12-31, unchecked)
+
+The browser GUI is covered by `test_pipelines_list_journey.py`; VS Code is not.
+
+1. VS Code: open the AbilityForLife project, then the SciStack icon in the Activity
+   Bar, **Pipelines** tab. Tabs you deleted earlier are under **Closed**.
+2. Click a closed one: the canvas comes forward and shows it, with a tab. **×** on its
+   tab: it goes back under **Closed** without a refresh.
+3. In the list: **⋯ → Rename…** a pipeline. The tab shows the new name.
+4. Close every tab: start screen. The left panel's **Runs** lists every run. Close VS
+   Code and open the project again: still the start screen. Open one again.
+5. **⋯ → Export to share** and **Import** with the box ticked, then unticked.
+6. The header's **⋯** menu: **Export project…** and **Verify reproduction…** open.
+7. Create a new database: "Start your first pipeline". **+ New**, name it: one tab with
+   that name, and no `main`.
+8. Try the panel in a light theme.
+
+---
+
 ## Ragged values: expected in every variable, or not (2026-12-21, unchecked)
 
 1. AbilityForLife project: open the Schema Keys dialog and click `trial`. Under
@@ -356,7 +375,7 @@ the extension. Run a pipeline once first so the logs have content.
 7. The logs in it show `<PathInput RAW>` / `<project>` instead of folders.
 8. Untick **Save my project…**: the button reads **Open on GitHub** and skips the file.
 9. Paste a very long description (thousands of lines) and open again.
-10. Open **⇧ export project** (hypothesis tab strip): it has a **Logs:** checkbox, ticked.
+10. Open **⋯ → Export project…** (header): it has a **Logs:** checkbox, ticked.
 
 **Expected:** Only the `.zip` appears in the chosen folder. GitHub accepts it as an attachment. The
 body has the title/description, the "Project file: drag `…` into this box" line, and the Environment

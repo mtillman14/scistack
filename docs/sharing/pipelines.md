@@ -1,7 +1,7 @@
 # Share Part of a Project
 
-<!-- Code variant of sharing/pipelines.ui.md (there: hypotheses and
-     submodules; hypotheses are canvas tabs and have no code form, a
+<!-- Code variant of sharing/pipelines.ui.md (there: top-level pipelines and
+     submodules; the former are canvas tabs and have no code form, a
      submodule's code form is a Pipeline). Ground truth: scidb/run/pipeline.py
      (Pipeline(name) registers via pipe.for_each; use / uses=; bind(key_map=,
      params=, iterate=) -> PipelineBinding, never modifies its source, params
@@ -13,7 +13,7 @@
 
 You don't have to share a whole project to share a piece of it. A **pipeline** (a group of `for_each` steps) and the functions and Variables it uses are ordinary code files. Send the files, and the other person runs them inside their own project.
 
-Unlike the GUI's hypothesis and submodule files, which hold only the wiring, a code file holds the wiring **and** the code. What doesn't travel is everything that lives in your project rather than in the file: your Parameter and path input values, your settings, your run history and your results. To send those too, [export the whole project](export-import.md).
+Unlike the GUI's pipeline and submodule files, which hold only the wiring, a code file holds the wiring **and** the code. What doesn't travel is everything that lives in your project rather than in the file: your Parameter and path input values, your settings, your run history and your results. To send those too, [export the whole project](export-import.md).
 
 ## Write the pipeline so it can travel
 

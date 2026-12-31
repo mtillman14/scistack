@@ -159,7 +159,7 @@ class TestHypotheses:
     def test_update_non_hypothesis_pipeline_rejected(self, layout_path):
         db = get_db()
         pid = ps.create_pipeline(db, "loading")
-        with pytest.raises(ValueError, match="not a hypothesis"):
+        with pytest.raises(ValueError, match="not a top-level pipeline"):
             ps.update_hypothesis(db, pid, research_question="x")
 
     def test_closing_changes_only_open(self, layout_path):

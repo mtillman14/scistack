@@ -9,13 +9,13 @@ global regardless of how a pipeline got onto a canvas.
 ## The three sizes
 
 ```
-Project            .sciproject bundle (scidb/project/bundle.py; GUI ⇧ export project)
-└── Hypothesis     a pipeline tagged in _hypotheses (a tab)
+Project            .sciproject bundle (scidb/project/bundle.py; GUI ⋯ → Export project)
+└── Pipeline       top-level: tagged in _hypotheses (has a tab when open)
     └── Submodule  a pipeline placed via _pipeline_uses (child_pipeline_id)
 ```
 
-A hypothesis and a submodule are both pipelines; the hypothesis tag only
-decides tab vs Submodules list. Sharing one moves the same document shape.
+Both are rows in _pipelines; the tag (old name, D-2026-12-31-1) only decides
+Pipelines list vs Submodules list. Sharing one moves the same document shape.
 
 ## Rules, with owners
 
@@ -23,9 +23,9 @@ decides tab vs Submodules list. Sharing one moves the same document shape.
 |---|---|---|---|
 | Place a submodule twice (drag from Submodules) | two `_pipeline_uses` rows, same `child_pipeline_id`; one set of port connections (`submodule-ports.md`), `binding` per placement | yes, one pipeline | `add_pipeline_use` |
 | ⎘ Duplicate (submodule node) | its OWN nodes copied with fresh ids; nested placements keep the same `child_pipeline_id` (fresh use_id, binding copied); THIS placement then points at the copy, same use id and connections | own steps no; nested submodules still shared | `scope_service.duplicate_placement` |
-| ⎘ on a hypothesis tab | `duplicate_pipeline` + `tag_as_hypothesis` | same as above | `duplicate_hypothesis` |
-| ⇧ / ⇩ import `.json` | closure document; `pipeline_id` preserved | no: snapshot | `portability_service` |
-| Import, id known locally, identical content (recursive `canvas_snapshot.signature`) | local pipeline REUSED (unhidden) | n/a | `_resolve_pipeline` |
+| Copy in the Pipelines list | `duplicate_pipeline` + `tag_as_hypothesis` | same as above | `duplicate_hypothesis` |
+| Export to share / Import `.json` | closure document; `pipeline_id` preserved | no: snapshot | `portability_service` |
+| Import, id known locally, identical content (recursive `canvas_snapshot.signature`) | local pipeline REUSED (a removed submodule comes back; a closed tab opens if "Open after import" is ticked) | n/a | `_resolve_pipeline` |
 | Import, id known locally, content differs | FORK: fresh id, "(imported)" name suffix; local untouched | no | `_resolve_pipeline` |
 | Import, globals (Parameter/PathInput/Sweep) by name | local REUSED; missing PathInput/Sweep materialised into source | n/a | `portability_service` |
 | Import `.sciproject` | always a NEW project, code copied into `src/<pkg>/` | no | `scidb.project.bundle.import_project` |

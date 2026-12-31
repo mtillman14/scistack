@@ -505,7 +505,7 @@ def check_new_port(db, node_type: str, label: str, pipeline_id: str) -> None:
         )
         raise PortError(
             "Input and output nodes belong inside a submodule. This canvas is a "
-            "hypothesis, which nothing places, so its ports could never connect."
+            "top-level pipeline, which nothing places, so its ports could never connect."
         )
     from scistack_gui.domain.visibility import Visibility
 

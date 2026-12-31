@@ -41,8 +41,13 @@ These tables are the GUI's DOCUMENT (what the user drew) — NOT backend
 spec persistence, which is deliberately unbuilt: at run time the GUI
 constructs in-session ``scidb.Pipeline`` objects from this document.
 
-Hypothesis tabs
----------------
+Tabs, and why the code says "hypothesis"
+---------------------------------------
+On screen these are pipelines. The code still says "hypothesis" because a tab
+once stood for one research hypothesis; the names are to be ported in one pass
+(docs/claude/decisions.md D-2026-12-31-1 lists them all). ``hidden`` on a tab
+means CLOSED, on a submodule REMOVED: see ``_REMOVED``.
+
 A "hypothesis" is not a separate structure — it is a top-level pipeline
 scope (a row in ``_pipelines``) tagged with a row in ``_hypotheses``
 (research question, hypothesis statement, evidence for/against). The
@@ -1700,7 +1705,7 @@ def update_hypothesis(
     _ensure_tables(db)
     known = _current(db, HYPOTHESES, "pipeline_id = ?", [pipeline_id])
     if not known:
-        raise ValueError(f"'{pipeline_id}' is not a hypothesis pipeline")
+        raise ValueError(f"'{pipeline_id}' is not a top-level pipeline")
     values: dict = {}
     if research_question is not None:
         values["research_question"] = research_question

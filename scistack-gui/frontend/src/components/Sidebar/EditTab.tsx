@@ -138,7 +138,6 @@ interface PipelineInfo {
 interface HiddenPipelineInfo {
   pipeline_id: string
   name: string
-  is_hypothesis: boolean
 }
 
 interface ParameterListItem {
@@ -611,7 +610,7 @@ export default function EditTab() {
     fetchPipelines()
     fetchHiddenPipelines()
     if (pid === currentScope) {
-      console.info('[scope] the open submodule was deleted; back to its hypothesis', { deleted: pid })
+      console.info('[scope] the open submodule was deleted; back to its tab', { deleted: pid })
       ascendTo(0)
     } else {
       bumpGraph()
@@ -860,7 +859,7 @@ export default function EditTab() {
               <div style={styles.errorText}>{pipeError}</div>
             )}
             {(() => {
-              const hiddenSubmodules = hiddenPipelines.filter(p => !p.is_hypothesis)
+              const hiddenSubmodules = hiddenPipelines
               if (hiddenSubmodules.length === 0) return null
               return (
                 <div style={styles.hiddenWrap}>
