@@ -31,6 +31,7 @@ transports (``api/handlers.py``; plan-gui-nested-pipelines.md Part A).
                                                statement, evidence)
     POST   /api/hypotheses/{pipeline_id}/open  set_pipeline_open — open or close its tab
     POST   /api/hypotheses/{pipeline_id}/duplicate  duplicate_hypothesis (new tab)
+    GET    /api/variables/{variable}/origins   variable_origins — the steps that make it, on any canvas
 
 Store-level ValueErrors (cycles, duplicate
 names, unknown ids, binding-key whitelist) map to HTTP 400 with the store's
@@ -57,6 +58,10 @@ class PipelineRef(BaseModel):
 
 class PipelineCreate(BaseModel):
     name: str
+
+
+class VariableRef(BaseModel):
+    variable: str
 
 
 class PipelineRename(BaseModel):
@@ -179,6 +184,12 @@ def _unhide_pipeline(req: PipelineRef) -> dict:
 
 def _get_hidden_pipelines() -> dict:
     return scope_service.list_hidden_pipelines()
+
+
+def _variable_origins(req: VariableRef) -> dict:
+    from scistack_gui.services.origin_service import variable_origins
+
+    return variable_origins(req.variable)
 
 
 def _list_hypotheses() -> dict:
@@ -319,6 +330,7 @@ SCOPE_HANDLERS: tuple[Handler, ...] = (
     Handler("unhide_pipeline", "/pipelines/{pipeline_id}/unhide", PipelineRef, _unhide_pipeline, http_errors=_BAD_REQUEST, body=False, **_NO_DB, undoable=True, undo_label="restore pipeline"),
     Handler("get_hidden_pipelines", "/pipelines/hidden", None, _get_hidden_pipelines, http_method="GET", **_NO_DB),
     Handler("list_hypotheses", "/hypotheses", None, _list_hypotheses, http_method="GET", **_NO_DB),
+    Handler("variable_origins", "/variables/{variable}/origins", VariableRef, _variable_origins, http_method="GET", **_NO_DB),
     Handler("create_hypothesis", "/hypotheses", PipelineCreate, _create_hypothesis, http_errors=_BAD_REQUEST, **_NO_DB, undoable=True, undo_label="new pipeline", notify_pipelines_changed=True),
     Handler("update_hypothesis", "/hypotheses/{pipeline_id}", HypothesisUpdate, _update_hypothesis, http_method="PUT", http_errors=_BAD_REQUEST, **_NO_DB, undoable=True, undo_label="edit pipeline description or keys", notify_pipelines_changed=True),
     Handler("set_pipeline_open", "/hypotheses/{pipeline_id}/open", PipelineOpen, _set_pipeline_open, http_errors=_BAD_REQUEST, **_NO_DB, undoable=True, undo_label="open or close pipeline", notify_pipelines_changed=True),

@@ -353,6 +353,7 @@ export interface ApiParams {
   update_path_input: PathInputUpdate
   update_use_binding: BindingUpdate
   variable_expectation: ExpectationQuery
+  variable_origins: VariableRef
   variable_variants: VariableRef
   verify_reproduction: VerifyRequest
   watch_matlab_terminal_run: MatlabTerminalRunRequest

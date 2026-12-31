@@ -19,13 +19,13 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useEdges, useNodes, useReactFlow, type Node } from '@xyflow/react'
 import { useNodeFailures } from '../../context/NodeFailuresContext'
-import { useSelectedNode } from '../../context/SelectedNodeContext'
-import { useSidebarSelection } from '../../context/SidebarSelectionContext'
-import { useScope, type BindingSpec } from '../../context/ScopeContext'
+import { useScope, type BindingSpec, type Crumb } from '../../context/ScopeContext'
 import { useStepView, type OpenedFrom } from '../../context/StepViewContext'
 import { inputSource, pathThrough, type GraphPayload, type InputSource, type WireNode } from '../../sidePanel/pipelineTreeCore'
 import { NOT_IN_RUN } from '../DataView/dataView'
+import { descendInto } from '../../context/descendInto'
 import { followSelection } from '../DAG/followSelection'
+import { isNode, useSelectOnCanvas } from '../DAG/useSelectOnCanvas'
 import { OTHER_KEY } from '../DAG/runFailures'
 import FailureGroups from '../FailureGroups'
 import ResizeHandle, { useResizablePanel } from '../ResizeHandle'
@@ -199,16 +199,8 @@ function useCanvasStep() {
   const { openStep, openSubmodule } = useStepView()
   const nodes = useNodes()
   const edges = useEdges()
-  const { fitView, setNodes } = useReactFlow()
-  const { setSelectedNode } = useSelectedNode()
-  const { setSelectedItem } = useSidebarSelection()
+  const select = useSelectOnCanvas()
   const graph = useMemo<GraphPayload>(() => ({ nodes: nodes as unknown as WireNode[], edges }), [nodes, edges])
-  const select = useCallback((target: Node) => {
-    setNodes(prev => prev.map(n => (Boolean(n.selected) === (n.id === target.id) ? n : { ...n, selected: n.id === target.id })))
-    setSelectedNode(target)
-    setSelectedItem(null)
-    void fitView({ nodes: [{ id: target.id }], duration: 250, maxZoom: 1 })
-  }, [setNodes, setSelectedNode, setSelectedItem, fitView])
   const go = useCallback((id: string, from: OpenedFrom) => {
     const target = nodes.find(n => n.id === id)
     if (!target) return
@@ -216,16 +208,13 @@ function useCanvasStep() {
     if (target.type === 'pipelineNode') openSubmodule({ ref: id, name: label(target) }, from)
     else openStep({ nodeId: id, functionName: label(target) }, from)
   }, [nodes, select, openStep, openSubmodule])
-  return { nodes, graph, select, go }
+  return { nodes, graph, go }
 }
-
-/** The canvas node of *ref*, a node id without the canvas it is placed on. */
-const isNode = (n: Node, ref: string) => n.id === ref || n.id.startsWith(`${ref}::`)
 
 function StepView() {
   const { step, pathNode, lastRun, openStep, showRun } = useStepView()
-  const { nodes, graph, select, go } = useCanvasStep()
-  const { descend } = useScope()
+  const { nodes, graph, go } = useCanvasStep()
+  const { breadcrumb, openPath } = useScope()
 
   // The step's node on the open canvas. A refresh can re-key it
   // (followSelection). A Runs card names only the function: its node, when
@@ -248,17 +237,11 @@ function StepView() {
   const inside = !node && found?.entry.kind === 'step' ? { step: found.entry, around: found.around } : null
   const goInside = useGoTo(inside?.around[0].ref)
 
-  // "Open on the canvas": its canvas is on its way, so select it once drawn.
-  const arriving = useRef<string | null>(null)
-  useEffect(() => {
-    if (!node || arriving.current === null || !isNode(node, arriving.current)) return
-    arriving.current = null
-    select(node)
-  }, [node, select])
   const openOnCanvas = () => {
     if (!inside) return
-    for (const s of inside.around) descend({ use_id: s.ref, pipeline_id: s.pipeline_id, name: s.label, binding: (s.binding ?? null) as BindingSpec | null })
-    arriving.current = inside.step.ref
+    const crumbs = inside.around.map((s): Crumb => (
+      { use_id: s.ref, pipeline_id: s.pipeline_id, name: s.label, binding: (s.binding ?? null) as BindingSpec | null }))
+    openPath(crumbs.reduce(descendInto<Crumb>, breadcrumb), inside.step.ref, 'step view')
     openStep({ nodeId: inside.step.ref, functionName: inside.step.label, runId: step?.runId }, 'canvas')
   }
 

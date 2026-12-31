@@ -178,6 +178,7 @@ Right-click a variable for more:
 - **📈 Plot** opens it in Plot Studio.
 - **📊 Statistics** opens it in Stat Studio.
 - **▦ Data view** shows every location and whether this variable (and every step before it) has data there, and why not. See [Did It Work?](../getting-started/checking-your-pipeline.md).
+- **◎ Show origin** goes to the step that makes this variable, even on another pipeline or inside a submodule.
 - **🧬 Variants…** lists each version of this variable as a card: which settings and code produced it, and how many locations it covers. **Make current** picks which version plots and later steps use by default. **Delete** removes a version you're sure you don't need.
 
 /// info | 📷 Screenshot
@@ -199,6 +200,7 @@ Removing a node or edge from the canvas never deletes data. A step you remove is
 - **Submodules** pack a group of steps into one node. Double-click it to go inside. The breadcrumb above the canvas shows where you are. To make one from steps already on the canvas, select them and click **⧉ Extract N nodes to submodule**, then name it. Changed your mind? **Ctrl+Z** puts the steps back exactly as they were. Extracting and undoing only rearrange the canvas: no results are lost and nothing needs to run again.
 - **Ports** are how a submodule connects to the rest of the canvas. Extracting creates them for you: one for each connection that crosses the edge of your selection. Inside the submodule they appear as small **in** and **out** nodes. Building one by hand? Open it and click **⇥ Add input port** or **Add output port ⇥**. Double-click a port's name to rename it. Ports run in the same top-to-bottom order as these nodes, so drag one up or down to reorder. A selection where a path leaves and comes back in can't be extracted: include the nodes in between. A submodule has one set of connections, wherever it is placed. To connect one placement differently, click **⎘ Duplicate** on it first: it gets its own copy, keeps its connections, and later edits to one no longer reach the other.
 - **Pipelines** keep separate questions on separate canvases while they share the same data and functions. The **Pipelines** tab of the left panel lists them all. Click one to open it; search looks at names and descriptions. **⋯** on a pipeline copies, renames, exports, opens or closes it. Close the ones that need no attention: they move to **Closed**, keep their data and results, and stay in project exports. With none open, a start screen shows the same list.
+- **◂ ▸** left of the tabs go back and forward between the canvases you visited, like a browser's buttons (also **Alt+Left** and **Alt+Right**).
 
 ## Sharing and reporting
 

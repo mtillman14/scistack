@@ -15,6 +15,7 @@
 
 import { followSelection } from './followSelection'
 import { allMeasured } from './fitWhenMeasured'
+import { isNode, useSelectOnCanvas } from './useSelectOnCanvas'
 import { showMessage, askConfirm, askText } from '../dialogs'
 import { useEffect, useLayoutEffect, useCallback, useMemo, useRef, useState } from 'react'
 import {
@@ -56,6 +57,7 @@ import { SHOW_LEGACY_DATA_ENTRIES, OPEN_PLOT_AT_EVENT, openDataView, type PlotAt
 import TryPopup, { type TryTarget } from '../DataView/TryPopup'
 import { ExpectationBadgesProvider, useExpectationBadgeFetch } from '../../context/ExpectationBadgesContext'
 import { useStepView } from '../../context/StepViewContext'
+import type { Crumb } from '../../context/ScopeContext'
 import { OPEN_DATA_PREVIEW_EVENT, type DataPreviewTarget } from '../DataPreview/dataPreview'
 import { OptionalArgumentPicker } from './OptionalArgumentPicker'
 import { optionalPorts, OPTIONAL_ARGS_ATTR, type OptionalPort } from './inputPorts'
@@ -99,6 +101,13 @@ const nodeTypes = {
   outputPortNode: PortNode,
 }
 
+/** One place a Variable is made (`origin_service.variable_origins`). */
+interface Origin {
+  node_id: string
+  function: string
+  path: Crumb[]
+}
+
 interface ContextMenuState {
   x: number
   y: number
@@ -115,6 +124,8 @@ interface ContextMenuState {
   /** The function node's output variable types, for its run report. */
   fnOutputs?: string[]
   varType?: string
+  /** "Show origin" found several: the menu lists them instead. */
+  origins?: Origin[]
   paramLabel?: string
   paramSourceFile?: string | null
   paramSourceLine?: number | null
@@ -147,10 +158,11 @@ interface GraphWarning {
 export default function PipelineDAG() {
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([])
   const [edges, setEdges, onEdgesChangeBase] = useEdgesState<Edge>([])
-  const { screenToFlowPosition, fitView, setCenter, getZoom, getNodes, getEdges } = useReactFlow()
+  const { screenToFlowPosition, fitView, setCenter, getZoom, getViewport, setViewport, getNodes, getEdges } = useReactFlow()
   const { selectedNode, setSelectedNode } = useSelectedNode()
   const { setSelectedItem: setSidebarSelectedItem } = useSidebarSelection()
-  const { currentScope, breadcrumb, descend, graphVersion, bumpGraph, getDirtyPatch } = useScope()
+  const { currentScope, breadcrumb, descend, graphVersion, bumpGraph, getDirtyPatch, openPath, arrival, arrived, viewOf } = useScope()
+  const selectOnCanvas = useSelectOnCanvas()
   const { requestPlan } = usePlanRun()
   const { openStep, openSubmodule, view: stepView } = useStepView()
   const { clipboard, setClipboard } = useClipboard()
@@ -385,9 +397,37 @@ export default function PipelineDAG() {
       // An empty canvas has nothing to fit: left wanted, the first node dropped
       // on it would jump the view.
       fitWanted.current = initialised.length > 0
+      if (initialised.length === 0) arrived()
     }
 
-  }, [setNodes, setEdges, currentScope, getDirtyPatch])
+  }, [setNodes, setEdges, currentScope, getDirtyPatch, arrived])
+
+  // What Back returns to. Nothing while a canvas is still on its way: what is
+  // in view is then the one before it.
+  useLayoutEffect(() => {
+    viewOf.current = () => ({
+      viewport: loadedScope.current === openScope.current && !fitWanted.current ? getViewport() : null,
+      node: selectedNode?.id ?? null,
+    })
+    return () => { viewOf.current = null }
+  }, [viewOf, getViewport, selectedNode])
+
+  // Arriving somewhere asked for (Back, "Show origin", the step view), once it
+  // is drawn: in place of fitting the whole canvas.
+  useEffect(() => {
+    if (!arrival || arrival.scope !== loadedScope.current || !allMeasured(nodes)) return
+    const target = arrival.node ? nodes.find(n => isNode(n, arrival.node!)) : undefined
+    if (arrival.node && !target) console.warn(`[canvas] arrived, but ${arrival.node} is not on ${arrival.scope}`)
+    if (arrival.viewport) {
+      fitWanted.current = false
+      void setViewport(arrival.viewport)
+    }
+    if (target) {
+      fitWanted.current = false
+      selectOnCanvas(target, !arrival.viewport)
+    }
+    arrived()
+  }, [arrival, arrived, nodes, setViewport, selectOnCanvas])
 
   useEffect(() => {
     if (!fitWanted.current || !allMeasured(nodes)) return
@@ -719,6 +759,25 @@ export default function PipelineDAG() {
       })
     }
   }, [getNodes, getEdges])
+
+  // "Show origin": the step that makes a Variable, on whichever canvas. Several
+  // are offered in the same menu.
+  const showOrigin = useCallback((variable: string) => {
+    callBackend('variable_origins', { variable }).then(raw => {
+      const { origins, text } = raw as { origins: Origin[]; text: string }
+      console.info(`[origin] ${variable}: ${origins.length} place(s)`)
+      if (origins.length === 0) void showMessage(text)
+      if (origins.length > 1) {
+        setContextMenu(at => (at?.varType === variable ? { ...at, origins } : at))
+        return
+      }
+      setContextMenu(null)
+      if (origins.length === 1) openPath(origins[0].path, origins[0].node_id, 'show origin')
+    }).catch(err => {
+      setContextMenu(null)
+      void showMessage(`Could not find where ${variable} is made: ${(err as Error).message}`)
+    })
+  }, [openPath])
 
   const handleRunUntilHere = useCallback(() => {
     if (!contextMenu?.fnLabel) return
@@ -1437,6 +1496,23 @@ export default function PipelineDAG() {
       {contextMenu && contextMenu.nodeType === 'variableNode' && (() => {
         const varType = contextMenu.varType ?? ''
         if (!varType) return null
+        if (contextMenu.origins) {
+          return (
+            <div style={{ ...styles.contextMenu, left: contextMenu.x, top: contextMenu.y }} data-testid="origin-choices">
+              <div style={{ ...styles.contextMenuItem, cursor: 'default', opacity: 0.7 }}>{varType} is made in:</div>
+              {contextMenu.origins.map(o => (
+                <button
+                  key={`${o.path.map(c => c.pipeline_id).join('/')}:${o.node_id}`}
+                  style={styles.contextMenuItem}
+                  type="button"
+                  onClick={() => { setContextMenu(null); openPath(o.path, o.node_id, 'show origin') }}
+                >
+                  {o.path.map(c => c.name).join(' ▸ ')} ▸ <b>{o.function}</b>
+                </button>
+              ))}
+            </div>
+          )
+        }
         return (
           <div style={{ ...styles.contextMenu, left: contextMenu.x, top: contextMenu.y }}>
             <button
@@ -1463,6 +1539,15 @@ export default function PipelineDAG() {
               title="Every location of this variable: present, outdated, failed, missing input, new, not run or excluded, and why"
             >
               ▦ Data view
+            </button>
+            <button
+              style={styles.contextMenuItem}
+              onClick={() => showOrigin(varType)}
+              data-testid="menu-show-origin"
+              type="button"
+              title="Go to the step that makes this variable, on whichever pipeline it is. Back (◂, left of the tabs) returns here."
+            >
+              ◎ Show origin
             </button>
             {SHOW_LEGACY_DATA_ENTRIES && (
               <button

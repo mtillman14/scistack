@@ -11,6 +11,16 @@ steps (clicks in the GUI), and what you should see.
 
 ---
 
+## Back, Forward and Show origin (2026-12-31, unchecked)
+
+Covered in the browser by `test_show_origin_journey.py`; VS Code is not.
+
+1. VS Code, AbilityForLife project: right-click a variable another pipeline makes →
+   **◎ Show origin**. Its tab opens with the step selected and in the middle.
+2. **◂** left of the tabs: back to the variable, the view as you left it. **▸** goes forward.
+3. Alt+Left and Alt+Right do the same while the canvas has focus. On a Mac: Option.
+4. Close a tab you visited, then **◂**: it is skipped.
+
 ## The right panel hides (2026-12-31, unchecked)
 
 Covered in the browser by `test_right_panel_journey.py`; VS Code is not.

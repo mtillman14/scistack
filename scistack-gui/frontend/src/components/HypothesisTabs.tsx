@@ -9,6 +9,8 @@
  * A tab reads as current whenever the breadcrumb's ROOT is that pipeline, so
  * it stays highlighted while the user is inside one of its submodules.
  *
+ * Left of the tabs: Back and Forward (context/navHistory.ts).
+ *
  * Under the tabs: the current pipeline's Description, always in sight, and
  * the key values its steps run within.
  */
@@ -19,7 +21,7 @@ import KeyScopeChip from './KeyScopeChip'
 import { describePipeline, setPipelineOpen } from './Pipelines/pipelineActions'
 
 export default function HypothesisTabs() {
-  const { breadcrumb, pipelines, jumpToRoot, bumpGraph } = useScope()
+  const { breadcrumb, pipelines, jumpToRoot, bumpGraph, goBack, goForward, backTo, forwardTo } = useScope()
   const [error, setError] = useState('')
   const open = (pipelines?.hypotheses ?? []).filter(h => h.open)
   const root = breadcrumb[0]?.pipeline_id ?? null
@@ -44,6 +46,10 @@ export default function HypothesisTabs() {
   return (
     <div>
       <div style={styles.root}>
+        <button type="button" style={{ ...styles.navBtn, ...(backTo ? null : styles.navOff) }} disabled={!backTo} onClick={goBack}
+          data-testid="nav-back" aria-label="Back" title={backTo ? `Back to ${backTo} (Alt+Left)` : 'Back: nowhere yet'}>◂</button>
+        <button type="button" style={{ ...styles.navBtn, ...(forwardTo ? null : styles.navOff) }} disabled={!forwardTo} onClick={goForward}
+          data-testid="nav-forward" aria-label="Forward" title={forwardTo ? `Forward to ${forwardTo} (Alt+Right)` : 'Forward: nowhere yet'}>▸</button>
         {open.map(h => (
           <div
             key={h.pipeline_id}
@@ -135,6 +141,20 @@ const styles: Record<string, React.CSSProperties> = {
     borderBottom: '1px solid #2a2a4a',
     flexShrink: 0,
     overflowX: 'auto',
+  },
+  navBtn: {
+    flexShrink: 0,
+    background: 'transparent',
+    border: 'none',
+    color: '#c4b5fd',
+    fontSize: 15,
+    lineHeight: 1,
+    cursor: 'pointer',
+    padding: '6px 7px',
+  },
+  navOff: {
+    color: '#444',
+    cursor: 'default',
   },
   tab: {
     display: 'flex',

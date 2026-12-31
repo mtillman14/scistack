@@ -8,6 +8,11 @@
  * pipeline is closed, or the project is brand new. Which tab to be on when the
  * list changes is pipelinesCore.ts's tabAfter; this file only applies it.
  *
+ * Every move goes through `visit`, which remembers the place left for Back and
+ * Forward (navHistory.ts). `go` is for changes that are not the user moving: a
+ * closed tab, a rename, an undo. Where the canvas should end up (a node, or the
+ * view as it was left) travels as `arrival`; PipelineDAG applies it once drawn.
+ *
  * PipelineDAG re-fetches whenever currentScope or graphVersion changes;
  * scope mutations (create/delete pipeline, place/remove a use, binding
  * edits) call bumpGraph() to trigger a refetch.
@@ -32,6 +37,7 @@ import { callBackend, isVSCodeMode, pageUndo, setAskingTab } from '../api'
 import { survivingBreadcrumb } from './survivingBreadcrumb'
 import { showMessage } from '../components/dialogs'
 import { descendInto, jumpPath } from './descendInto'
+import { EMPTY_HISTORY, leave, placeName, samePath, step, stillThere, type NavHistory, type Place } from './navHistory'
 import { NodeDrafts } from './nodeDrafts'
 import { useBackendMessage } from '../hooks/useBackendMessage'
 import { setPipelineOpen } from '../components/Pipelines/pipelineActions'
@@ -68,6 +74,14 @@ export function bindingSummary(binding: BindingSpec | null | undefined): string 
   return parts.join(', ')
 }
 
+/** Where the canvas should end up once *scope* is drawn: on *node*, or with the
+ *  view as it was left. */
+export interface Arrival {
+  scope: string
+  node: string | null
+  viewport: Place['viewport']
+}
+
 const rootCrumb = (p: { pipeline_id: string; name: string }): Crumb =>
   ({ use_id: null, pipeline_id: p.pipeline_id, name: p.name, binding: null })
 
@@ -85,6 +99,18 @@ interface ScopeContextValue {
   /** Open a pipeline by name; a closed one gets its tab back. */
   jumpTo: (pipeline_id: string, name: string, source?: string) => void
   jumpToRoot: (pipeline_id: string, name: string) => void
+  /** Go to the canvas at the end of *path* and select *node* there; a closed
+   *  tab is opened. */
+  openPath: (path: Crumb[], node: string, source: string) => void
+  goBack: () => void
+  goForward: () => void
+  /** Where they lead, for their titles; '' when there is nowhere to go. */
+  backTo: string
+  forwardTo: string
+  arrival: Arrival | null
+  arrived: () => void
+  /** PipelineDAG answers what is in view and selected, as a place is left. */
+  viewOf: React.MutableRefObject<(() => Pick<Place, 'viewport' | 'node'>) | null>
   renameInPath: (pipeline_id: string, name: string) => void
   graphVersion: number
   bumpGraph: () => void
@@ -114,6 +140,25 @@ export function ScopeProvider({ children }: { children: React.ReactNode }) {
     setBreadcrumb(after)
   }, [])
   const bumpGraph = useCallback(() => setGraphVersion(v => v + 1), [])
+
+  const [history, setHistoryState] = useState<NavHistory<Crumb>>(EMPTY_HISTORY)
+  const historyRef = useRef(history)
+  const setHistory = useCallback((h: NavHistory<Crumb>) => {
+    historyRef.current = h
+    setHistoryState(h)
+  }, [])
+  const [arrival, setArrival] = useState<Arrival | null>(null)
+  const arrived = useCallback(() => setArrival(null), [])
+  const viewOf = useRef<(() => Pick<Place, 'viewport' | 'node'>) | null>(null)
+  const here = useCallback((): Place<Crumb> => ({
+    path: pathRef.current, ...(viewOf.current?.() ?? { viewport: null, node: null }),
+  }), [])
+  const visit = useCallback((after: Crumb[], node: string | null = null) => {
+    if (node === null && samePath(pathRef.current, after)) return
+    setHistory(leave(historyRef.current, here()))
+    setArrival(node === null ? null : { scope: after[after.length - 1].pipeline_id, node, viewport: null })
+    go(after)
+  }, [go, here, setHistory])
 
   // The list of pipelines decides which tab is on screen: on load, and when
   // one was closed, reopened or removed here, in the left panel or by undo.
@@ -149,35 +194,39 @@ export function ScopeProvider({ children }: { children: React.ReactNode }) {
   const descend = useCallback((crumb: Crumb) => {
     const before = pathRef.current
     const after = descendInto(before, crumb)
-    go(after)
+    visit(after)
     callBackend('report_scope_navigation', {
       pipeline_id: crumb.pipeline_id,
       before: before.map(c => c.pipeline_id),
       after: after.map(c => c.pipeline_id),
     }).catch(() => {})
-  }, [])
+  }, [visit])
 
-  const ascendTo = useCallback((index: number) => {
-    setBreadcrumb(prev => prev.slice(0, index + 1))
-  }, [])
+  const ascendTo = useCallback((index: number) => visit(pathRef.current.slice(0, index + 1)), [visit])
+
+  // A top-level pipeline's row, its tab opened if it was closed; undefined for
+  // a submodule. Read BEFORE moving, so a pipeline made a moment ago is in the
+  // list and onList leaves the user there.
+  const openTabOf = useCallback(async (pipeline_id: string, source: string) => {
+    const find = async () => (await reload()).hypotheses.find(h => h.pipeline_id === pipeline_id)
+    const row = await find()
+    if (!row || row.open) return row
+    await setPipelineOpen(pipeline_id, true, source)
+    return find()
+  }, [reload])
 
   // Open a pipeline by name (sidebar list, Pipelines list, "where it is used"
   // link): a submodule opens under the tab the user is in, a top-level one as
   // its own root (descendInto.ts's jumpPath), and a closed one gets its tab
-  // back. Which it is, the backend says. The list is read BEFORE moving, so a
-  // pipeline made a moment ago is in it and onList leaves the user there.
+  // back. Which it is, the backend says.
   const jumpTo = useCallback((pipeline_id: string, name: string, source = 'link') => {
     const open = async () => {
-      let row = (await reload()).hypotheses.find(h => h.pipeline_id === pipeline_id)
-      if (row && !row.open) {
-        await setPipelineOpen(pipeline_id, true, source)
-        row = (await reload()).hypotheses.find(h => h.pipeline_id === pipeline_id)
-      }
+      const row = await openTabOf(pipeline_id, source)
       const before = pathRef.current
       const after = row
         ? [rootCrumb(row)]
         : jumpPath(before, { use_id: null, pipeline_id, name, binding: null }, false)
-      go(after)
+      visit(after)
       console.info('[scope] jump', {
         to: pipeline_id,
         source,
@@ -190,7 +239,57 @@ export function ScopeProvider({ children }: { children: React.ReactNode }) {
       console.warn(`[scope] could not open ${pipeline_id}`, err)
       void showMessage(`Could not open '${name}': ${(err as Error).message}`)
     })
-  }, [reload, go])
+  }, [openTabOf, visit])
+
+  const openPath = useCallback((path: Crumb[], node: string, source: string) => {
+    openTabOf(path[0].pipeline_id, source).then(() => {
+      console.info(`[scope] ${source}: to ${node} on ${path.map(c => c.name).join(' > ')}`)
+      visit(path, node)
+    }).catch(err => {
+      console.warn(`[scope] could not open ${path[0].pipeline_id}`, err)
+      void showMessage(`Could not open '${path[0].name}': ${(err as Error).message}`)
+    })
+  }, [openTabOf, visit])
+
+  // Only to a place that is still there: a tab since closed, or a submodule
+  // since removed, is skipped.
+  const move = useCallback((direction: 'back' | 'forward') => {
+    if (historyRef.current[direction].length === 0) return
+    Promise.all([callBackend('list_pipelines'), reload()]).then(([all, listed]) => {
+      const { pipelines, uses } = all as {
+        pipelines: { pipeline_id: string; name: string }[]
+        uses: { use_id: string; parent_pipeline_id: string; child_pipeline_id: string }[]
+      }
+      const names = new Map(pipelines.map(p => [p.pipeline_id, p.name]))
+      const open = new Set(listed.hypotheses.filter(h => h.open).map(h => h.pipeline_id))
+      const before = historyRef.current[direction].length
+      const { place, history: after } = step(historyRef.current, direction, here(), p =>
+        stillThere(p.path, open, new Set(names.keys()), uses))
+      setHistory(after)
+      const skipped = before - after[direction].length - (place ? 1 : 0)
+      console.info(`[scope] ${direction}: ${place ? placeName(place) : 'nowhere left to go'}${skipped ? ` (${skipped} no longer there)` : ''}`)
+      if (!place) return
+      const path = place.path.map(c => ({ ...c, name: names.get(c.pipeline_id) ?? c.name }))
+      setArrival({ scope: path[path.length - 1].pipeline_id, node: place.node, viewport: place.viewport })
+      go(path)
+    }).catch(err => console.warn(`[scope] could not go ${direction}`, err))
+  }, [reload, here, go, setHistory])
+  const goBack = useCallback(() => move('back'), [move])
+  const goForward = useCallback(() => move('forward'), [move])
+
+  // Alt+Left / Alt+Right, as in a browser, where they would otherwise leave the
+  // page. In a text box they move the cursor (Mac).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return
+      const at = e.target as HTMLElement | null
+      if (at?.closest?.('input, textarea, select, [contenteditable="true"]')) return
+      e.preventDefault()
+      move(e.key === 'ArrowLeft' ? 'back' : 'forward')
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [move])
 
   // The Pipelines list: in this page, or in VS Code's left panel by way of the
   // extension.
@@ -206,15 +305,13 @@ export function ScopeProvider({ children }: { children: React.ReactNode }) {
 
   // The tab strip: an open top-level pipeline, so no lookup is needed.
   const jumpToRoot = useCallback((pipeline_id: string, name: string) => {
-    go([rootCrumb({ pipeline_id, name })])
-  }, [go])
+    visit([rootCrumb({ pipeline_id, name })])
+  }, [visit])
 
   // Keep crumb labels fresh after a pipeline rename.
   const renameInPath = useCallback((pipeline_id: string, name: string) => {
-    setBreadcrumb(prev => prev.map(c =>
-      c.pipeline_id === pipeline_id ? { ...c, name } : c
-    ))
-  }, [])
+    go(pathRef.current.map(c => (c.pipeline_id === pipeline_id ? { ...c, name } : c)))
+  }, [go])
 
   // Undo or redo can remove the pipeline on screen (extract to a submodule,
   // open it, undo). Leave it for the nearest parent still there.
@@ -225,18 +322,16 @@ export function ScopeProvider({ children }: { children: React.ReactNode }) {
         .then(res => {
           const { pipelines } = res as { pipelines: { pipeline_id: string }[] }
           const known = new Set(pipelines.map(p => p.pipeline_id))
-          setBreadcrumb(prev => {
-            const next = survivingBreadcrumb(prev, known)
-            if (next !== prev) {
-              console.info('[scope] left a pipeline that no longer exists', {
-                direction,
-                label: entry.label,
-                from: prev.map(c => c.pipeline_id),
-                to: next.map(c => c.pipeline_id),
-              })
-            }
-            return next
+          const prev = pathRef.current
+          const next = survivingBreadcrumb(prev, known)
+          if (next === prev) return
+          console.info('[scope] left a pipeline that no longer exists', {
+            direction,
+            label: entry.label,
+            from: prev.map(c => c.pipeline_id),
+            to: next.map(c => c.pipeline_id),
           })
+          go(next)
         })
         .catch(err => console.warn('[scope] could not re-check the open pipeline', err))
     }
@@ -266,6 +361,8 @@ export function ScopeProvider({ children }: { children: React.ReactNode }) {
   return (
     <ScopeContext.Provider value={{
       currentScope, pipelines, pipelinesError, breadcrumb, descend, ascendTo, jumpTo, jumpToRoot, renameInPath,
+      openPath, goBack, goForward, arrival, arrived, viewOf,
+      backTo: placeName(history.back[history.back.length - 1]), forwardTo: placeName(history.forward[history.forward.length - 1]),
       graphVersion, bumpGraph, markNodeDirty, clearNodeDirty, getDirtyPatch,
     }}>
       {children}

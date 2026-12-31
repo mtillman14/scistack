@@ -8598,6 +8598,9 @@
     "variable_expectation": {
       "$ref": "#/$defs/ExpectationQuery"
     },
+    "variable_origins": {
+      "$ref": "#/$defs/VariableRef"
+    },
     "variable_variants": {
       "$ref": "#/$defs/VariableRef"
     },
@@ -8813,6 +8816,7 @@
     "update_path_input",
     "update_use_binding",
     "variable_expectation",
+    "variable_origins",
     "variable_variants",
     "verify_reproduction",
     "watch_matlab_terminal_run"

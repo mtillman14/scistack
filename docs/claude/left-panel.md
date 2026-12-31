@@ -18,8 +18,8 @@ One React component, `frontend/src/sidePanel/SidePanel.tsx`, shown in both GUIs:
   named in its header. With no session open it shows "No pipeline open" and
   an Open Pipeline button.
 - **Browser**: a left column beside the canvas (App.tsx), over the page's one
-  database. « hides it to a thin » strip; its right edge drags to resize.
-  Open/closed (`scistack.leftPanel.open`) and width
+  database. « hides it to a thin » strip; its right edge drags to resize, and
+  well past the minimum hides it. Open/closed (`scistack.panelOpen.leftPanel`) and width
   (`scistack.panelWidth.leftPanel`) are remembered per browser.
 
 Only the host differs (`sidePanel/sideHost.ts`):

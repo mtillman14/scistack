@@ -455,6 +455,7 @@ async function callFetch(method: string, rawParams: Record<string, unknown>): Pr
     unhide_pipeline:        { path: (p) => `/api/pipelines/${encodeURIComponent(p.pipeline_id as string)}/unhide`, method: 'POST' },
     get_hidden_pipelines:   { path: '/api/pipelines/hidden' },
     list_hypotheses:        { path: '/api/hypotheses' },
+    variable_origins:       { path: (p) => `/api/variables/${encodeURIComponent(p.variable as string)}/origins` },
     create_hypothesis:      { path: '/api/hypotheses', method: 'POST', body: true },
     update_hypothesis:      { path: (p) => `/api/hypotheses/${encodeURIComponent(p.pipeline_id as string)}`, method: 'PUT', body: true },
     set_pipeline_open:      { path: (p) => `/api/hypotheses/${encodeURIComponent(p.pipeline_id as string)}/open`, method: 'POST', body: true },

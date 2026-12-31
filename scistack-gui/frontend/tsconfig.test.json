@@ -168,6 +168,8 @@
     "src/components/Pipelines/pipelinesList.test.ts",
     "src/context/survivingBreadcrumb.ts",
     "src/context/survivingBreadcrumb.test.ts",
+    "src/context/navHistory.ts",
+    "src/context/navHistory.test.ts",
     "src/context/descendInto.ts",
     "src/context/descendInto.test.ts",
     "src/context/nodeDrafts.ts",
