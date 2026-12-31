@@ -23,8 +23,10 @@ import type React from 'react'
 import {
   KEY_STEP_PX,
   clampWidth,
+  dragCollapses,
   dragWidth,
   maxWidth,
+  openStorageKey,
   parseStoredWidth,
   storageKey,
   type PanelEdge,
@@ -39,9 +41,15 @@ export interface ResizablePanelOptions {
   min: number
   /** Width left for the panel's neighbours in the same row, px. */
   reserve: number
+  /** Can be hidden: by `toggle`, or by dragging well past `min`. */
+  collapsible?: boolean
 }
 
 export interface ResizablePanel {
+  /** False while a collapsible panel is hidden. Remembered per viewer. */
+  open: boolean
+  /** Hide or show it. It comes back at the width it had. */
+  toggle: () => void
   /** The dragged width, or null while the panel uses its default. */
   width: number | null
   /** Spread onto the panel's style AFTER its own width/flex. */
@@ -68,12 +76,29 @@ function writeStored(panel: string, width: number | null) {
   }
 }
 
-export function useResizablePanel({ panel, edge, min, reserve }: ResizablePanelOptions): ResizablePanel {
+function readOpen(panel: string): boolean {
+  try {
+    return window.localStorage.getItem(openStorageKey(panel)) !== 'false'
+  } catch {
+    return true
+  }
+}
+
+function writeOpen(panel: string, open: boolean) {
+  try {
+    window.localStorage.setItem(openStorageKey(panel), String(open))
+  } catch {
+    // Not remembered; the panel still hides.
+  }
+}
+
+export function useResizablePanel({ panel, edge, min, reserve, collapsible = false }: ResizablePanelOptions): ResizablePanel {
   const [width, setWidth] = useState<number | null>(() => readStored(panel))
+  const [open, setOpen] = useState<boolean>(() => !collapsible || readOpen(panel))
   const panelRef = useRef<HTMLDivElement>(null)
   const widthRef = useRef(width)
   widthRef.current = width
-  const drag = useRef<{ startX: number; startWidth: number; max: number } | null>(null)
+  const drag = useRef<{ startX: number; startWidth: number; startStored: number | null; max: number } | null>(null)
 
   const vertical = edge === 'top'
   const sizeOf = useCallback((el: Element | null | undefined) => {
@@ -106,20 +131,41 @@ export function useResizablePanel({ panel, edge, min, reserve }: ResizablePanelO
       // Captured, so the drag keeps tracking over a plotly or React Flow
       // canvas that would otherwise swallow the moves.
       e.currentTarget.setPointerCapture(e.pointerId)
-      drag.current = { startX: vertical ? e.clientY : e.clientX, startWidth: currentWidth(), max: limitsNow().max }
+      drag.current = { startX: vertical ? e.clientY : e.clientX, startWidth: currentWidth(), startStored: widthRef.current, max: limitsNow().max }
       document.body.style.cursor = vertical ? 'row-resize' : 'col-resize'
       document.body.style.userSelect = 'none'
     },
     [currentWidth, limitsNow, vertical],
   )
 
+  const show = useCallback(
+    (next: boolean, why: string) => {
+      setOpen(next)
+      writeOpen(panel, next)
+      console.info(`[panel] ${next ? 'opened' : 'hidden'}`, { panel, why })
+    },
+    [panel],
+  )
+  const toggle = useCallback(() => show(!open, 'button'), [open, show])
+
   const onPointerMove = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
       const d = drag.current
       if (!d) return
-      setWidth(dragWidth(d.startWidth, d.startX, vertical ? e.clientY : e.clientX, edge, { min, max: d.max }))
+      const at = vertical ? e.clientY : e.clientX
+      if (collapsible && dragCollapses(d.startWidth, d.startX, at, edge, min)) {
+        // The handle goes with the panel, so the drag ends here. The width it
+        // had before the drag is the one it comes back at.
+        drag.current = null
+        document.body.style.cursor = ''
+        document.body.style.userSelect = ''
+        setWidth(d.startStored)
+        show(false, 'drag')
+        return
+      }
+      setWidth(dragWidth(d.startWidth, d.startX, at, edge, { min, max: d.max }))
     },
-    [edge, min, vertical],
+    [collapsible, edge, min, show, vertical],
   )
 
   const endDrag = useCallback(
@@ -174,6 +220,8 @@ export function useResizablePanel({ panel, edge, min, reserve }: ResizablePanelO
         : { width, flex: `0 0 ${width}px`, maxWidth: `calc(100% - ${reserve}px)`, minWidth: min }
 
   return {
+    open,
+    toggle,
     width,
     widthStyle,
     panelRef,

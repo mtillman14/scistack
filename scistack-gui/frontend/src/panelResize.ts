@@ -47,8 +47,19 @@ export function dragWidth(
   edge: PanelEdge,
   limits: PanelLimits,
 ): number {
-  const delta = edge === 'right' ? x - startX : startX - x
-  return clampWidth(startWidth + delta, limits)
+  return clampWidth(draggedTo(startWidth, startX, x, edge), limits)
+}
+
+function draggedTo(startWidth: number, startX: number, x: number, edge: PanelEdge): number {
+  return startWidth + (edge === 'right' ? x - startX : startX - x)
+}
+
+/**
+ * Has the drag gone far enough past the narrowest width to hide the panel?
+ * Half of it: a drag that only just overshoots stops at `min`, as before.
+ */
+export function dragCollapses(startWidth: number, startX: number, x: number, edge: PanelEdge, min: number): boolean {
+  return draggedTo(startWidth, startX, x, edge) < min / 2
 }
 
 /** The widest the panel may be, leaving `reserve` px for whatever it sits beside. */
@@ -68,4 +79,9 @@ export function parseStoredWidth(raw: string | null | undefined): number | null 
 
 export function storageKey(panel: string): string {
   return STORAGE_PREFIX + panel
+}
+
+/** Where a collapsible panel's open/hidden state is remembered. */
+export function openStorageKey(panel: string): string {
+  return 'scistack.panelOpen.' + panel
 }

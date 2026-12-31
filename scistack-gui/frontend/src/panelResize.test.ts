@@ -8,6 +8,7 @@ import { test } from 'node:test'
 
 import {
   clampWidth,
+  dragCollapses,
   dragWidth,
   maxWidth,
   parseStoredWidth,
@@ -34,6 +35,15 @@ test('a top-edge handle grows the panel as it moves up', () => {
 test('drags clamp to the limits', () => {
   assert.equal(dragWidth(300, 0, 10_000, 'right', limits), 600)
   assert.equal(dragWidth(300, 0, -10_000, 'right', limits), 200)
+})
+
+test('a drag well past the minimum hides the panel; a small overshoot does not', () => {
+  // Docked right (handle on the left edge), 300 wide, minimum 240: hides below 120.
+  assert.equal(dragCollapses(300, 500, 570, 'left', 240), false) // 230: stops at 240
+  assert.equal(dragCollapses(300, 500, 680, 'left', 240), false) // exactly 120
+  assert.equal(dragCollapses(300, 500, 681, 'left', 240), true)
+  assert.equal(dragCollapses(300, 500, 300, 'left', 240), false) // growing
+  assert.equal(dragCollapses(300, 100, -81, 'right', 240), true) // docked left
 })
 
 test('the floor wins when the container is narrower than the minimum', () => {

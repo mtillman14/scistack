@@ -11,6 +11,16 @@ steps (clicks in the GUI), and what you should see.
 
 ---
 
+## The right panel hides (2026-12-31, unchecked)
+
+Covered in the browser by `test_right_panel_journey.py`; VS Code is not.
+
+1. VS Code: drag the right panel's left edge to the right. It stops at its narrowest,
+   then, about half that further on, it hides and leaves a thin strip marked **«**.
+2. Click a function node: the panel stays hidden. Click **«**: it opens at the width it
+   had, showing that node's settings.
+3. **»** at its top left hides it too. Reload the window: still hidden.
+
 ## Pipelines list, tabs that close, start screen (2026-12-31, unchecked)
 
 The browser GUI is covered by `test_pipelines_list_journey.py`; VS Code is not.

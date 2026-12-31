@@ -199,16 +199,31 @@ const styles: Record<string, React.CSSProperties> = {
     cursor: "pointer",
     fontSize: 14,
   },
-  leftCollapsed: {
+  collapsedStrip: {
     flex: "0 0 18px",
     background: "#12122a",
     border: "none",
-    borderRight: "1px solid #2a2a4a",
     color: "#888",
     cursor: "pointer",
     padding: 0,
   },
+  rightToggle: {
+    alignSelf: "flex-start",
+    background: "transparent",
+    border: "none",
+    color: "#888",
+    cursor: "pointer",
+    fontSize: 14,
+    lineHeight: "16px",
+    padding: "2px 8px",
+  },
+  sidebarBody: {
+    flex: 1,
+    minHeight: 0,
+  },
   sidebar: {
+    display: "flex",
+    flexDirection: "column",
     flex: 1,
     minWidth: 0,
     borderLeft: "1px solid #2a2a4a",
@@ -293,27 +308,23 @@ export default function App() {
   }, []);
   // Drag the sidebar's left edge to resize it; until then it keeps its
   // quarter of the window (styles.sidebar). The canvas keeps >= 320 px.
+  // Dragged well past its minimum, or by its button, it hides to a strip;
+  // selecting a node never reopens it.
   // Browser only: the left panel (VS Code has it in the Activity Bar).
   const leftResize = useResizablePanel({
     panel: "leftPanel",
     edge: "right",
     min: 200,
     reserve: 560,
+    collapsible: true,
   });
-  const [leftOpen, setLeftOpen] = useState<boolean>(() => readLeftOpen());
-  const toggleLeft = useCallback(() => {
-    setLeftOpen((open) => {
-      writeLeftOpen(!open);
-      console.info(`[side] left panel ${open ? "collapsed" : "opened"}`);
-      return !open;
-    });
-  }, []);
   const sideHost = useMemo(() => browserSideHost(dbName || "SciStack"), [dbName]);
   const sidebarResize = useResizablePanel({
     panel: "sidebar",
     edge: "left",
     min: 240,
     reserve: 320,
+    collapsible: true,
   });
 
   // Endpoint report: db.inspect.write_report → self-contained index.html
@@ -451,7 +462,7 @@ export default function App() {
             <div style={styles.root}>
               <ReactFlowProvider>
                 <div style={styles.body}>
-                  {!isVSCodeMode && leftOpen && (
+                  {!isVSCodeMode && leftResize.open && (
                     <>
                       <div
                         ref={leftResize.panelRef}
@@ -460,7 +471,7 @@ export default function App() {
                         <button
                           type="button"
                           style={styles.leftToggle}
-                          onClick={toggleLeft}
+                          onClick={leftResize.toggle}
                           title="Hide the left panel"
                           data-testid="left-panel-toggle"
                         >
@@ -471,11 +482,11 @@ export default function App() {
                       <ResizeHandle {...leftResize.handleProps} />
                     </>
                   )}
-                  {!isVSCodeMode && !leftOpen && (
+                  {!isVSCodeMode && !leftResize.open && (
                     <button
                       type="button"
-                      style={styles.leftCollapsed}
-                      onClick={toggleLeft}
+                      style={{ ...styles.collapsedStrip, borderRight: "1px solid #2a2a4a" }}
+                      onClick={leftResize.toggle}
                       title="Show the left panel (Pipelines, Runs, Data, Steps)"
                       data-testid="left-panel-toggle"
                     >
@@ -556,12 +567,42 @@ export default function App() {
                     </OnCanvas>
                   </div>
                   <OnCanvas>
-                    <ResizeHandle {...sidebarResize.handleProps} />
+                    {sidebarResize.open ? (
+                      <ResizeHandle {...sidebarResize.handleProps} />
+                    ) : (
+                      <button
+                        type="button"
+                        style={{ ...styles.collapsedStrip, borderLeft: "1px solid #2a2a4a" }}
+                        onClick={sidebarResize.toggle}
+                        title="Show the right panel (add nodes, settings of the selected node)"
+                        data-testid="right-panel-show"
+                      >
+                        «
+                      </button>
+                    )}
+                    {/* Hidden, not unmounted: a half-typed setting is still
+                        there when the panel comes back. */}
                     <div
                       ref={sidebarResize.panelRef}
-                      style={{ ...styles.sidebar, ...sidebarResize.widthStyle }}
+                      data-testid="right-panel"
+                      style={{
+                        ...styles.sidebar,
+                        ...sidebarResize.widthStyle,
+                        ...(sidebarResize.open ? null : { display: "none" }),
+                      }}
                     >
-                      <Sidebar />
+                      <button
+                        type="button"
+                        style={styles.rightToggle}
+                        onClick={sidebarResize.toggle}
+                        title="Hide the right panel (or drag its edge past the minimum)"
+                        data-testid="right-panel-hide"
+                      >
+                        »
+                      </button>
+                      <div style={styles.sidebarBody}>
+                        <Sidebar />
+                      </div>
                     </div>
                   </OnCanvas>
                 </div>
@@ -637,20 +678,3 @@ function StartupErrorDialog({ errors }: { errors: StartupError[] }) {
   );
 }
 
-// The left panel's open/closed state: a per-viewer convenience, so a missing
-// or throwing localStorage just means "open".
-const LEFT_OPEN_KEY = "scistack.leftPanel.open";
-function readLeftOpen(): boolean {
-  try {
-    return window.localStorage.getItem(LEFT_OPEN_KEY) !== "false";
-  } catch {
-    return true;
-  }
-}
-function writeLeftOpen(open: boolean): void {
-  try {
-    window.localStorage.setItem(LEFT_OPEN_KEY, String(open));
-  } catch {
-    /* nothing to do */
-  }
-}
