@@ -17,7 +17,7 @@ from scidb.provenance.data_view import data_view
 from scidb.provenance.locations import _leaf_states_of, intersect_location_states, location_states
 from scidb.provenance.state import clear_discovery_cache
 from scidb.store.exclusions import exclude_schema, mark_missing_expected
-from scidb.store.key_roles import set_key_roles, set_ragged_shared
+from scidb.store.key_roles import set_key_roles
 from scifor import PathInput
 
 CASES = json.loads(
@@ -221,10 +221,9 @@ def test_expected_marks_do_not_touch_the_picker(db):
     assert intersect_location_states(["PvRaw", "PvRaw"], db=db).total == 6
 
 
-def test_ragged_values_not_shared(db):
+def test_ragged_values_are_each_variables_own(db):
     set_key_roles(db, planning=["subject"], ragged=["trial"])
     for t in "123":
         PvRaw.save(1.0, subject="S1", trial=t)
     PvOut.save(1.0, subject="S1", trial="1")
-    set_ragged_shared(db, False)
     assert set(assert_agree(db, "PvOut")) == {"S1/1"}

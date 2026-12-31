@@ -6411,17 +6411,6 @@
           },
           "type": "array"
         },
-        "ragged_shared": {
-          "anyOf": [
-            {
-              "type": "boolean"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
         "remove": {
           "default": [],
           "items": {

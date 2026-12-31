@@ -40,8 +40,6 @@ const NODE_W = 120
 const NODE_H = 38
 
 export type KeyRole = 'crossed' | 'planning' | 'ragged'
-/** One of the two project-wide readings of ragged keys, in scidb's words. */
-export interface RaggedChoice { shared: boolean; label: string; text: string }
 const ROLE_ORDER: KeyRole[] = ['crossed', 'planning', 'ragged']
 const ROLE_LABEL: Record<KeyRole, string> = { crossed: 'Crossed', planning: 'Planning', ragged: 'Ragged' }
 
@@ -118,14 +116,12 @@ interface Props {
   /** scidb's sentence per role. */
   meanings: Record<string, string>
   /** Project-wide: a ragged value found in any variable is expected in all. */
-  raggedShared: boolean
-  raggedChoices: RaggedChoice[]
   example: RoleExampleData
   /** Something was written: the owner reads the schema again. */
   onSaved: (saved: DrawingSaved) => void
 }
 
-function Canvas({ orders, branches, laneKey, usedKeys, roles: storedRoles, meanings, raggedShared: storedShared, raggedChoices, example, onSaved }: Props) {
+function Canvas({ orders, branches, laneKey, usedKeys, roles: storedRoles, meanings, example, onSaved }: Props) {
   const defaultKeys = useMemo(() => orders.find(o => o.name === 'default')?.keys ?? [], [orders])
   const [nodes, setNodes, onNodesChange] = useNodesState<CanvasNode>([])
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([])
@@ -134,7 +130,6 @@ function Canvas({ orders, branches, laneKey, usedKeys, roles: storedRoles, meani
   /** The key id the lanes are labelled by; '' for unlabelled lanes. */
   const [label, setLabel] = useState('')
   const [roles, setRoles] = useState<Record<string, KeyRole>>({})
-  const [raggedShared, setRaggedShared] = useState(storedShared)
   const [selected, setSelected] = useState<string | null>(null)
   const [message, setMessage] = useState('')
   const [saving, setSaving] = useState(false)
@@ -146,7 +141,7 @@ function Canvas({ orders, branches, laneKey, usedKeys, roles: storedRoles, meani
   const used = useMemo(() => new Set(usedKeys), [usedKeys])
 
   // (Re)draw from what is stored: on open and after every save.
-  const storedText = JSON.stringify([orders, branches, laneKey, storedRoles, storedShared, usedKeys])
+  const storedText = JSON.stringify([orders, branches, laneKey, storedRoles, usedKeys])
   useEffect(() => {
     const stored = graphOfSchema(orders, branches)
     const drawn = laidOut(stored)
@@ -157,7 +152,6 @@ function Canvas({ orders, branches, laneKey, usedKeys, roles: storedRoles, meani
     setNodes(drawn.nodes)
     setEdges(drawn.edges)
     setRoles({ ...storedRoles })
-    setRaggedShared(storedShared)
     setSelected(null)
     setMessage('')
     setBaseline(JSON.stringify(declarationOfGraph(inStoredOrder(stored, defaultKeys), by)))
@@ -216,7 +210,7 @@ function Canvas({ orders, branches, laneKey, usedKeys, roles: storedRoles, meani
   const keysChanged = JSON.stringify(declaration) !== baseline || Object.keys(renames).length > 0
   const roleOf = (keyId: string): KeyRole => roles[keyId] ?? 'crossed'
   const rolesChanged = drawnKeys.some(k => roleOf(k) !== (isStored(k) ? storedRoles[k] ?? 'crossed' : 'crossed'))
-  const changed = keysChanged || rolesChanged || raggedShared !== storedShared || plan.set.length > 0 || plan.remove.length > 0
+  const changed = keysChanged || rolesChanged || plan.set.length > 0 || plan.remove.length > 0
 
   /** Values of the label key use different lanes, so each has its own expected
    * values: planning. Set when lanes come to be; the user may change it. */
@@ -318,7 +312,6 @@ function Canvas({ orders, branches, laneKey, usedKeys, roles: storedRoles, meani
       chains: plan.set,
       planning: drawnKeys.filter(k => roleOf(k) === 'planning').map(k => nameOf[k]),
       ragged: drawnKeys.filter(k => roleOf(k) === 'ragged').map(k => nameOf[k]),
-      ragged_shared: raggedShared,
     }
     console.info('[SchemaCanvas] saving', body)
     try {
@@ -359,7 +352,6 @@ function Canvas({ orders, branches, laneKey, usedKeys, roles: storedRoles, meani
   })
   const flattens = keysChanged && branches.length > 1 && drawsLanes(graph, labelName)
 
-  const raggedNames = drawnKeys.filter(k => roleOf(k) === 'ragged').map(k => nameOf[k])
   const laneRow = lane ? (
     <label style={{ ...styles.row, marginTop: 0 }}>
       <span>This lane is for {labelName} =</span>
@@ -500,24 +492,6 @@ function Canvas({ orders, branches, laneKey, usedKeys, roles: storedRoles, meani
         <div style={styles.hint}>
           Click a key to see its path from the first key, rename it or say which of its values are expected.
           Drag to a key that is already in another lane to use it again here. Backspace removes what is selected.
-        </div>
-      )}
-
-      {raggedNames.length > 0 && (
-        <div style={styles.strip} data-testid="ragged-choices">
-          <div style={styles.note}>For the whole project, the ragged keys ({raggedNames.join(', ')}):</div>
-          {raggedChoices.map(c => (
-            <label key={String(c.shared)} style={{ ...styles.row, marginTop: 0, cursor: 'pointer', alignItems: 'baseline' }}>
-              <input
-                type="radio"
-                name="schema-canvas-ragged"
-                data-testid={c.shared ? 'ragged-shared' : 'ragged-own'}
-                checked={raggedShared === c.shared}
-                onChange={() => setRaggedShared(c.shared)}
-              />
-              <span><b>{c.label}</b>: {c.text}</span>
-            </label>
-          ))}
         </div>
       )}
 

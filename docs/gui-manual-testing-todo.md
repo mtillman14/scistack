@@ -7208,7 +7208,7 @@ Checked in a browser on small projects, not in VS Code.
 - [ ] On the afl project, click a chip such as **✕ N failed**: the Step view has N rows with a failed cell.
 - [ ] Re-run so that count goes to 0 while filtered: **Show every row** brings the rows back.
 
-## Key roles drawn; ragged keys for the whole project — added 2026-12-31
+## Key roles drawn; ragged values are each variable's own — added 2026-12-31
 
 - [ ] afl project, **Schema keys…**, click `trial`: the three small pictures make the roles' difference clear without other help.
-- [ ] The two whole-project choices show without clicking a key (a key is ragged), and go away when no key is.
+- [ ] With `trial` ragged, the EMG variables no longer count GAITRite's extra trials as missing.

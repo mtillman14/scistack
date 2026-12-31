@@ -350,14 +350,10 @@ def data_view(
             raise ValueError("data_view part 'cell' needs a variable")
         out = cell_detail(db, variable, list(record_ids or []))
     elif part == "roles":
-        from scidb.store.key_roles import (
-            EXAMPLE, MEANINGS, RAGGED_CHOICES, key_roles, ragged_shared,
-        )
+        from scidb.store.key_roles import EXAMPLE, MEANINGS, key_roles
 
         out = {"roles": key_roles(db), "meanings": dict(MEANINGS),
                "schema_keys": list(db.dataset_schema_keys),
-               "ragged_shared": ragged_shared(db),
-               "ragged_choices": [{"shared": shared, **words} for shared, words in RAGGED_CHOICES.items()],
                "example": EXAMPLE}
     elif part == "view":
         from scidb.provenance.query import variable_type_edges, variable_types_in_pipeline_order

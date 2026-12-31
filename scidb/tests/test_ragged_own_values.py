@@ -1,6 +1,8 @@
-"""Ragged values shared across variables, or each variable's own (2026-12-21).
+"""A ragged key: each variable is expected only at values of its own.
 
-``key_roles.ragged_shared``. Plan: ``.claude/plan-ragged-trials-toggle.md``.
+Until 2026-12-31 a project could also expect a value found in any variable in
+all of them; crossed trials inside planning conditions say that instead
+(``test_lost_trials_are_reported_with_crossed_trials``).
 Uneven on purpose: RsMat has trials 1-4 for S1, RsEmg only 1-2.
 """
 
@@ -12,7 +14,7 @@ import pytest
 from scidb import BaseVariable, configure_database, for_each
 from scidb.provenance import status as st
 from scidb.provenance.state import clear_discovery_cache
-from scidb.store.key_roles import ragged_shared, set_key_roles, set_ragged_shared
+from scidb.store.key_roles import set_key_roles
 from scifor import PathInput
 
 
@@ -70,18 +72,9 @@ def _states(db, variable) -> dict:
     }
 
 
-def test_on_by_default_and_stored(db):
-    assert ragged_shared(db) is True
-    assert set_ragged_shared(db, True) is False, "writing the current value writes nothing"
-    assert set_ragged_shared(db, False) is True and ragged_shared(db) is False
-    assert set_ragged_shared(db, True) is True and ragged_shared(db) is True
-
-
 def test_a_variable_is_expected_only_at_its_own_trials(db):
     _seed()
     for_each(rs_scale, {"x": RsEmg}, [RsOut], subject=[], trial=[])
-    assert len(_states(db, "RsOut")) == 4, "shared: trials 3 and 4 come from RsMat"
-    set_ragged_shared(db, False)
     assert _states(db, "RsOut") == {("S1", "1"): st.PRESENT, ("S1", "2"): st.PRESENT}
     assert set(_states(db, "RsEmg")) == {("S1", "1"), ("S1", "2")}
     # An input that gains a trial is asked for.
@@ -92,7 +85,6 @@ def test_a_variable_is_expected_only_at_its_own_trials(db):
 def test_two_inputs_only_where_both_have_data(db):
     _seed()
     for_each(rs_pair, {"a": RsMat, "b": RsEmg}, [RsOut], subject=["S1"], trial=["1"])
-    set_ragged_shared(db, False)
     got = _states(db, "RsOut")
     assert set(got) == {("S1", "1"), ("S1", "2")} and got[("S1", "2")] == st.NOT_RUN
 
@@ -101,7 +93,6 @@ def test_two_uses_reading_different_variables_keep_both_ones_trials(db):
     _seed()
     for_each(rs_scale, {"x": RsEmg}, [RsOut], subject=["S1"], trial=["1"])
     for_each(rs_scale, {"x": RsMat}, [RsOut], subject=["S1"], trial=["1"])
-    set_ragged_shared(db, False)
     assert set(_states(db, "RsOut")) == {("S1", t) for t in "1234"}
 
 
@@ -111,12 +102,32 @@ def test_a_failed_trial_stays_failed(db, tmp_path):
     RsEmg.save(1.0, subject="S1", trial="1")
     RsEmg.save(99.0, subject="S1", trial="2")
     for_each(rs_fragile, {"x": RsEmg}, [RsOut], subject=[], trial=[])
-    set_ragged_shared(db, False)
     assert _states(db, "RsOut")[("S1", "2")] == st.FAILED
     own = st._own_values(db, "RsOut", ["subject", "trial"], failures=st._failures(
         db._duck, ["subject", "trial"], "RsOut", st._resolve_step(db, "rs_fragile", ["RsOut"], None, None, None, None)))
     assert own({"subject": "S1", "trial": "2"}, ["trial"]), "the failure alone keeps it"
     assert not own({"subject": "S1", "trial": "9"}, ["trial"])
+
+
+def test_the_step_after_a_failed_trial_does_not_expect_it(db):
+    """The failure is reported once, at the step that failed. The step after
+    it has no input there, so the trial is none of its own."""
+    RsMat.save(1.0, subject="S1", trial="1")
+    RsMat.save(99.0, subject="S1", trial="2")
+    for_each(rs_fragile, {"x": RsMat}, [RsEmg], subject=[], trial=[])
+    for_each(rs_scale, {"x": RsEmg}, [RsOut], subject=[], trial=[])
+    assert _states(db, "RsEmg")[("S1", "2")] == st.FAILED
+    v = st.step_status(db, rs_scale, [RsOut])
+    assert (v.word, v.present, v.counted) == (st.SUCCEEDED, 1, 1)
+    set_key_roles(db, planning=["subject"])
+    v = st.step_status(db, rs_scale, [RsOut])
+    assert v.state_counts[st.MISSING_INPUT] == 1, "crossed: the step after says so too"
+
+
+def test_a_step_that_never_ran_is_expected_where_its_input_has_data(db):
+    _seed()
+    v = st.step_status(db, rs_scale, [RsOut], inputs={"x": RsEmg}, level=["subject", "trial"])
+    assert v.needs_running and (v.present, v.counted) == (0, 2), v.status_line()
 
 
 def test_a_loader_owes_its_waiting_files_and_nothing_else(db, tmp_path):
@@ -134,7 +145,6 @@ def test_a_loader_owes_its_waiting_files_and_nothing_else(db, tmp_path):
     for t in "1234":
         RsMat.save(1.0, subject="S1", trial=t)
         RsMat.save(1.0, subject="S2", trial=t)
-    set_ragged_shared(db, False)
     clear_discovery_cache()
     got = _states(db, "RsOut")
     assert got == {("S1", "1"): st.PRESENT, ("S1", "2"): st.PRESENT, ("S2", "(all)"): st.MISSING_INPUT}, (
@@ -152,7 +162,29 @@ def test_a_loader_owes_its_waiting_files_and_nothing_else(db, tmp_path):
 def test_the_step_verdict_follows(db):
     _seed()
     for_each(rs_scale, {"x": RsEmg}, [RsOut], subject=[], trial=[])
-    assert any(r.kind == st.MISSING_INPUT for r in st.step_status(db, rs_scale, [RsOut]).reasons)
-    set_ragged_shared(db, False)
     v = st.step_status(db, rs_scale, [RsOut])
     assert not v.reasons and not v.needs_running
+
+
+def test_lost_trials_are_reported_with_crossed_trials(tmp_path):
+    """Two instruments record the same trials, whose count differs between
+    conditions: planning subject and session, trial left crossed. S1 pre lost
+    RsEmg's trial 3, and S1 post never had one."""
+    clear_discovery_cache()
+    db = configure_database(tmp_path / "lost.duckdb", ["subject", "session", "trial"])
+    set_key_roles(db, planning=["subject", "session"])
+    for session, trials in (("pre", "123"), ("post", "12")):
+        for t in trials:
+            RsMat.save(1.0, subject="S1", session=session, trial=t)
+            if (session, t) != ("pre", "3"):
+                RsEmg.save(1.0, subject="S1", session=session, trial=t)
+
+    def absent():
+        found = st.location_status(db, "RsEmg").locations
+        return [tuple(x.location.values()) for x in found if x.state != st.PRESENT]
+
+    assert absent() == [("S1", "pre", "3")]
+    set_key_roles(db, planning=["subject", "session"], ragged=["trial"])
+    assert absent() == [], "ragged: uneven is normal"
+    db.close()
+    clear_discovery_cache()

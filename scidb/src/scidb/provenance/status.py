@@ -490,9 +490,10 @@ def planned_locations(
        the combinations of the ragged keys found there. A condition with none
        is ONE location that leaves the ragged keys out ("all trials"), unless
        a not-recorded location (4) already stands there. An absent key means
-       every value; ``None`` means not recorded. With
-       ``key_roles.ragged_shared`` off, "found" means *own(location, ragged
-       keys)* says so (:func:`_own_values`), not "found in any variable".
+       every value; ``None`` means not recorded. "Found" is what *own(location,
+       ragged keys)* says (:func:`_own_values`): each variable has values of
+       its own. Without *own*, no one variable is asked about, and it is
+       "found in any variable".
     4. **Not recorded is found, never expected:** every location of
        *variables*' records with a not-recorded key
        (``scidb.store.unrecorded.blank_combinations``) is added as is, never
@@ -502,7 +503,7 @@ def planned_locations(
     the whole dataset). Raises ``ValueError`` above *max_planned*.
     """
     from scidb.provenance.inventory import strata_of
-    from scidb.store.key_roles import PLANNING, RAGGED, key_roles, ragged_shared
+    from scidb.store.key_roles import PLANNING, RAGGED, key_roles
     from scidb.store.unrecorded import blank_combinations
 
     order = list(db.dataset_schema_keys)
@@ -528,14 +529,13 @@ def planned_locations(
 
     # 3: the ragged combinations found under each (group, condition).
     ragged_at: dict[tuple, list[tuple]] = {}
-    shared = not ragged or own is None or ragged_shared(db)
     left_out: list[dict] = []
     if ragged:
         head = planning + crossed
         rank = {k: {v: i for i, v in enumerate(levels[k])} for k in ragged}
         for combo in db.distinct_schema_combinations(head + ragged):
             combo = tuple(str(v) for v in combo)
-            if not shared:
+            if own is not None:
                 loc = dict(zip(head + ragged, combo))
                 if not own(loc, ragged):
                     left_out.append(loc)
@@ -597,7 +597,7 @@ def planned_locations(
     Log.debug(
         f"[status] planned_locations({keys}): planning={planning} crossed={crossed} "
         f"ragged={ragged} groups={len(strata)} all-rows={n_all_rows} "
-        f"not-recorded={len(out) - n_before} ragged_shared={shared} "
+        f"not-recorded={len(out) - n_before} "
         f"left-out={len(left_out)}{f' (e.g. {left_out[0]})' if left_out else ''} "
         f"-> {len(out)} location(s)"
     )
@@ -612,11 +612,10 @@ def run_locations(
     :func:`planned_locations`: the same ones the step's status judges, so a
     run's report and the status below it count the same combinations.
     *files*: the locations a run that reads files found on disk."""
-    from scidb.store.key_roles import RAGGED, key_roles, ragged_shared
+    from scidb.store.key_roles import ragged_keys
 
-    roles = key_roles(db)
     own = None
-    if any(roles.get(k) == RAGGED for k in keys) and not ragged_shared(db):
+    if set(ragged_keys(db)) & set(keys):
         presences = {x: _InputPresence(_records_by_location(db, x), keys, {}) for x in inputs}
         rules = [
             _own_values(db, v, keys, reads=[inputs] if inputs else [], presences=presences, files=files)
@@ -635,7 +634,7 @@ def _own_values(
     failures: list = (), files: "list[dict] | None" = None,
 ) -> "Callable[[dict, list[str]], bool]":
     """``own(location, ragged keys)`` for :func:`planned_locations`: whether
-    *variable* itself is expected there when ragged values are not shared.
+    *variable* itself is expected there.
 
     It is where the variable has data, where its step can run (every input of
     one entry of *reads* has data), where the step last FAILED (it saved

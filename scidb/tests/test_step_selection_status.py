@@ -220,6 +220,12 @@ def _makers(first=None, *, mid=None):
     }}
 
 
+def _crossed_trials(db):
+    """A trial one variable has is expected in the others (uneven subjects are
+    their own groups). Ragged, a place the step above left out is not expected."""
+    set_key_roles(db, planning=["subject", "task"], ragged=["cycle"])
+
+
 def _mid(sel=None):
     for_each(ss_mid, {"x": SsFilt}, [SsMid], subject=[], task=[], trial=[], locations=sel)
 
@@ -243,6 +249,7 @@ def _diff(db, fn="ss_out"):
 def test_what_the_step_before_leaves_out_is_not_selected(db, caplog):
     from scidb import within_canvas_facts
 
+    _crossed_trials(db)
     _mid(NO_P5)
     with within_canvas_facts(_makers(NO_P5)):
         _out()
@@ -267,6 +274,7 @@ def test_two_steps_back_counts_too(db):
     def ss_last(m):
         return m
 
+    _crossed_trials(db)
     _mid(NO_P5)
     with within_canvas_facts(_makers(NO_P5)):
         _out()
@@ -280,6 +288,7 @@ def test_where_the_input_has_data_the_step_still_runs(db):
     """The guard on D5: P5 was computed before the step above left it out."""
     from scidb import within_canvas_facts
 
+    _crossed_trials(db)
     _mid()
     with within_canvas_facts(_makers(NO_P5)):
         v = _out_status(db)

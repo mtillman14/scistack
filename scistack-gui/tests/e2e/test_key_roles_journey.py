@@ -1,8 +1,8 @@
-"""Schema keys → "Each variable has its own values" → Save, in a real
-browser (.claude/plan-ragged-trials-toggle.md). The Data view's counts follow,
-and the dialog reads the choice back. Run only this one:
+"""Schema keys → trial → Ragged → Save, in a real browser. The roles are drawn
+with an example, the Data view's counts follow, and the dialog reads the role
+back. Run only this one:
 
-    cd scistack-gui && ../.venv-linux/bin/python -m pytest tests/e2e/test_ragged_shared_journey.py
+    cd scistack-gui && ../.venv-linux/bin/python -m pytest tests/e2e/test_key_roles_journey.py
 """
 
 from __future__ import annotations
@@ -49,7 +49,7 @@ SEED = textwrap.dedent(
     from ragged_steps import Emg, Mat, Scaled, scale
 
     db = configure_database({db!r}, ["subject", "trial"])
-    set_key_roles(db, planning=["subject"], ragged=["trial"])
+    set_key_roles(db, planning=["subject"])
     for t in "12345":
         Mat.save(1.0, subject="S1", trial=t)
     for t in "12":
@@ -76,14 +76,13 @@ def _footer(server, variable: str) -> str:
     return next(c["footer"] for c in view["columns"] if c["variable"] == variable)
 
 
-def _open_dialog(page):
+def _open_trial(page):
     page.get_by_role("button", name="Schema keys…").click()
     canvas = page.get_by_test_id("schema-canvas")
     canvas.wait_for(timeout=STEP_TIMEOUT_MS)
-    # For the whole project, so no key has to be clicked to see it.
-    own = page.get_by_test_id("ragged-own")
-    own.wait_for(timeout=STEP_TIMEOUT_MS)
-    return canvas, own
+    canvas.locator(".react-flow__node", has_text="trial").click()
+    page.get_by_test_id("role-example-crossed").wait_for(timeout=STEP_TIMEOUT_MS)
+    return canvas.get_by_role("radio", name="Ragged")
 
 
 def _cells(page, role: str) -> dict:
@@ -92,24 +91,21 @@ def _cells(page, role: str) -> dict:
     return {k: kinds.count(k) for k in ("saved", "missing", "none")}
 
 
-def test_each_variables_own_values_change_what_is_expected(page, server):
-    assert _footer(server, "Scaled") == "2/5"
+def test_a_ragged_key_expects_each_variables_own_values(page, server):
+    assert _footer(server, "Scaled") == "2/5", "crossed: Mat's trials 3-5 are missing from Emg"
     open_canvas(page, server, min_nodes=1)
-    canvas, own = _open_dialog(page)
-    assert page.get_by_test_id("ragged-shared").is_checked()
-    # A key's roles, each with the same example data as that role reads it.
-    canvas.locator(".react-flow__node", has_text="trial").click()
-    page.get_by_test_id("role-example-crossed").wait_for(timeout=STEP_TIMEOUT_MS)
+    ragged = _open_trial(page)
+    assert not ragged.is_checked()
+    # Each role has the same example data as that role reads it.
     assert _cells(page, "crossed") == {"saved": 9, "missing": 3, "none": 0}
     assert _cells(page, "planning") == {"saved": 9, "missing": 1, "none": 2}
     assert _cells(page, "ragged") == {"saved": 9, "missing": 0, "none": 3}
     screenshot(page, server, "schema_key_roles")
-    own.check()
+    ragged.check()
     with page.expect_response(lambda r: r.url.endswith("/schema-keys/drawing"), timeout=STEP_TIMEOUT_MS) as saved:
         page.get_by_role("button", name="Save", exact=True).click()
     assert saved.value.json()["ok"] is True
     assert _footer(server, "Scaled") == "2/2"
     page.get_by_role("button", name="Close", exact=True).click()
 
-    canvas, own = _open_dialog(page)
-    assert own.is_checked(), "the dialog reads the stored choice back"
+    assert _open_trial(page).is_checked(), "the dialog reads the stored role back"

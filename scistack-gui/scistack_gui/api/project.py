@@ -106,9 +106,6 @@ class SchemaDrawingSave(BaseModel):
     #: Every other key is crossed.
     planning: list[str] = []
     ragged: list[str] = []
-    #: Whether a ragged value found in any variable is expected in every one
-    #: (``scidb.store.key_roles.ragged_shared``); None leaves it as it is.
-    ragged_shared: bool | None = None
 
 
 def _save_schema_drawing(db, req: SchemaDrawingSave) -> dict:
@@ -117,7 +114,6 @@ def _save_schema_drawing(db, req: SchemaDrawingSave) -> dict:
     return schema_keys_service.save_schema_drawing(
         db, req.keys, req.renames, req.remove,
         [order.model_dump() for order in req.chains], req.planning, req.ragged,
-        req.ragged_shared,
     )
 
 

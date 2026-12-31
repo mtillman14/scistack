@@ -17,7 +17,7 @@ Each schema key has a **role** that decides which data is **expected**:
 |---|---|
 | **crossed** (default) | every value is expected under every combination of the other crossed keys |
 | **planning** | each combination of these keys has its own expected values |
-| **ragged** | only the values found under each condition are expected (e.g. trial counts) |
+| **ragged** | each variable is expected only at the values it has under each condition (e.g. trial counts) |
 
 The Schema Keys dialog draws the same small dataset under each role, beside it:
 `key_roles.EXAMPLE` (data and answer), checked against the rule by
@@ -34,7 +34,8 @@ footer, each step's verdict (✅ / ✕ N missing), and the inventory's default
 grouping. A step that saves below its level (`distribute`, run per session,
 saved per trial) is planned at its SAVED keys too, so trial counts are
 compared across all of `_schema` within each planning group: GaitRite with
-trials 1-10 reads ∅ missing at trial 11 once RawEMG saves it there. **Runs, plots and Stat Studio never read them.** Declaring
+trials 1-10 reads ∅ missing at trial 11 once RawEMG saves it there (`trial`
+crossed; never when it is ragged). **Runs, plots and Stat Studio never read them.** Declaring
 `subject, task` planning keys does not change how a step pools subjects, how
 a plot groups by task, or how Stat Studio classifies a factor as within- or
 between-subject (Stat Studio derives that from the data itself).
@@ -59,20 +60,24 @@ existed such records were never processed at all.
    variables' records with a not-recorded key is added as it is, never
    crossed with other values.
 
-### Ragged values: shared, or each variable's own (2026-12-21)
+### Ragged values are each variable's own
 
-One project-wide setting, `key_roles.ragged_shared` (two choices in the
-Schema Keys dialog, shown when any key is ragged, in the words of
-`key_roles.RAGGED_CHOICES`; on by default). It decides what "found
-there" means in step 3:
+"Found there" in step 3 is `status._own_values`: the variable has data there,
+OR every input of one use of its step does, OR the step last failed there, OR a
+file is waiting there. So 15 GAITRite and 3 EMG trials leave nothing missing.
 
-| | "Found" means |
-|---|---|
-| **on** | any variable has the value under that condition |
-| **off** | `status._own_values` says so: the variable has data there, OR every input of one use of its step does, OR the step last failed there, OR a file is waiting there |
-
-- Off is for instruments that record different trials (15 GAITRite, 3 EMG). Its
-  cost: a value that should exist but was never saved or found is not reported.
+- Its cost: raw data that should exist but was never saved or found is not
+  reported. When instruments record the same trials and a lost one must show,
+  leave `trial` **crossed** and make every key around it **planning**
+  (`subject`, `session`): each subject-session pair is a group, and a trial
+  found there in one variable is expected in all of them. That gives up one
+  thing: a session a subject never had is not reported either.
+- A trial that failed is reported at the step that failed only. The step after
+  it has no input there, so it does not count that trial and can read ✅.
+- From 2026-12-21 to 2026-12-31 a project-wide setting (`_ragged_shared`) chose
+  between the two readings. Removed (user, 2026-12-31): one setting could not
+  fit a project mixing both kinds of instrument, and the roles already say it. A
+  database may still hold the table; nothing reads it.
 - "One use": a function used twice, reading A and reading B, is expected where
   either use could run (`_Step.site_inputs`), not only where A and B both are.
 - An input saved above the ragged keys counts as present at each value; an own
@@ -80,7 +85,7 @@ there" means in step 3:
 - A condition where nothing is found is still one `(all)` location.
 - An exclusion at a value no longer expected is not listed; it stays stored.
 
-Tests: `scidb/tests/test_ragged_shared.py`.
+Tests: `scidb/tests/test_ragged_own_values.py`.
 
 Two spellings, never confused:
 

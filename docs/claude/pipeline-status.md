@@ -31,7 +31,7 @@ The canvas colour follows this verdict too: `function-node-colour.md`.
 **Planned locations** of a step's output (`status.planned_locations`): built
 from the step's iteration keys by each key's **role** (`scidb.store.key_roles`,
 declared explicitly in the Schema Keys dialog): planning groups, crossed
-values found in each group, ragged values found under each condition, plus
+values found in each group, ragged values each variable has under each condition, plus
 the not-recorded (`—`) locations that exist. The exact rule is
 [planning-keys.md](planning-keys.md) (formerly "between keys"; strata by
 `inventory.strata_of`). The keys come from the

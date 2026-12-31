@@ -170,7 +170,6 @@ def save_schema_drawing(
     chains: list[dict],
     planning: list[str],
     ragged: list[str],
-    ragged_shared: "bool | None" = None,
 ) -> dict:
     """The schema canvas's one save (``.claude/plan-schema-canvas-first.md``):
     the keys, then the key chains, then the key roles. Each part has its own
@@ -185,7 +184,7 @@ def save_schema_drawing(
     Returns ``{ok, change, orders, roles}`` or ``{ok: False, error, change}``.
     """
     from scidb import assign_lanes, delete_key_order, key_orders, set_key_order
-    from scidb.store.key_roles import key_roles, set_key_roles, set_ragged_shared
+    from scidb.store.key_roles import key_roles, set_key_roles
 
     from scistack_gui.runtime import db as runtime_db
 
@@ -220,8 +219,6 @@ def save_schema_drawing(
     assigned = assign_lanes(db) if chains or remove else []
     try:
         roles_changed = set_key_roles(db, planning=list(planning), ragged=list(ragged), source="gui")
-        if ragged_shared is not None:
-            set_ragged_shared(db, ragged_shared, source="gui")
     except ValueError as exc:
         return refused("roles", exc)
     logger.info(

@@ -41,7 +41,7 @@ A step's **planned locations** are every combination of the levels of the keys i
 That assumes every subject has every trial. When they don't, give keys a **role**:
 
 - a **planning** key splits the study into groups that each have their own expected values (each subject, each task, each study arm);
-- a **ragged** key takes only the values found under each condition, so trial counts may differ between conditions.
+- a **ragged** key is expected only at the values each variable has under each condition, so trial counts may differ between conditions and between instruments.
 
 ```python
 from scidb.store.key_roles import set_key_roles
@@ -51,7 +51,7 @@ set_key_roles(get_database(), planning=["subject"], ragged=["trial"])
 
 With `subject` a planning key, levels are combined within each subject: if S01 has `t1, t2` and S02 has `t3`, the step plans three locations, not six. At least one key must stay crossed or ragged. Roles only change what is *expected*; runs, plots and statistics never read them. In the GUI, set them in the **Schema keys** dialog.
 
-A ragged value found in *any* variable is expected in every variable: 15 walking trials and 3 EMG trials leave 12 EMG trials missing. If your instruments record different trials, turn that off, for the whole project, with `set_ragged_shared(get_database(), False)` or with **Each variable has its own values** in the dialog. Each variable is then expected only at values of its own, so data that should exist but was never saved or found is not reported.
+Each variable has its own ragged values: 15 walking trials and 3 EMG trials leave nothing missing. The cost is that raw data which was lost and never saved isn't reported. If your instruments record the same trials and you want lost ones reported, leave `trial` crossed and make every key around it a planning key, for example `planning=["subject", "session"]`. A trial found for S01's first session in one variable is then expected in every variable saved per trial there.
 
 A record that leaves a key blank while others name it (one person was never tested with shoes off) is **not recorded** at that key, shown `—`: it is still processed, and it is expected only where it sits. The exact rule is in the repository's `docs/claude/planning-keys.md`.
 

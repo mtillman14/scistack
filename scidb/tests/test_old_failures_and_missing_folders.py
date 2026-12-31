@@ -15,7 +15,7 @@ from scidb.provenance import status as st
 from scidb.provenance.run_report import run_report
 from scidb.provenance.run_summary import run_summaries
 from scidb.provenance.state import clear_discovery_cache
-from scidb.store.key_roles import set_key_roles, set_ragged_shared
+from scidb.store.key_roles import set_key_roles
 from scidb.store.variant_delete import delete_variant
 from scifor import PathInput
 from scifor.failures import SetupError
@@ -84,9 +84,7 @@ def _fail_everywhere(tmp_path):
     _load(empty, **GRID)
 
 
-@pytest.mark.parametrize("shared", [True, False])
-def test_a_failure_where_there_is_no_file_is_not_shown(db, data, tmp_path, caplog, shared):
-    set_ragged_shared(db, shared)
+def test_a_failure_where_there_is_no_file_is_not_shown(db, data, tmp_path, caplog):
     for t in "123":  # other data names every trial, as the gait project's did
         for s in ("S1", "S2"):
             OfOther.save(1.0, subject=s, trial=t)
@@ -98,7 +96,7 @@ def test_a_failure_where_there_is_no_file_is_not_shown(db, data, tmp_path, caplo
         states = _states(db)
     assert st.FAILED not in states.values(), states
     assert [k for k, s in states.items() if s == st.PRESENT] == [("S1", "1"), ("S1", "2"), ("S2", "1")]
-    assert (("S1", "3") in states) is shared, states
+    assert ("S1", "3") not in states, states
     assert "old failure(s) not shown" in caplog.text
 
 
@@ -190,7 +188,7 @@ def test_a_location_the_files_never_cover_says_so(db, data, monkeypatch, caplog,
     _load(data)
     for s, t in (("P9", "1"), ("S2", "2")):
         OfOther.save(1.0, subject=s, trial=t)
-    set_ragged_shared(db, True)
+    set_key_roles(db, planning=["subject"])  # trial crossed: the other variable's trials are expected
     _declare(monkeypatch, PathInput(
         "{subject}/{trial}.txt", name="of_path", key_regex={"subject": r"S\d"},
         root_folder=str(data) if reachable else "Y:\\Lab",

@@ -37,7 +37,7 @@ import type { RerunNodeDetail } from './DAG/runFailures'
 import { dialog, dialogTitle, overlay } from './modalStyles'
 import { declarationOf, describeBranches, formatSchemaText, parseSchemaText } from './schemaText'
 import { referenceLines, type ChangeResult } from './schemaKeysResult'
-import SchemaCanvas, { type DrawingSaved, type KeyRole, type RaggedChoice } from './SchemaCanvas'
+import SchemaCanvas, { type DrawingSaved, type KeyRole } from './SchemaCanvas'
 import type { RoleExampleData } from './RoleExample'
 import type { StoredOrder } from './keyChainGraph'
 
@@ -129,8 +129,6 @@ function DrawingDialog({ onClose, onApplied }: { onClose: () => void; onApplied:
     usedKeys: string[]
     roles: Record<string, KeyRole>
     meanings: Record<string, string>
-    raggedShared: boolean
-    raggedChoices: RaggedChoice[]
     example: RoleExampleData
   } | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -143,7 +141,7 @@ function DrawingDialog({ onClose, onApplied }: { onClose: () => void; onApplied:
         callBackend('schema_key_proposal', { node_id: null, data_columns: [] }),
         callBackend('get_key_orders', {}),
         callBackend('data_view', { part: 'roles' }),
-      ]) as [Proposal, { orders: StoredOrder[]; lane_key: string | null }, { roles: Record<string, KeyRole>; meanings: Record<string, string>; ragged_shared: boolean; ragged_choices: RaggedChoice[]; example: RoleExampleData }]
+      ]) as [Proposal, { orders: StoredOrder[]; lane_key: string | null }, { roles: Record<string, KeyRole>; meanings: Record<string, string>; example: RoleExampleData }]
       // eslint-disable-next-line no-console
       console.debug(`[schema-keys] canvas read: keys=${p.existing} used=${p.used_keys ?? []} orders=${o.orders.length} roles=${JSON.stringify(r.roles)}`)
       setDrawn({
@@ -153,8 +151,6 @@ function DrawingDialog({ onClose, onApplied }: { onClose: () => void; onApplied:
         usedKeys: p.used_keys ?? [],
         roles: r.roles,
         meanings: r.meanings,
-        raggedShared: r.ragged_shared,
-        raggedChoices: r.ragged_choices,
         example: r.example,
       })
     } catch (err) {
