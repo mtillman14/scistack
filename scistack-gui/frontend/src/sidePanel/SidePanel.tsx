@@ -1,8 +1,9 @@
 /**
- * SidePanel — the left panel: three tabs over the open pipeline
+ * SidePanel — the left panel: four tabs over the open project
  * (docs/claude/left-panel.md). The same component in both GUIs: the VS Code
  * Activity Bar "SciStack" view and the browser GUI's left column.
  *
+ *   Pipelines  every pipeline, open and closed (components/Pipelines)
  *   Steps  the step tree (GitHub #28): verdicts, reasons, outputs, exclusions
  *   Runs   stored runs, newest first (`list_runs` → scidb `_run_summary`);
  *          double-click a card for its run report (host.openRunReport)
@@ -26,6 +27,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { callBackend } from '../api'
 import { statesForReason } from '../components/DAG/stepVerdict'
 import { exclusionRows, stepRows, type GraphPayload } from './pipelineTreeCore'
+import PipelinesList from '../components/Pipelines/PipelinesList'
+import { BROWSER_THEME } from './panelTheme'
 import { startedMinute } from '../components/RunReport/runReportTypes'
 import type { SideHost, SideState } from './sideHost'
 import {
@@ -44,8 +47,9 @@ import {
   recordsText,
 } from './sidePanelCore'
 
-type Tab = 'steps' | 'runs' | 'data'
+type Tab = 'pipelines' | 'steps' | 'runs' | 'data'
 const TABS: { id: Tab; label: string }[] = [
+  { id: 'pipelines', label: 'Pipelines' },
   { id: 'runs', label: 'Runs' },
   { id: 'data', label: 'Data' },
   { id: 'steps', label: 'Steps' },
@@ -90,7 +94,7 @@ export default function SidePanel({ host }: { host: SideHost }) {
   const [state, setState] = useState<SideState>({ session: null, graph: null })
   const [tab, setTab] = useState<Tab>(() => {
     const stored = readStored(TAB_KEY)
-    return stored === 'steps' || stored === 'runs' || stored === 'data' ? stored : 'runs'
+    return TABS.find(t => t.id === stored)?.id ?? 'runs'
   })
 
   useEffect(() => {
@@ -151,6 +155,14 @@ export default function SidePanel({ host }: { host: SideHost }) {
         ))}
       </div>
       <div style={styles.body}>
+        {tab === 'pipelines' && (
+          <PipelinesList
+            key={state.session.id}
+            current={state.graph?.pipeline_id ?? null}
+            show={host.showPipeline}
+            source="list"
+          />
+        )}
         {tab === 'steps' && <StepsTab graph={state.graph} reveal={reveal} />}
         {tab === 'runs' && <RunsTab sessionId={state.session.id} graph={state.graph} host={host} />}
         {tab === 'data' && <DataTab sessionId={state.session.id} graph={state.graph} reveal={reveal} />}
@@ -421,27 +433,8 @@ function Toolbar({ onRefresh, children }: { onRefresh: () => void; children?: Re
 // ---------------------------------------------------------------------------
 // Styles: VS Code's own theme variables, so the panel matches the sidebar
 // in light and dark themes. The browser GUI has no such variables, so
-// BROWSER_THEME defines the ones used below with the canvas's own dark
-// palette (App.tsx). This is the one place they are set for the browser.
+// panelTheme.ts defines the ones used below with the canvas's own dark palette.
 // ---------------------------------------------------------------------------
-
-const BROWSER_THEME = {
-  '--vscode-foreground': '#ccc',
-  '--vscode-sideBar-background': '#12122a',
-  '--vscode-font-family': 'inherit',
-  '--vscode-font-size': '12px',
-  '--vscode-panel-border': '#2a2a4a',
-  '--vscode-focusBorder': '#7c7cff',
-  '--vscode-dropdown-background': '#1a1a2e',
-  '--vscode-dropdown-foreground': '#ccc',
-  '--vscode-dropdown-border': '#3a3a5a',
-  '--vscode-button-background': '#2a2a4a',
-  '--vscode-button-foreground': '#ccc',
-  '--vscode-badge-background': '#2a2a4a',
-  '--vscode-badge-foreground': '#ccc',
-  '--vscode-testing-iconPassed': '#6be16b',
-  '--vscode-testing-iconFailed': '#e06060',
-} as React.CSSProperties
 
 const styles: Record<string, React.CSSProperties> = {
   root: {

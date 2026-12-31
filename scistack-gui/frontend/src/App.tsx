@@ -7,7 +7,7 @@
  *   │  + Refresh/Report/Data/Keys/⋯ │             │
  *   ├────────────────────────────────┤  sidebar    │
  *   │  HypothesisTabs: tab strip +  │  (right 1/4,│
- *   │  Research Question row        │  full       │
+ *   │  Description row              │  full       │
  *   ├────────────────────────────────┤  screen    │
  *   │  PipelineDAG (RunsDock docked │  height)    │
  *   │  bottom-left)                 │             │
@@ -20,6 +20,9 @@
  * header's buttons end up left-aligned over the (now narrower) canvas
  * column as a natural consequence, not via extra positioning.
  *
+ * With no pipeline open, StartScreen takes the place of everything from the
+ * breadcrumb down, and the right sidebar is gone (ScopeContext decides when).
+ *
  * ⋯ → 📁 Paths… opens PathsPopup (formerly the sidebar's permanent
  * "Project" tab); RunsDock (formerly the sidebar's "Runs" tab) is now a
  * React Flow Panel inside PipelineDAG so run status stays visible without a
@@ -27,7 +30,7 @@
  * The sidebar itself no longer has its own tab bar either — see
  * components/Sidebar/Sidebar.tsx.
  *
- * Browser only: the LEFT panel (Runs / Data / Steps, sidePanel/SidePanel.tsx)
+ * Browser only: the LEFT panel (Pipelines / Runs / Data / Steps, sidePanel/SidePanel.tsx)
  * sits left of dagArea, collapsible and resizable. VS Code shows the same
  * component in its Activity Bar instead (docs/claude/left-panel.md).
  *
@@ -36,7 +39,7 @@
  */
 
 import { showMessage } from './components/dialogs'
-import { useEffect, useState, useCallback, useMemo } from "react";
+import { useEffect, useState, useCallback, useMemo, type ReactNode } from "react";
 import { useBackendMessage } from "./hooks/useBackendMessage";
 import { ReactFlowProvider } from "@xyflow/react";
 import PipelineDAG from "./components/DAG/PipelineDAG";
@@ -66,7 +69,8 @@ import { StepViewProvider } from "./context/StepViewContext";
 import StepPanel from "./components/StepView/StepPanel";
 import { SelectedNodeProvider } from "./context/SelectedNodeContext";
 import { SidebarSelectionProvider } from "./context/SidebarSelectionContext";
-import { ScopeProvider } from "./context/ScopeContext";
+import { ScopeProvider, useScope } from "./context/ScopeContext";
+import StartScreen from "./components/Pipelines/StartScreen";
 import { PlanRunProvider } from "./context/PlanRunContext";
 import { ClipboardProvider } from "./context/ClipboardContext";
 import { addNotificationHandler, callBackend, isVSCodeMode } from "./api";
@@ -472,7 +476,7 @@ export default function App() {
                       type="button"
                       style={styles.leftCollapsed}
                       onClick={toggleLeft}
-                      title="Show the left panel (Runs, Data, Steps)"
+                      title="Show the left panel (Pipelines, Runs, Data, Steps)"
                       data-testid="left-panel-toggle"
                     >
                       »
@@ -543,19 +547,23 @@ export default function App() {
                       )}
                     </header>
                     <HypothesisTabs />
-                    <Breadcrumb />
-                    <div style={styles.canvasWrap}>
-                      <PipelineDAG />
+                    <OnCanvas otherwise={<NoCanvas />}>
+                      <Breadcrumb />
+                      <div style={styles.canvasWrap}>
+                        <PipelineDAG />
+                      </div>
+                      <StepPanel />
+                    </OnCanvas>
+                  </div>
+                  <OnCanvas>
+                    <ResizeHandle {...sidebarResize.handleProps} />
+                    <div
+                      ref={sidebarResize.panelRef}
+                      style={{ ...styles.sidebar, ...sidebarResize.widthStyle }}
+                    >
+                      <Sidebar />
                     </div>
-                    <StepPanel />
-                  </div>
-                  <ResizeHandle {...sidebarResize.handleProps} />
-                  <div
-                    ref={sidebarResize.panelRef}
-                    style={{ ...styles.sidebar, ...sidebarResize.widthStyle }}
-                  >
-                    <Sidebar />
-                  </div>
+                  </OnCanvas>
                 </div>
               </ReactFlowProvider>
               <PipelineRunController />
@@ -583,6 +591,21 @@ export default function App() {
       </NodeFailuresProvider>
     </RunLogProvider>
   );
+}
+
+/** Its children only while a pipeline is on screen: they all act on a canvas. */
+function OnCanvas({ children, otherwise = null }: { children: ReactNode; otherwise?: ReactNode }) {
+  const { breadcrumb } = useScope();
+  return <>{breadcrumb.length > 0 ? children : otherwise}</>;
+}
+
+/** The start screen, once the list has said there is nothing to show; before
+ *  that, nothing, or why the list could not be read. */
+function NoCanvas() {
+  const { pipelines, pipelinesError } = useScope();
+  if (pipelines) return <StartScreen newProject={pipelines.new_project} />;
+  if (!pipelinesError) return null;
+  return <p style={{ padding: 24, color: "#f87171" }}>Could not read the pipelines: {pipelinesError}</p>;
 }
 
 /**

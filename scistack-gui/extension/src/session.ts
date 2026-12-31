@@ -25,6 +25,7 @@
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { DagPanel } from './dagPanel';
+import { relayNotice } from './sidePanel';
 import { FailureReporter, logPathFor } from './failureReporter';
 import { PanelRegistry } from './panelRegistry';
 import { PlotPanel } from './plotPanel';
@@ -143,7 +144,7 @@ export class Session {
 
   /**
    * Deliver a push notification from this session's server to this
-   * session's panels — and to nothing else.
+   * session's panels (the left panel's list included) — and to nothing else.
    */
   route(method: string, params: Record<string, unknown>): void {
     const plotPanels = this.plots.send({ method, params });
@@ -154,6 +155,7 @@ export class Session {
         `[notify] ${method} (job=${params.job_id}) → ${plotPanels} plot panel(s)`,
       );
     }
+    relayNotice(this.id, method, params);
     if (!this.dagPanel) return;
     this.dagPanel.postMessage({ method, params });
     if (method === 'run_start' && typeof params.run_id === 'string') {

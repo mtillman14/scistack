@@ -166,6 +166,29 @@ def open_canvas(page, server, min_nodes: int = 3) -> None:
     dismiss_graph_notice(page)
 
 
+def pipeline_tab(page, name: str):
+    """The tab strip's tab: a pipeline's name is also on its card in the
+    Pipelines list, so not found by text."""
+    return page.locator(f'[data-testid="pipeline-tab"][data-label="{name}"]')
+
+
+def answer(page, text: str) -> None:
+    """Type into the app's own question dialog (dialogs.tsx askText)."""
+    page.get_by_role("textbox").last.fill(text)
+    page.get_by_role("button", name="OK", exact=True).click()
+
+
+def new_pipeline(page, name: str) -> None:
+    """From the start screen, which a brand-new project opens on, to a canvas."""
+    page.get_by_test_id("start-screen").get_by_test_id("pipeline-new").click()
+    answer(page, name)
+    page.wait_for_function("document.querySelector('.react-flow__pane') !== null")
+
+
+def open_tab(page, name: str) -> None:
+    pipeline_tab(page, name).get_by_text(name, exact=True).click()
+
+
 #: How long open_canvas waits for the one-time graph notice before deciding
 #: there is none.
 NOTICE_WAIT_MS = 3_000

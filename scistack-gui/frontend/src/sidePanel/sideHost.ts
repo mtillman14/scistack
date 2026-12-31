@@ -9,6 +9,7 @@
  * | open the data view    | `side_reveal_step` → revealStep      | openDataView() directly      |
  * | Open Pipeline button  | `side_open_pipeline`                 | none: the page is a pipeline |
  * | open a run's report   | `side_open_run_report` → canvas      | openRunReport() directly     |
+ * | show a pipeline       | `side_show_pipeline` → canvas        | showPipeline() directly      |
  *
  * Every other call (`list_runs`, `list_data_tables`) goes through
  * callBackend in both, which already reaches the right server.
@@ -17,6 +18,7 @@
 import { addNotificationHandler, callBackend } from '../api'
 import { openDataView } from '../components/DataView/openDataView'
 import { openRunReport, type RunReportRequest } from '../components/RunReport/openRunReport'
+import { showPipeline, type ShowPipelineRequest } from '../components/Pipelines/showPipeline'
 import type { GraphPayload } from './pipelineTreeCore'
 import { latestRootGraph, subscribeRootGraph } from './rootGraphStore'
 
@@ -39,6 +41,8 @@ export interface SideHost {
   reveal(req: RevealRequest): void
   /** The run report window (the canvas owns it) on one stored run. */
   openRunReport(req: RunReportRequest): void
+  /** Put a pipeline on the canvas, opening its tab if it is closed. */
+  showPipeline(req: ShowPipelineRequest): void
   /** Null where there is nothing to open (the browser page IS the pipeline). */
   openPipeline: (() => void) | null
 }
@@ -55,6 +59,9 @@ export const vscodeSideHost: SideHost = {
   },
   openRunReport: req => {
     void callBackend('side_open_run_report', { ...req }).catch(err => console.warn('[side] open run report failed', err))
+  },
+  showPipeline: req => {
+    void callBackend('side_show_pipeline', { ...req }).catch(err => console.warn('[side] show pipeline failed', err))
   },
   openPipeline: () => {
     void callBackend('side_open_pipeline')
@@ -73,6 +80,7 @@ export function browserSideHost(label: string): SideHost {
     subscribe: fn => subscribeRootGraph(() => fn(state())),
     reveal: req => openDataView({ variables: req.variables.length ? req.variables : null, states: req.states }),
     openRunReport,
+    showPipeline,
     openPipeline: null,
   }
 }

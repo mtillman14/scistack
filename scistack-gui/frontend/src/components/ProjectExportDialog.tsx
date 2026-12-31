@@ -13,7 +13,7 @@
  * extension's "SciStack: New Project from Bundle…" command.
  */
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { callBackend, pickSavePath } from '../api'
 
 export interface ExportChoice {
@@ -35,27 +35,22 @@ export interface ExportResult {
   options: Record<string, boolean>
 }
 
-export default function ProjectExportButton() {
-  const [open, setOpen] = useState<null | { top: number; left: number }>(null)
+export default function ProjectExportDialog({ onClose }: { onClose: () => void }) {
   const [spec, setSpec] = useState<ExportOptionsResponse | null>(null)
   const [values, setValues] = useState<Record<string, boolean>>({})
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
 
-  const show = (e: React.MouseEvent<HTMLButtonElement>) => {
-    const r = e.currentTarget.getBoundingClientRect()
-    setError('')
-    setMessage('')
+  useEffect(() => {
     callBackend('get_export_options')
       .then(d => {
         const s = d as ExportOptionsResponse
         setSpec(s)
         setValues(Object.fromEntries(s.choices.map(c => [c.name, c.default])))
-        setOpen({ top: r.bottom + 4, left: Math.max(8, r.right - 340) })
       })
       .catch(err => setError((err as Error).message))
-  }
+  }, [])
 
   const doExport = async () => {
     if (!spec) return
@@ -83,22 +78,13 @@ export default function ProjectExportButton() {
 
   return (
     <>
-      <button
-        style={styles.trigger}
-        onClick={e => (open ? setOpen(null) : show(e))}
-        title="Export the whole project (code, config, canvas, history; data optional) as one .sciproject file"
-        type="button"
-      >
-        ⇧ export project
-      </button>
-      {error && !open && <span style={styles.errorText}>{error}</span>}
-      {open && spec && (
-        <div style={{ ...styles.popover, top: open.top, left: open.left }}>
+        <div style={styles.backdrop} onClick={onClose} />
+        <div style={styles.popover} role="dialog" aria-label="Export project">
           <div style={styles.title}>Export project</div>
           <div style={styles.note}>
             Always included: code, config, canvas, saved plots. Raw input files never are.
           </div>
-          {spec.choices.map(c => (
+          {spec?.choices.map(c => (
             <label key={c.name} style={styles.row}>
               <input
                 type="checkbox"
@@ -112,31 +98,24 @@ export default function ProjectExportButton() {
           {message && <div style={styles.message}>{message}</div>}
           {error && <div style={styles.errorBlock}>{error}</div>}
           <div style={styles.actions}>
-            <button style={styles.btn} onClick={() => setOpen(null)} type="button">
+            <button style={styles.btn} onClick={onClose} type="button">
               Close
             </button>
-            <button style={styles.primary} onClick={doExport} disabled={busy} type="button">
+            <button style={styles.primary} onClick={doExport} disabled={busy || !spec} type="button">
               {busy ? 'Exporting…' : 'Export…'}
             </button>
           </div>
         </div>
-      )}
     </>
   )
 }
 
 const styles: Record<string, React.CSSProperties> = {
-  trigger: {
-    padding: '8px 10px',
-    background: 'transparent',
-    border: 'none',
-    color: '#666',
-    fontSize: 12,
-    cursor: 'pointer',
-    whiteSpace: 'nowrap',
-  },
+  backdrop: { position: 'fixed', inset: 0, zIndex: 999 },
   popover: {
     position: 'fixed',
+    top: 48,
+    left: 'calc(50% - 170px)',
     zIndex: 1000,
     width: 340,
     background: '#1a1a2e',
@@ -152,7 +131,6 @@ const styles: Record<string, React.CSSProperties> = {
   row: { display: 'flex', alignItems: 'flex-start', gap: 6, margin: '6px 0', cursor: 'pointer' },
   message: { marginTop: 8, color: '#9ae6b4', wordBreak: 'break-all' },
   errorBlock: { marginTop: 8, color: '#f87171', wordBreak: 'break-word' },
-  errorText: { fontSize: 11, color: '#f87171', marginLeft: 8 },
   actions: { display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 10 },
   btn: {
     background: 'transparent',

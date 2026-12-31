@@ -41,6 +41,15 @@ export function publishRootGraph(graph: unknown): boolean {
   return true
 }
 
+/** No canvas is on screen: the panel then shows every pipeline's runs and
+ *  data, not the last canvas's. */
+export function forgetRootGraph(): void {
+  if (latest === null) return
+  latest = null
+  console.debug('[side] graph forgotten: no pipeline is on screen')
+  for (const fn of listeners) fn(null)
+}
+
 export function latestRootGraph(): unknown {
   return latest
 }

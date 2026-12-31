@@ -1,6 +1,6 @@
 ---
 name: design
-description: Design a new SciStack feature with a Haiku swarm - restate the user's feature and motivation, build a context pack, run read-only Haiku agents in parallel (one per angle - architecture, reuse, security, performance, logging/tests, vision, simplicity), keep or drop their ideas, repeat up to 3 rounds, then write the plan and run /plan-check. Use when the user describes a new feature to build ("new feature", "let's design", "we're going to implement"). Not for bug fixes or small changes.
+description: Design a new SciStack feature with a Haiku swarm - restate the user's feature and motivation, build a context pack, run read-only Haiku agents in parallel (one per angle - architecture, reuse, security, performance, logging/tests, vision, simplicity, race conditions, where the work runs), keep or drop their ideas, repeat up to 3 rounds, then write the plan and run /plan-check. Use when the user describes a new feature to build ("new feature", "let's design", "we're going to implement"). Not for bug fixes or small changes.
 argument-hint: "[feature description and motivation]  (default: the user's last message)"
 ---
 
@@ -41,19 +41,35 @@ only:
 
 **Pack:** the context pack from step 2.
 
-**Angles (7):**
+**Angles (9, the most a round allows: to add one, merge or drop another):**
 
 1. **Architecture and layer:** which scistack layer should own each part (NOTE 3)?
 2. **Reuse and ownership:** what already exists that this should extend instead
    of duplicate? Who owns each concept today (NOTE 4)? This agent must search the code.
 3. **Security:** file paths, user-supplied code or expressions, data exposure.
-4. **Performance:** cost at real data sizes; can the work move into DuckDB/SQL?
+4. **Performance:** cost at real data sizes: how often it runs, how much it
+   reads and transfers, what can be cached or skipped. Where the work runs is
+   angle 9's.
 5. **Logging and tests:** which `scistack-debug.log` lines and targeted
    regression tests make this observable (NOTE 2)?
 6. **Vision and user experience:** does each part serve the motivation the user
    gave? What would the user actually see?
 7. **Simplicity:** the 80/20 version, what can be cut, and what existing code
    becomes obsolete (grugbrain).
+8. **Race conditions:** what can overlap or arrive out of order, and what goes
+   wrong if it does? Check the GUI server's request threads, run and plot-save
+   worker threads, the shared DuckDB connection and its transactions, a second
+   process on the same database (MATLAB, another session), and the frontend
+   (late replies overwriting newer ones, edits during a run or refresh). Each
+   idea names the two actions, the order that breaks, and the existing lock,
+   transaction or sequence check to reuse. "None" if nothing is shared.
+9. **Where the work runs (DuckDB, Python or GUI):** for each computation, rule
+   and piece of state in the feature, which of the three should do it, and why?
+   Consider how much data would cross each boundary, who else needs the result
+   (MATLAB and SQL viewers see only what is in the database), and whether the
+   GUI would be re-deriving a fact the backend already knows. Angle 1 picks the
+   package that owns the code; this one picks where it executes. Start from
+   `docs/claude/duckdb-owned-state.md` and `docs/claude/append-only-database.md`.
 
 **Reply field added:** none.
 

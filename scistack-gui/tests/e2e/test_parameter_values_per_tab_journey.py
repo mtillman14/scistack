@@ -13,7 +13,7 @@ from gui_e2e import require_playwright  # noqa: E402
 require_playwright()
 
 from gui_e2e import (  # noqa: E402,F401 (page is a fixture)
-    STEP_TIMEOUT_MS, api_post, canvas_node, db_values, gui_server, node, open_canvas, page, run, screenshot, seed,
+    STEP_TIMEOUT_MS, api_post, canvas_node, db_values, gui_server, node, open_canvas, open_tab, page, run, screenshot, seed,
     select_node, wait_canvas_settled,
 )
 
@@ -68,7 +68,7 @@ TABS = {"ROM tab": ("ROM", "RomTable"), "MMT tab": ("MMT", "MmtTable")}
 
 
 def _open_tab(page, name: str) -> None:
-    page.get_by_text(name, exact=True).first.click()
+    open_tab(page, name)
     node(page, "variable", TABS[name][1]).wait_for(timeout=STEP_TIMEOUT_MS)
     wait_canvas_settled(page)
 

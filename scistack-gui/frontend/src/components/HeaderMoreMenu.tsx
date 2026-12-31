@@ -3,8 +3,8 @@
  * simplification). The header keeps the everyday ones (Refresh Code, Report,
  * Data, Schema keys).
  *
- * The menu owns the open state of the dialogs it starts (Derived keys, Clear
- * data, Report bug), so closing the menu never closes a dialog. Restart and Paths belong
+ * The menu owns the open state of the dialogs it starts (Derived keys,
+ * Export project, Verify, Clear data, Report bug), so closing the menu never closes a dialog. Restart and Paths belong
  * to App (their state is shared), so they arrive as callbacks.
  */
 
@@ -13,8 +13,10 @@ import { useScope } from '../context/ScopeContext'
 import BugReportDialog from './BugReportDialog'
 import ClearDataDialog from './DAG/ClearDataDialog'
 import DerivedKeysDialog from './DerivedKeysDialog'
+import ProjectExportDialog from './ProjectExportDialog'
+import VerifyDialog from './VerifyDialog'
 
-type Dialog = 'clear' | 'bug' | 'derived' | null
+type Dialog = 'clear' | 'bug' | 'derived' | 'export' | 'verify' | null
 
 export default function HeaderMoreMenu({
   buttonStyle,
@@ -43,7 +45,7 @@ export default function HeaderMoreMenu({
         style={buttonStyle}
         onClick={() => setOpen(o => !o)}
         type="button"
-        title="More: restart Python, code paths, derived keys, clear data, report a bug"
+        title="More: restart Python, code paths, derived keys, export the project, verify, clear data, report a bug"
         data-testid="header-more"
         aria-haspopup="menu"
         aria-expanded={open}
@@ -70,6 +72,16 @@ export default function HeaderMoreMenu({
               title="Keys the data does not store, read off column names or another key's levels (a muscle from LHAM / RHAM, a cohort from subjects). Every plot and statistical test can use them">
               🔑 Derived keys…
             </button>
+            <button style={styles.item} type="button" role="menuitem"
+              onClick={pick(() => setDialog('export'), 'export project')}
+              title="The whole project (code, config, every pipeline, history; data optional) as one .sciproject file">
+              ⇧ Export project…
+            </button>
+            <button style={styles.item} type="button" role="menuitem"
+              onClick={pick(() => setDialog('verify'), 'verify')}
+              title="Compare your re-run with the exporter's history (never runs anything)">
+              ✓ Verify reproduction…
+            </button>
             <div style={styles.divider} />
             <button style={{ ...styles.item, ...styles.danger }} type="button" role="menuitem"
               onClick={pick(() => setDialog('clear'), 'clear data')}
@@ -90,6 +102,8 @@ export default function HeaderMoreMenu({
       )}
       {dialog === 'bug' && <BugReportDialog onClose={() => setDialog(null)} />}
       {dialog === 'derived' && <DerivedKeysDialog onClose={() => setDialog(null)} />}
+      {dialog === 'export' && <ProjectExportDialog onClose={() => setDialog(null)} />}
+      {dialog === 'verify' && <VerifyDialog onClose={() => setDialog(null)} />}
     </span>
   )
 }

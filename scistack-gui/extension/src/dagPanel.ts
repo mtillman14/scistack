@@ -126,6 +126,12 @@ export class DagPanel {
           }
           return;
         }
+        if (method === 'forget_canvas_graph') {
+          // The start screen: the left panel stops describing the last canvas.
+          relayGraph(this.session.id, null);
+          this.panel.webview.postMessage({ id: msg.id, result: { ok: true } });
+          return;
+        }
         if (method === 'set_plot_theme') {
           // Host-side: the preference outlives this webview (see plotTheme.ts).
           await answerSetPlotTheme(

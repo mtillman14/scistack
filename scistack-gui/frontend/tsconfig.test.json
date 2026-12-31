@@ -164,6 +164,8 @@
     "src/components/DAG/runFailures.test.ts",
     "src/components/DAG/nodeSelection.ts",
     "src/components/DAG/nodeSelection.test.ts",
+    "src/components/Pipelines/pipelinesCore.ts",
+    "src/components/Pipelines/pipelinesList.test.ts",
     "src/context/survivingBreadcrumb.ts",
     "src/context/survivingBreadcrumb.test.ts",
     "src/context/descendInto.ts",

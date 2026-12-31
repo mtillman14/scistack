@@ -32,5 +32,6 @@ export function jumpPath<C extends { pipeline_id: string }>(
 ): C[] {
   if (isHypothesis) return [crumb]
   const root = path[0]
+  if (!root) return [crumb]
   return root.pipeline_id === crumb.pipeline_id ? [root] : [root, crumb]
 }

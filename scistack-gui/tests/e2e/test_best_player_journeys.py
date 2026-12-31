@@ -142,7 +142,7 @@ def test_j1_build_from_nothing(page, tmp_path_factory):  # noqa: F811
         page.get_by_placeholder("my_study (.duckdb appended automatically)").fill("best_player")
         page.get_by_placeholder("subject, session, trial", exact=False).fill(", ".join(KEYS))
         page.get_by_role("button", name="Create Database").click()
-        page.wait_for_function("document.querySelector('.react-flow__pane') !== null")
+        g.new_pipeline(page, "main")
         g.dismiss_graph_notice(page)
         logger.info("[journey] J1 project created in %.1fs", time.monotonic() - t_start)
 

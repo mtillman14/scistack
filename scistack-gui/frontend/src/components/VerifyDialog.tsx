@@ -1,5 +1,5 @@
 /**
- * "✓ verify" — did your re-run reproduce the exporter's results?
+ * "Verify reproduction" (header ⋯ menu) — did your re-run reproduce the exporter's results?
  * (.claude/plan-portability.md Stage 9; scidb/project/verify.py.)
  *
  * Compares this project's history with the exporter's (the imported run
@@ -36,8 +36,7 @@ interface Report {
 const where = (loc: Record<string, string>) =>
   Object.entries(loc).map(([k, v]) => `${k}=${v}`).join(', ') || 'dataset'
 
-export default function VerifyButton() {
-  const [open, setOpen] = useState<null | { top: number; left: number }>(null)
+export default function VerifyDialog({ onClose }: { onClose: () => void }) {
   const [against, setAgainst] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -55,19 +54,8 @@ export default function VerifyButton() {
 
   return (
     <>
-      <button
-        style={styles.trigger}
-        type="button"
-        title="Compare your re-run with the exporter's history (never runs anything)"
-        onClick={e => {
-          const r = e.currentTarget.getBoundingClientRect()
-          setOpen(open ? null : { top: r.bottom + 4, left: Math.max(8, r.right - 400) })
-        }}
-      >
-        ✓ verify
-      </button>
-      {open && (
-        <div style={{ ...styles.popover, top: open.top, left: open.left }}>
+        <div style={styles.backdrop} onClick={onClose} />
+        <div style={styles.popover} role="dialog" aria-label="Verify reproduction">
           <div style={styles.title}>Verify reproduction</div>
           <label style={styles.label}>Against (blank: the imported run history; or a .sciproject path)</label>
           <input style={styles.input} value={against} onChange={e => setAgainst(e.target.value)} disabled={busy} />
@@ -99,24 +87,20 @@ export default function VerifyButton() {
           )}
           {error && <div style={styles.error}>{error}</div>}
           <div style={styles.actions}>
-            <button style={styles.btn} onClick={() => setOpen(null)} type="button">Close</button>
+            <button style={styles.btn} onClick={onClose} type="button">Close</button>
             <button style={styles.primary} onClick={run} disabled={busy} type="button">
               {busy ? 'Comparing…' : 'Verify'}
             </button>
           </div>
         </div>
-      )}
     </>
   )
 }
 
 const styles: Record<string, React.CSSProperties> = {
-  trigger: {
-    padding: '8px 10px', background: 'transparent', border: 'none', color: '#666',
-    fontSize: 12, cursor: 'pointer', whiteSpace: 'nowrap',
-  },
+  backdrop: { position: 'fixed', inset: 0, zIndex: 999 },
   popover: {
-    position: 'fixed', zIndex: 1000, width: 400, background: '#1a1a2e', border: '1px solid #3a3a5a',
+    position: 'fixed', top: 48, left: 'calc(50% - 200px)', zIndex: 1000, width: 400, background: '#1a1a2e', border: '1px solid #3a3a5a',
     borderRadius: 6, padding: 12, boxShadow: '0 6px 20px rgba(0,0,0,0.5)', color: '#ccc', fontSize: 12,
   },
   title: { fontWeight: 700, fontSize: 13, color: '#fff', marginBottom: 6 },

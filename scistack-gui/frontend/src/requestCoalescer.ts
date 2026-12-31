@@ -11,7 +11,7 @@
  */
 
 /** Server notices meaning "what you read before this may be stale". */
-export const CHANGE_NOTICES: ReadonlySet<string> = new Set(['dag_updated', 'run_done'])
+export const CHANGE_NOTICES: ReadonlySet<string> = new Set(['dag_updated', 'run_done', 'pipelines_changed'])
 
 export class RequestCoalescer {
   private inFlight = new Map<string, Promise<unknown>>()

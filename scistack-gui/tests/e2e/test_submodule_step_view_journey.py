@@ -17,7 +17,7 @@ require_playwright()
 from playwright.sync_api import expect  # noqa: E402
 
 from gui_e2e import (  # noqa: E402,F401
-    STEP_TIMEOUT_MS, api_get, api_post, fit_view, gui_server, node, open_canvas, page, screenshot, seed,
+    STEP_TIMEOUT_MS, api_get, api_post, fit_view, gui_server, node, open_canvas, open_tab, page, screenshot, seed,
 )
 from test_step_view_journey import MODULE, SEED  # noqa: E402
 
@@ -148,7 +148,7 @@ def test_a_level_set_on_one_tab_stays_on_that_tab(page, server):  # noqa: F811
     open_canvas(page, server, min_nodes=2)
 
     def subject_box(tab: str):
-        page.get_by_text(tab, exact=True).first.click()
+        open_tab(page, tab)
         sub = page.locator('[data-testid="node-submodule"][data-label="sub"]')
         sub.wait_for(timeout=STEP_TIMEOUT_MS)
         fit_view(page)

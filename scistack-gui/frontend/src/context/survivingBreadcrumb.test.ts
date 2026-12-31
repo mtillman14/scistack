@@ -11,23 +11,24 @@ const main = crumb('main')
 
 test('every pipeline still there: the same breadcrumb, so no re-render', () => {
   const path = [main, crumb('a')]
-  assert.strictEqual(survivingBreadcrumb(path, new Set(['main', 'a']), main), path)
+  assert.strictEqual(survivingBreadcrumb(path, new Set(['main', 'a'])), path)
 })
 
 test('the open submodule is gone: back to its parent', () => {
   assert.deepStrictEqual(
-    survivingBreadcrumb([main, crumb('a')], new Set(['main']), main),
+    survivingBreadcrumb([main, crumb('a')], new Set(['main'])),
     [main],
   )
 })
 
 test('a pipeline in the middle is gone: everything below it goes too', () => {
   assert.deepStrictEqual(
-    survivingBreadcrumb([main, crumb('a'), crumb('b'), crumb('c')], new Set(['main', 'a', 'c']), main),
+    survivingBreadcrumb([main, crumb('a'), crumb('b'), crumb('c')], new Set(['main', 'a', 'c'])),
     [main, crumb('a')],
   )
 })
 
-test('the top of the path is gone: fall back to the root', () => {
-  assert.deepStrictEqual(survivingBreadcrumb([crumb('hyp')], new Set(['main']), main), [main])
+test('the tab itself is gone: unchanged, the list of pipelines says where to go', () => {
+  const path = [crumb('hyp'), crumb('a')]
+  assert.strictEqual(survivingBreadcrumb(path, new Set(['main', 'a'])), path)
 })

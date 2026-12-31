@@ -372,7 +372,7 @@ def test_xsens_submodule_green_after_numeric_clear_rerun(page, tmp_path_factory)
         page.get_by_placeholder("my_study (.duckdb appended automatically)").fill(DB_NAME)
         page.get_by_placeholder("subject, session, trial", exact=False).fill(", ".join(oracle.KEYS))
         page.get_by_role("button", name="Create Database").click()
-        page.wait_for_function("document.querySelector('.react-flow__pane') !== null")
+        g.new_pipeline(page, "main")
         g.dismiss_graph_notice(page)
 
         # 2. The step code, then the pipeline on main: PathInput -> load_xsens

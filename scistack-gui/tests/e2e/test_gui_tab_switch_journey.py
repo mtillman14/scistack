@@ -30,6 +30,7 @@ from gui_e2e import (  # noqa: E402,F401 (page is a fixture)
     gui_server,
     node,
     open_canvas,
+    open_tab,
     page,
     seed,
     server_log_lines,
@@ -76,7 +77,7 @@ def test_quick_tab_switches_send_two_canvas_builds(page, server):
     order = ["Alpha", "Beta", "Gamma", "Alpha", "Beta", first]
     t0 = time.monotonic()
     for name in order:
-        page.get_by_text(name, exact=True).first.click()
+        open_tab(page, name)
     logger.info("step switch_tabs: %d switches in %.2fs", len(order), time.monotonic() - t0)
 
     clicking = False

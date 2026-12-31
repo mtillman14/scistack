@@ -1,6 +1,6 @@
 /**
- * The Activity Bar "SciStack" view: a webview with three tabs (Runs, Data,
- * Steps) over the ACTIVE session, the database whose canvas was focused last
+ * The Activity Bar "SciStack" view: a webview with four tabs (Pipelines,
+ * Runs, Data, Steps) over the ACTIVE session, the database whose canvas was focused last
  * (docs/claude/left-panel.md). The React side is
  * frontend/src/sidePanel/SidePanel.tsx, loaded from the SAME bundle as the
  * canvas and switched by `window.__SCISTACK_VIEW__ = {view: 'side'}`.
@@ -14,7 +14,9 @@
  *   and the Data tab's out-of-date colours read the canvas's verdicts);
  * - pushes `side_state` ({session, graph}) when the active session or its
  *   graph changes;
- * - answers `side_get_state`, `side_reveal_step`, `side_open_run_report` and `side_open_pipeline`;
+ * - answers `side_get_state`, `side_reveal_step`, `side_open_run_report`,
+ *   `side_show_pipeline` and `side_open_pipeline`;
+ * - passes on the server's notices that the list of pipelines changed;
  * - forwards every other method to the active session's server.
  */
 
@@ -38,6 +40,14 @@ let provider: SidePanelProvider | undefined;
 export function relayGraph(sessionId: string, graph: unknown): void {
   graphs.set(sessionId, graph);
   provider?.graphChanged(sessionId);
+}
+
+/** The server notices the Pipelines tab reads its list again on. */
+const LIST_NOTICES = new Set(['pipelines_changed', 'dag_updated']);
+
+/** session.ts calls this with every server notice of a session. */
+export function relayNotice(sessionId: string, method: string, params: Record<string, unknown>): void {
+  if (LIST_NOTICES.has(method)) provider?.notice(sessionId, method, params);
 }
 
 export class SidePanelProvider implements vscode.WebviewViewProvider {
@@ -73,6 +83,10 @@ export class SidePanelProvider implements vscode.WebviewViewProvider {
 
   graphChanged(sessionId: string): void {
     if (this.sessions.active?.id === sessionId) this.pushState('graph relayed');
+  }
+
+  notice(sessionId: string, method: string, params: Record<string, unknown>): void {
+    if (this.sessions.active?.id === sessionId) void this.view?.webview.postMessage({ method, params });
   }
 
   private state(): Record<string, unknown> {
@@ -117,6 +131,21 @@ export class SidePanelProvider implements vscode.WebviewViewProvider {
         params.variables ?? [],
         params.states ?? [],
       );
+      this.reply(msg.id, { result: { ok: true } });
+      return;
+    }
+
+    if (method === 'side_show_pipeline') {
+      // Which canvas shows is the canvas's own state (ScopeContext).
+      const session = this.sessions.active;
+      if (!session?.dagPanel) {
+        this.channel.appendLine(`[side] open pipeline ${String(params.name)}: no canvas open`);
+        this.reply(msg.id, { error: { message: 'Open the pipeline canvas first.' } });
+        return;
+      }
+      session.dagPanel.reveal();
+      session.dagPanel.postMessage({ method: 'show_pipeline', params });
+      this.channel.appendLine(`[side] open pipeline ${String(params.name)} → canvas`);
       this.reply(msg.id, { result: { ok: true } });
       return;
     }

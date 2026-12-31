@@ -3,8 +3,10 @@
  *
  * Composition is a DAG (one pipeline can be used by many parents), so the
  * breadcrumb is the navigation PATH taken — a list of crumbs — not a unique
- * address (decision G3). The first crumb is the open hypothesis: 'main' or
- * any other, all equally top-level.
+ * address (decision G3). The first crumb is the tab: 'main' or any other
+ * top-level pipeline, all equal. An EMPTY path is the start screen: every
+ * pipeline is closed, or the project is brand new. Which tab to be on when the
+ * list changes is pipelinesCore.ts's tabAfter; this file only applies it.
  *
  * PipelineDAG re-fetches whenever currentScope or graphVersion changes;
  * scope mutations (create/delete pipeline, place/remove a use, binding
@@ -26,10 +28,17 @@
  */
 
 import { createContext, useContext, useState, useCallback, useEffect, useRef } from 'react'
-import { callBackend, pageUndo, setAskingTab } from '../api'
+import { callBackend, isVSCodeMode, pageUndo, setAskingTab } from '../api'
 import { survivingBreadcrumb } from './survivingBreadcrumb'
+import { showMessage } from '../components/dialogs'
 import { descendInto, jumpPath } from './descendInto'
 import { NodeDrafts } from './nodeDrafts'
+import { useBackendMessage } from '../hooks/useBackendMessage'
+import { setPipelineOpen } from '../components/Pipelines/pipelineActions'
+import { renamed, tabAfter, type PipelineListReply, type PipelineRow } from '../components/Pipelines/pipelinesCore'
+import { SHOW_PIPELINE_EVENT, type ShowPipelineRequest } from '../components/Pipelines/showPipeline'
+import { usePipelineList } from '../components/Pipelines/usePipelineList'
+import { forgetRootGraph } from '../sidePanel/rootGraphStore'
 
 export interface BindingSpec {
   key_map?: Record<string, string>
@@ -42,13 +51,6 @@ export interface Crumb {
   pipeline_id: string
   name: string
   binding: BindingSpec | null
-}
-
-export const ROOT_CRUMB: Crumb = {
-  use_id: null,
-  pipeline_id: 'main',
-  name: 'main',
-  binding: null,
 }
 
 /** Compact one-line binding summary: `session→subject, low_hz=30`. */
@@ -66,12 +68,22 @@ export function bindingSummary(binding: BindingSpec | null | undefined): string 
   return parts.join(', ')
 }
 
+const rootCrumb = (p: { pipeline_id: string; name: string }): Crumb =>
+  ({ use_id: null, pipeline_id: p.pipeline_id, name: p.name, binding: null })
+
 interface ScopeContextValue {
+  /** The canvas on screen; '' on the start screen, where nothing that reads it
+   *  is mounted (App.tsx). */
   currentScope: string
+  /** Every top-level pipeline, or null until the first list has arrived. */
+  pipelines: PipelineListReply | null
+  /** Why the list could not be read. */
+  pipelinesError: string | null
   breadcrumb: Crumb[]
   descend: (crumb: Crumb) => void
   ascendTo: (index: number) => void
-  jumpTo: (pipeline_id: string, name: string) => void
+  /** Open a pipeline by name; a closed one gets its tab back. */
+  jumpTo: (pipeline_id: string, name: string, source?: string) => void
   jumpToRoot: (pipeline_id: string, name: string) => void
   renameInPath: (pipeline_id: string, name: string) => void
   graphVersion: number
@@ -87,7 +99,7 @@ interface ScopeContextValue {
 const ScopeContext = createContext<ScopeContextValue | null>(null)
 
 export function ScopeProvider({ children }: { children: React.ReactNode }) {
-  const [breadcrumb, setBreadcrumb] = useState<Crumb[]>([ROOT_CRUMB])
+  const [breadcrumb, setBreadcrumb] = useState<Crumb[]>([])
   const [graphVersion, setGraphVersion] = useState(0)
 
   // The path as of the last step, not the last render: two clicks in one tick
@@ -96,13 +108,48 @@ export function ScopeProvider({ children }: { children: React.ReactNode }) {
   const pathRef = useRef(breadcrumb)
   pathRef.current = breadcrumb
   // In render, not an effect: children's effects fetch before this one's would run.
-  setAskingTab(breadcrumb[0].pipeline_id)
+  setAskingTab(breadcrumb[0]?.pipeline_id ?? null)
+  const go = useCallback((after: Crumb[]) => {
+    pathRef.current = after
+    setBreadcrumb(after)
+  }, [])
+  const bumpGraph = useCallback(() => setGraphVersion(v => v + 1), [])
+
+  // The list of pipelines decides which tab is on screen: on load, and when
+  // one was closed, reopened or removed here, in the left panel or by undo.
+  const listed = useRef<PipelineRow[] | null>(null)
+  const onList = useCallback((reply: PipelineListReply) => {
+    const before = listed.current
+    listed.current = reply.hypotheses
+    const current = pathRef.current[0]?.pipeline_id ?? null
+    const next = tabAfter(before, reply, current)
+    const row = reply.hypotheses.find(h => h.pipeline_id === next)
+    if (next !== current || before === null) {
+      const n = reply.hypotheses.filter(h => h.open).length
+      console.info(row
+        ? `[scope] ${before === null ? 'first canvas' : 'canvas'}: ${row.name} (${n} open)`
+        : `[scope] nothing open: start screen${reply.new_project ? ' (new project)' : ''}`)
+    }
+    if (next !== current) go(row ? [rootCrumb(row)] : [])
+    if (renamed(before, reply.hypotheses)) {
+      if (row && pathRef.current[0].name !== row.name) go([{ ...pathRef.current[0], name: row.name }, ...pathRef.current.slice(1)])
+      bumpGraph()
+    }
+  }, [go, bumpGraph])
+  const { reply: pipelines, error: pipelinesError, reload } = usePipelineList(onList)
+
+  // Nothing on screen: the left panel must not keep describing the last canvas.
+  const empty = pipelines !== null && breadcrumb.length === 0
+  useEffect(() => {
+    if (!empty) return
+    if (isVSCodeMode) callBackend('forget_canvas_graph').catch(() => {})
+    else forgetRootGraph()
+  }, [empty])
 
   const descend = useCallback((crumb: Crumb) => {
     const before = pathRef.current
     const after = descendInto(before, crumb)
-    pathRef.current = after
-    setBreadcrumb(after)
+    go(after)
     callBackend('report_scope_navigation', {
       pipeline_id: crumb.pipeline_id,
       before: before.map(c => c.pipeline_id),
@@ -114,42 +161,53 @@ export function ScopeProvider({ children }: { children: React.ReactNode }) {
     setBreadcrumb(prev => prev.slice(0, index + 1))
   }, [])
 
-  // Open a pipeline by name (sidebar list, "where it is used" link): a
-  // submodule opens under the hypothesis the user is in, a hypothesis as its
-  // own root (descendInto.ts's jumpPath). Which one the target is, the
-  // backend says (list_hypotheses); nothing here assumes 'main' is the root.
-  const jumpTo = useCallback((pipeline_id: string, name: string) => {
-    const go = (isHypothesis: boolean) => {
+  // Open a pipeline by name (sidebar list, Pipelines list, "where it is used"
+  // link): a submodule opens under the tab the user is in, a top-level one as
+  // its own root (descendInto.ts's jumpPath), and a closed one gets its tab
+  // back. Which it is, the backend says. The list is read BEFORE moving, so a
+  // pipeline made a moment ago is in it and onList leaves the user there.
+  const jumpTo = useCallback((pipeline_id: string, name: string, source = 'link') => {
+    const open = async () => {
+      let row = (await reload()).hypotheses.find(h => h.pipeline_id === pipeline_id)
+      if (row && !row.open) {
+        await setPipelineOpen(pipeline_id, true, source)
+        row = (await reload()).hypotheses.find(h => h.pipeline_id === pipeline_id)
+      }
       const before = pathRef.current
-      const after = jumpPath(before, { use_id: null, pipeline_id, name, binding: null }, isHypothesis)
-      pathRef.current = after
-      setBreadcrumb(after)
+      const after = row
+        ? [rootCrumb(row)]
+        : jumpPath(before, { use_id: null, pipeline_id, name, binding: null }, false)
+      go(after)
       console.info('[scope] jump', {
         to: pipeline_id,
-        is_hypothesis: isHypothesis,
+        source,
+        is_hypothesis: row !== undefined,
         from: before.map(c => c.pipeline_id),
         path: after.map(c => c.pipeline_id),
       })
     }
-    callBackend('list_hypotheses')
-      .then(res => {
-        const { hypotheses } = res as { hypotheses: { pipeline_id: string }[] }
-        go(hypotheses.some(h => h.pipeline_id === pipeline_id))
-      })
-      .catch(err => {
-        console.warn('[scope] jump: could not list hypotheses; opening as a submodule', err)
-        go(false)
-      })
-  }, [])
+    open().catch(err => {
+      console.warn(`[scope] could not open ${pipeline_id}`, err)
+      void showMessage(`Could not open '${name}': ${(err as Error).message}`)
+    })
+  }, [reload, go])
 
-  // Hypothesis navigation: hypotheses are true top-level siblings (see
-  // pipeline_store.py's module docstring — 'main' is just the default one),
-  // not scopes nested under 'main'. The caller (the tab strip) already knows
-  // the target is a hypothesis, so this needs no lookup: the target IS its
-  // own root.
+  // The Pipelines list: in this page, or in VS Code's left panel by way of the
+  // extension.
+  const show = useCallback((req: ShowPipelineRequest) => jumpTo(req.pipeline_id, req.name, req.source), [jumpTo])
+  useEffect(() => {
+    const onShow = (e: Event) => show((e as CustomEvent<ShowPipelineRequest>).detail)
+    window.addEventListener(SHOW_PIPELINE_EVENT, onShow)
+    return () => window.removeEventListener(SHOW_PIPELINE_EVENT, onShow)
+  }, [show])
+  useBackendMessage(useCallback(msg => {
+    if (msg.method === 'show_pipeline') show(msg.params as unknown as ShowPipelineRequest)
+  }, [show]))
+
+  // The tab strip: an open top-level pipeline, so no lookup is needed.
   const jumpToRoot = useCallback((pipeline_id: string, name: string) => {
-    setBreadcrumb([{ use_id: null, pipeline_id, name, binding: null }])
-  }, [])
+    go([rootCrumb({ pipeline_id, name })])
+  }, [go])
 
   // Keep crumb labels fresh after a pipeline rename.
   const renameInPath = useCallback((pipeline_id: string, name: string) => {
@@ -158,18 +216,17 @@ export function ScopeProvider({ children }: { children: React.ReactNode }) {
     ))
   }, [])
 
-  const bumpGraph = useCallback(() => setGraphVersion(v => v + 1), [])
-
   // Undo or redo can remove the pipeline on screen (extract to a submodule,
   // open it, undo). Leave it for the nearest parent still there.
   useEffect(() => {
     pageUndo.onServerApplied = (entry, direction) => {
+      reload().catch(err => console.warn('[scope] could not re-read the pipelines', err))
       callBackend('list_pipelines')
         .then(res => {
           const { pipelines } = res as { pipelines: { pipeline_id: string }[] }
           const known = new Set(pipelines.map(p => p.pipeline_id))
           setBreadcrumb(prev => {
-            const next = survivingBreadcrumb(prev, known, ROOT_CRUMB)
+            const next = survivingBreadcrumb(prev, known)
             if (next !== prev) {
               console.info('[scope] left a pipeline that no longer exists', {
                 direction,
@@ -204,11 +261,11 @@ export function ScopeProvider({ children }: { children: React.ReactNode }) {
     []
   )
 
-  const currentScope = breadcrumb[breadcrumb.length - 1].pipeline_id
+  const currentScope = breadcrumb[breadcrumb.length - 1]?.pipeline_id ?? ''
 
   return (
     <ScopeContext.Provider value={{
-      currentScope, breadcrumb, descend, ascendTo, jumpTo, jumpToRoot, renameInPath,
+      currentScope, pipelines, pipelinesError, breadcrumb, descend, ascendTo, jumpTo, jumpToRoot, renameInPath,
       graphVersion, bumpGraph, markNodeDirty, clearNodeDirty, getDirtyPatch,
     }}>
       {children}

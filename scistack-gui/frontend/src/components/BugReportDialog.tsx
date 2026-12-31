@@ -23,7 +23,7 @@ import {
   bugReportLink,
   fileNameOf,
 } from "./bugReport";
-import type { ExportOptionsResponse, ExportResult } from "./ProjectExportButton";
+import type { ExportOptionsResponse, ExportResult } from "./ProjectExportDialog";
 import * as modalStyles from "./modalStyles";
 
 const BODY_PLACEHOLDER = [

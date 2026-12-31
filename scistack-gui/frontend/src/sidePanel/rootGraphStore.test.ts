@@ -6,6 +6,7 @@ import assert from 'node:assert/strict'
 import { beforeEach, test } from 'node:test'
 
 import {
+  forgetRootGraph,
   isWholePipelineGraph,
   latestRootGraph,
   publishRootGraph,
@@ -55,4 +56,14 @@ test('unsubscribing stops updates', () => {
   off()
   publishRootGraph(whole('main'))
   assert.deepEqual(seen, [])
+})
+
+test('with nothing on screen the last canvas is forgotten, once', () => {
+  publishRootGraph(whole('main'))
+  const seen: unknown[] = []
+  subscribeRootGraph(g => seen.push(g))
+  forgetRootGraph()
+  forgetRootGraph()
+  assert.equal(latestRootGraph(), null)
+  assert.deepEqual(seen, [null])
 })
