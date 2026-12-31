@@ -198,6 +198,9 @@ from scidb.model.log import Log
 from scidb.model.merge import Merge
 from scidb.run.pipeline import Pipeline, PipelineBinding, Step, active_pipeline, scistack
 from scidb.store.rename import RenameReport, rename_functions
+# "User Code Error", ...: the GUI's node badge says it beside the count
+# (scidb.provenance.outcomes is not in SUPPORTED_MODULES).
+from scidb.provenance.outcomes import error_label
 from scidb.provenance.state import (
     check_combo_state,
     check_node_state,
@@ -312,6 +315,7 @@ __all__ = [
     "table_data_columns",
     "RenameReport",
     "rename_functions",
+    "error_label",
     # Core classes
     "BaseVariable",
     "Parameter",

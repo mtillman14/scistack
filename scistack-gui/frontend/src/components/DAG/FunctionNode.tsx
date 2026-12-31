@@ -24,7 +24,7 @@ import { useBackendMessage } from '../../hooks/useBackendMessage'
 import { useRunLog } from '../../context/RunLogContext'
 import { useNodeFailures } from '../../context/NodeFailuresContext'
 import { useStepView } from '../../context/StepViewContext'
-import { failedCount, RERUN_NODE_EVENT } from './runFailures'
+import { failedCount, failedText, RERUN_NODE_EVENT } from './runFailures'
 import type { RerunNodeDetail, SkipFailure } from './runFailures'
 import { useScope } from '../../context/ScopeContext'
 import { useVariantSelection } from '../../context/VariantSelectionContext'
@@ -654,7 +654,7 @@ function PipelineFunctionNode({ id, data }: Props) {
           onClick={e => { e.stopPropagation(); showFailures(id, data.label) }}
           title="Show what failed in the last run, with the line that raised"
         >
-          ✗ {nodeFailed} combo{nodeFailed === 1 ? '' : 's'} failed{failures[id]?.stopped ? ' (stopped)' : ''}
+          ✗ {failedText(failures[id])}
         </button>
       )}
 

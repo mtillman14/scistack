@@ -261,6 +261,19 @@ def test_done_marker_failures_reach_run_done_on_the_node(tmp_path, monkeypatch):
     assert "at /p/f.m:7 in f" in text
 
 
+@pytest.mark.parametrize("blame, said", [
+    ("user_code", "User Code Error"), ("load", "Load Error"), ("setup", "Setup Error"), (None, None),
+])
+def test_each_failed_group_says_its_kind_of_error(blame, said):
+    """The node badge shows it beside the count; scidb owns the words."""
+    failures = RunFailures("r1")
+    failures.add_summary(
+        [{"reason": "x", "count": 2, "blame": blame}], node_id="n1", fn_name="f", target="f", completed=0,
+    )
+    (group,) = failures.to_wire(["n1"])["by_node"]["n1"]
+    assert group["error_label"] == said
+
+
 def test_a_save_refused_for_duplicate_locations_carries_its_remedy():
     """DuplicateLocationError inside OutputSaveError: run_done's group has
     the remedy the canvas opens as a popup (docs/claude/duplicate-location-vs-stale.md)."""

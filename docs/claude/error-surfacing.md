@@ -55,7 +55,8 @@ scifor summary event ─┬─ scidb pipeline step report: entry.failures / entr
               ┌───────────────┴──────────────────┐
   frontend NodeFailuresContext            extension FailureReporter
   (rules: DAG/runFailures.ts)             (rules: runFailures.ts)
-  - red "✗ N combos failed" badge         - Problems panel: one Error per reason
+  - red badge "✗ N combos failed · User Code Error"
+                                          - Problems panel: one Error per reason
   - step view, The Diff (traceback,         at user_frame; disposed with the session
     click → reveal_in_editor)             - error notification: Show failures / Open log
 ```
@@ -184,6 +185,7 @@ rules in order:
 
 - **`blame_on(blame)`** tags an exception that escapes it and re-raises it unchanged; an `ActionableError` keeps its own blame. Python code that a MATLAB function called fails as `user_code` (`matlab_loop.failure_json`, stage `call`).
 - **The Diff's parts** (`scidb.provenance.outcomes.ERROR_LABELS`): setup → Setup Error, load → Load Error, user_code → User Code Error, user_value and every failed save → Save Error, internal → SciStack Error.
+- **Every failure count** names the kind too (2026-12-31): `outcomes.failed_text` words it, `2 failed (User Code Error)` or `3 failed (2 User Code Error, 1 Load Error)`, for a run (`RunSummary.status_line`, `short_count`) and a step (`Reason.text`, `StepVerdict.standing`); the node badge gets `error_label` on each group. A failure with no blame stored is counted, not named.
 - **`ActionableError`** (`scifor.failures`): a deliberate, actionable refusal. `scidb.SciStackError`, scifor's `SchemaKeyTypeError`, and the GUI's `layout_service.EdgeCycleError` subclass it. `scidb.OutputSaveError` computes `blame`/`probable` from its `causes`.
 - **`SetupError` / `SetupKeyError` / `SetupTypeError`** (`scifor.failures`, added 2026-12-20, plan `.claude/plan-setup-blame-and-received.md`): `ActionableError` plus the builtin base, for a check of the user's settings (an argument, a column, a schema key, `ColName`, a template, `Fixed`). **A plain `ValueError`/`KeyError` raised in SciStack's code reads as "SciStack internal error"**, so a new check whose message names something the user wrote or set must raise one of these. `SetupKeyError` prints its message unquoted. `DistributeError` is an `ActionableError` (setup); `MissingSchemaKeyError` (blank keys in the *returned* table) is a `UserValueError`. Tests: `scifor/tests/test_blame.py` (setup section).
 - **What the function received** (`ComboFailure.received`): the journal (`scistacklog.journal.received_lines`, the one wording "It received: …"), the GUI run console (`run_failures._console_block`, same helper) and `FailuresPanel.tsx` show it. Blame says where an error was raised; `received` lets the user see whether the setup fed the function the wrong thing.

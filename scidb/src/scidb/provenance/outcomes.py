@@ -40,7 +40,7 @@ import json
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Iterable
 
 from scidb.model.log import Log
 from scidb.store.schema_values import schema_str
@@ -96,6 +96,26 @@ ERROR_LABELS = {
 def error_label(blame: "str | None") -> str:
     return ERROR_LABELS.get(blame or "", ERROR_LABELS["internal"])
 
+
+def failed_text(count: int, blames: "Iterable[tuple[str | None, int]]") -> str:
+    """How many failed and with what kind of error: ``2 failed (User Code
+    Error)``, ``3 failed (2 User Code Error, 1 Load Error)``. THE words for a
+    failure count, of a run and of a step. A failure whose blame was never
+    stored (an old row) is counted and not named."""
+    kinds: dict[str, int] = {}
+    unnamed = False
+    for blame, n in blames:
+        if blame in ERROR_LABELS:
+            kinds[ERROR_LABELS[blame]] = kinds.get(ERROR_LABELS[blame], 0) + n
+        else:
+            unnamed = True
+    if not kinds:
+        return f"{count} failed"
+    if len(kinds) == 1 and not unnamed:
+        return f"{count} failed ({next(iter(kinds))})"
+    said = ", ".join(f"{kinds[label]} {label}" for label in ERROR_LABELS.values() if label in kinds)
+    return f"{count} failed ({said})"
+
 #: Rows per INSERT statement.
 _CHUNK = 500
 
@@ -112,6 +132,12 @@ class Outcome:
     probable: bool
     reason: str | None
     recorded_at: Any
+
+    @property
+    def error_kind(self) -> "str | None":
+        """Which of :data:`ERROR_LABELS` it is: a result the save dropped is
+        the save's, and has no blame stored."""
+        return "user_value" if self.outcome == NOT_SAVED else self.blame
 
     @property
     def changed_at(self):

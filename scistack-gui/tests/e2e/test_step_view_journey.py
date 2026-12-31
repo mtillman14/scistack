@@ -155,7 +155,7 @@ def test_the_diff_tiles_filter_the_table(page, server):
     screenshot(page, server, "step_view_only_failures")
     # Today's states filter the same rows: a row needs one of its own on.
     now = page.get_by_test_id("step-standing")
-    assert now.inner_text() == "2 of 3 up to date · ✕ 1 failed"
+    assert now.inner_text() == "2 of 3 up to date · ✕ 1 failed (User Code Error)"
     page.get_by_test_id("diff-tiles-all").click()  # some are on: hides all
     page.get_by_test_id("diff-tiles-all").click()
     now.locator('[data-standing="failed"]').click()

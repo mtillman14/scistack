@@ -33,6 +33,8 @@ export interface FailureGroup {
   blame?: string
   probable?: boolean
   blame_label?: string
+  /** The kind of error in three words: "User Code Error" (scidb ERROR_LABELS). */
+  error_label?: string
   /** A popup the error carries (scifor ActionableError.remedy); its wording
    *  is the exception's, rendered as is by RemedyDialog. */
   remedy?: Remedy | null
@@ -156,6 +158,15 @@ export function failedCount(entry: NodeFailures | undefined): number {
   if (!entry) return 0
   if (entry.groups.length) return entry.groups.reduce((n, g) => n + (g.count || 0), 0)
   return entry.liveCount
+}
+
+/** The badge: `2 combos failed · User Code Error`. While the run is going the
+ *  kind is not known yet, so only the count shows. */
+export function failedText(entry: NodeFailures): string {
+  const n = failedCount(entry)
+  const kinds = [...new Set(entry.groups.map(g => g.error_label).filter(Boolean))]
+  return `${n} combo${n === 1 ? '' : 's'} failed${entry.stopped ? ' (stopped)' : ''}`
+    + (kinds.length ? ` · ${kinds.join(', ')}` : '')
 }
 
 export type FrameSegment =

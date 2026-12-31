@@ -12,6 +12,7 @@ import {
   applyRunDone,
   clearNode,
   failedCount,
+  failedText,
   firstRemedy,
   noteSkip,
   readRunFailures,
@@ -58,6 +59,18 @@ test('live count rises on combo_skip, ignores no-data, and run_done replaces it'
   state = applyRunDone(state, readRunFailures({ by_node: { fn__a: [group({ count: 9 })] }, other: [] }), true)
   assert.strictEqual(failedCount(state.fn__a), 9)
   assert.strictEqual(state.fn__a.stopped, true)
+})
+
+test('the badge names each kind of error once, beside the count', () => {
+  const badge = (groups: FailureGroup[], stopped = false) =>
+    failedText(applyRunDone({}, readRunFailures({ by_node: { fn__a: groups }, other: [] }), stopped).fn__a)
+  const user = { error_label: 'User Code Error' }
+  assert.strictEqual(badge([group(user), group({ ...user, count: 1 })]), '5 combos failed · User Code Error')
+  assert.strictEqual(badge([group({ count: 1, ...user })], true), '1 combo failed (stopped) · User Code Error')
+  assert.strictEqual(badge([group(user), group({ error_label: 'Load Error' })]), '8 combos failed · User Code Error, Load Error')
+  assert.strictEqual(badge([group()]), '4 combos failed', 'an unknown kind is not guessed')
+  const live = noteSkip({}, 'fn__a', { reason: 'x', no_data: false, user_frame: null })
+  assert.strictEqual(failedText(live.fn__a), '1 combo failed')
 })
 
 test('a new run clears the node', () => {

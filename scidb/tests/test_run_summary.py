@@ -179,6 +179,33 @@ class TestRecorder:
     def test_no_database_is_not_an_error(self):
         assert RunRecorder("f").finish(None, output_types=["X"]) is None
 
+    @pytest.mark.parametrize("blames, said", [
+        ({"user_code": 2}, "2 failed (User Code Error)"),
+        ({"user_code": 1, "load": 1}, "2 failed (1 Load Error, 1 User Code Error)"),
+        ({None: 2}, "2 failed"),  # an old row: counted, never guessed
+        ({None: 1, "setup": 1}, "2 failed (1 Setup Error)"),
+    ])
+    def test_a_failure_count_says_what_kind_of_error(self, db, blames, said):
+        """2026-12-31: "2 failed" alone made the user open the run to learn why."""
+        r = RunRecorder("f")
+        r.observe({
+            "event": "summary", "total": 3, "completed": 1, "skipped": 2,
+            "failures": [{"reason": f"r{i}", "count": n, "blame": b} for i, (b, n) in enumerate(blames.items())]
+            + [{"reason": "none here", "count": 5, "no_data": True, "blame": "no_data"}],
+        })
+        s = run_summary(db._duck, r.finish(db, output_types=["SumOut"]))
+        assert f"1 computed, {said}." in s.status_line()
+        assert s.short_count() == f"1 computed, {said}"
+
+    def test_a_real_function_that_raises(self, db):
+        def raises_on_two(signal):
+            if signal == signal:
+                raise KeyError("chan")
+
+        for_each(raises_on_two, {"signal": SumRaw}, [SumOut], subject=["S01"], trial=["1", "2"])
+        (s,) = run_summaries(db._duck, "raises_on_two")
+        assert "failed (User Code Error)" in s.status_line(), s.notes
+
     def test_status_line_wording(self, db):
         r = RunRecorder("f")
         r.observe({"event": "summary", "total": 5, "completed": 2, "skipped": 2, "no_data": 1})

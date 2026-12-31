@@ -62,6 +62,7 @@ from typing import TYPE_CHECKING, Any
 
 from scidb.model.log import Log
 from scidb.provenance.graph import SAVE_FUNCTION_NAME
+from scidb.provenance.outcomes import failed_text
 
 if TYPE_CHECKING:
     from scidb.store.database import DatabaseManager
@@ -173,6 +174,8 @@ class LocationStatus:
     missing_input: str | None = None
     #: The error text (failed).
     error: str | None = None
+    #: What kind of error (failed): ``outcomes.ERROR_LABELS``' key.
+    blame: str | None = None
     #: The exclusion (excluded): reason, scope, inherited_from.
     exclusion: dict | None = None
 
@@ -268,13 +271,17 @@ class Reason:
     count: int | None
     #: Up to a few locations, for "where?" (the data view filters on them).
     locations: list[dict] = field(default_factory=list)
+    #: ``{blame: locations}`` of a FAILED reason, so its text names the error.
+    blames: dict = field(default_factory=dict)
 
     @property
     def glyph(self) -> str:
         return REASON_GLYPHS[self.kind]
 
     def text(self) -> str:
-        """``✕ 3 failed``, ``○ not run`` (no count when unknown)."""
+        """``✕ 3 failed (User Code Error)``, ``○ not run`` (no count when unknown)."""
+        if self.kind == FAILED and self.count is not None:
+            return f"{self.glyph} {failed_text(self.count, self.blames.items())}"
         words = {
             CANCELLED: "cancelled", STOPPED: "stopped at the first error",
             FAILED: "failed", MISSING: "missing", MISSING_INPUT: "missing input", NOT_RUN: "not run",
@@ -320,6 +327,8 @@ class StepVerdict:
     #: ``{state: locations}``, the worst state per location across outputs:
     #: the counts every number above comes from. Empty with no planned set.
     state_counts: dict[str, int] = field(default_factory=dict)
+    #: ``{blame: locations}`` of the failed ones.
+    failed_by: dict = field(default_factory=dict)
     #: The variables the step reads, in its own order.
     inputs: list[str] = field(default_factory=list)
     #: Does this step need running? (red on the canvas)
@@ -395,7 +404,7 @@ class StepVerdict:
             if s == PRESENT or not n:
                 continue
             words = "out of date" if s == OUTDATED else LABELS[s]
-            text = f"{GLYPHS[s]} {n} {words}"
+            text = f"{GLYPHS[s]} {failed_text(n, self.failed_by.items()) if s == FAILED else f'{n} {words}'}"
             if s == OUTDATED and (why := self._outdated_text()):
                 text += f": {why}"
             parts.append({"state": s, "text": text})
@@ -1399,7 +1408,7 @@ def variable_status(
             upstream_fns = sorted({f for r in stale for f in upstream_code.get(r, ())})
             if failed_since:
                 vs.locations.append(LocationStatus(
-                    location=loc, state=FAILED, record_ids=rids, error=failure.reason,
+                    location=loc, state=FAILED, record_ids=rids, error=failure.reason, blame=failure.error_kind,
                     detail=failure.describe() + " (an older record is still here)",
                 ))
             elif (lacking := unfinished(loc)):
@@ -1452,7 +1461,7 @@ def variable_status(
             continue
         if failure is not None:
             vs.locations.append(LocationStatus(
-                location=loc, state=FAILED, error=failure.reason, detail=failure.describe(),
+                location=loc, state=FAILED, error=failure.reason, blame=failure.error_kind, detail=failure.describe(),
             ))
             continue
         if kept_nothing(loc) is not None:
@@ -1758,7 +1767,7 @@ def _new_files(
         failure = outcome_for(failures, loc)
         if failure is not None:
             out.append(LocationStatus(
-                location=loc, state=FAILED, error=failure.reason, detail=failure.describe(),
+                location=loc, state=FAILED, error=failure.reason, blame=failure.error_kind, detail=failure.describe(),
             ))
             continue
         out.append(LocationStatus(
@@ -1929,6 +1938,7 @@ def verdict_of(
         else:
             where.setdefault(loc.state, []).append(loc.location)
     v.state_counts = {s: n for s, n in counts.items() if n}
+    v.failed_by = dict(Counter(loc.blame for loc in merged.values() if loc.state == FAILED))
     v.new = counts[NEW]
     v.excluded = counts[EXCLUDED]
     v.present = counts[PRESENT]
@@ -1944,7 +1954,7 @@ def verdict_of(
         INPUTS_CHANGED: by[INPUTS_CHANGED],
     }
     v.reasons = [
-        Reason(kind, raw[kind], where.get(kind, [])[:20]) for kind in REASON_ORDER if raw[kind]
+        Reason(kind, raw[kind], where.get(kind, [])[:20], v.failed_by if kind == FAILED else {}) for kind in REASON_ORDER if raw[kind]
     ]
     if v.counted == 0 and not v.reasons:
         # Nothing to count: never "0 of 0 succeeded".

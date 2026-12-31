@@ -20,6 +20,7 @@ from __future__ import annotations
 import logging
 
 from scifor import stopped_run_of, validate_on_error
+from scidb import error_label
 from scifor.failures import FailureGroup, failure_from_exception, format_user_frame
 from scistacklog.journal import received_lines
 
@@ -67,6 +68,12 @@ def _console_block(target: str, groups: "list[dict]", completed: "int | None") -
     return "\n".join(lines) + "\n"
 
 
+def _kind_of(group: dict) -> "str | None":
+    """"User Code Error": the badge's words, scidb's; None when the kind is
+    not known (never guessed)."""
+    return error_label(group["blame"]) if group.get("blame") else None
+
+
 def format_user_frame_dict(frame: "dict | None") -> str:
     """:func:`scifor.failures.format_user_frame` for a wire-shape frame."""
     if not frame:
@@ -96,7 +103,9 @@ class RunFailures:
         (a MATLAB run, read from its .done marker)."""
         failed = [g for g in groups or [] if not g.get("no_data")]
         for g in failed:
-            self._groups.append({**g, "node_id": node_id, "fn_name": fn_name, "target": target})
+            self._groups.append(
+                {**g, "error_label": _kind_of(g), "node_id": node_id, "fn_name": fn_name, "target": target}
+            )
         if not failed:
             return ""
         logger.info(
@@ -138,7 +147,9 @@ class RunFailures:
         # The wire shape has one owner (FailureGroup.to_dict); a run-level
         # failure is one occurrence with no combo, and it carries the blame.
         group = {**FailureGroup(example=failure).to_dict(), "count": 1}
-        self._groups.append({**group, "node_id": node_id, "target": target})
+        self._groups.append(
+            {**group, "error_label": _kind_of(group), "node_id": node_id, "target": target}
+        )
         logger.info(
             "[run_failures] %s: run-level %s on node %s %s remedy=%s (run_id=%s)",
             target,

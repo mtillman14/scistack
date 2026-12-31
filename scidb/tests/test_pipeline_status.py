@@ -376,7 +376,7 @@ class TestFailedAndMissingInput:
         out = {tuple(l.location.values()): l for l in v.outputs[0].locations}
         assert out[("S01", "t2")].state == st.FAILED
         assert "too big" in (out[("S01", "t2")].error or "")
-        assert v.reasons[0].kind == st.FAILED and v.chip() == "✕ 1 failed"
+        assert v.reasons[0].kind == st.FAILED and v.chip() == "✕ 1 failed (User Code Error)"
 
     def test_missing_input_names_the_input(self, db):
         PsRaw.save(1.0, subject="S01", trial="t1")

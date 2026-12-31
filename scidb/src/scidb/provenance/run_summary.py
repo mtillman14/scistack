@@ -73,6 +73,7 @@ from scidb.provenance.outcomes import (
     UP_TO_DATE,
     OutcomeCollector,
     error_label,
+    failed_text,
     record_left_out,
     record_outcomes,
 )
@@ -172,7 +173,7 @@ class RunSummary:
     #: ``on_error``, ``skip_computed``, ``save``, and ``non_default``
     #: (:func:`non_default_settings`, absent on rows written before it).
     settings: dict = field(default_factory=dict)
-    #: ``failures`` ([{reason, count, no_data, blame_label}]) and
+    #: ``failures`` ([{reason, count, no_data, blame, blame_label}]) and
     #: ``output_skips`` (scifor's wire shape).
     notes: dict = field(default_factory=dict)
 
@@ -223,6 +224,10 @@ class RunSummary:
         said = f"{error_label(error.get('blame'))}: {error.get('message')}"
         return f"Failed before it started. {said}" if self.failed_early else said
 
+    def _failed_text(self) -> str:
+        groups = [g for g in self.notes.get("failures") or [] if not g.get("no_data")]
+        return failed_text(self.failed, [(g.get("blame"), int(g.get("count") or 0)) for g in groups])
+
     def status_line(self) -> str:
         """The one sentence of counts. THE wording; every surface shows it."""
         if self.failed_early:
@@ -234,7 +239,7 @@ class RunSummary:
         if self.up_to_date:
             parts.append(f"{self.up_to_date} already up to date")
         if self.failed:
-            parts.append(f"{self.failed} failed")
+            parts.append(self._failed_text())
         if self.no_data:
             parts.append(f"{self.no_data} no data")
         if self.not_saved:
@@ -250,17 +255,27 @@ class RunSummary:
             line += " The run was cancelled."
         elif self.stopped:
             line += " The run stopped at the first error (on_error=stop)."
+        elif self.notes.get("error"):
+            line += f" {self.ending()}"
         return line
 
     def short_count(self) -> str:
         """What a list of runs says of this one: ``3 computed, 9 skipped``,
-        ``all skipped``."""
+        ``all skipped``, ``2 failed (User Code Error)``."""
+        error = None if self.cancelled or self.stopped else self.notes.get("error")
+        if self.failed_early:
+            return f"failed ({error_label(error.get('blame'))})"
         parts = [
             f"{n} {word}" for n, word in (
-                (self.computed, "computed"), (self.up_to_date, "skipped"), (self.failed, "failed"),
-                (self.no_data, "without data"),
+                (self.computed, "computed"), (self.up_to_date, "skipped"),
             ) if n
         ]
+        if self.failed:
+            parts.append(self._failed_text())
+        if self.no_data:
+            parts.append(f"{self.no_data} without data")
+        if error:
+            parts.append(error_label(error.get("blame")))
         if parts == [f"{self.up_to_date} skipped"]:
             return "all skipped"
         return ", ".join(parts) or "nothing ran"
