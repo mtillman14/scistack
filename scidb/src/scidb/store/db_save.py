@@ -133,8 +133,8 @@ class SaveMixin:
             )
             Log.error(f"[save] {err}")
             raise err
-        if not existing:
-            return
+        if not existing and not self._duck.table_exists(table_name):
+            return  # a table WITHOUT data columns (an empty first save) is rebuilt below
         if set(existing) == set(new):
             return
         # This save's companions and the stored ones: a datetime column
