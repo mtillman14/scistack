@@ -50,6 +50,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
+from sciduckdb import OWN_FIELDS_COLUMN
 from scistacklog import Log
 
 CLASSES = (
@@ -339,6 +340,11 @@ def _data_rows(side: _Side, type_name: str, rid: str) -> "tuple[list[str], list[
     table = rows[0][0]
     cols, data = side.table(f'SELECT * FROM "{table}" WHERE record_id = ? ORDER BY rowid', [rid])
     keep = [i for i, c in enumerate(cols) if c != "record_id"]
+    if OWN_FIELDS_COLUMN in cols and data:
+        # A struct record is its own fields: the columns other records of this
+        # project added say nothing about it.
+        own = data[0][cols.index(OWN_FIELDS_COLUMN)]
+        keep = [i for i in keep if cols[i] in own]
     return [cols[i] for i in keep], [tuple(r[i] for i in keep) for r in data]
 
 

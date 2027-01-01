@@ -772,6 +772,8 @@ class ScidbSource(BaseSource):
             factors,
             layer=LAYER,
         )
+        for info in table.field_factors:
+            info.partial = primary.own_fields is not None
         table.reducer = self._reducer()
         table.absent = self._absent_locations(frame, levels)
         return table
@@ -1393,6 +1395,19 @@ class ScidbSource(BaseSource):
                 value_vars=usable,
                 var_name=field_factor,
                 value_name=measure,
+            )
+        if variable_frame.own_fields is not None:
+            # A record's row for a field it does not have is no missing value:
+            # it would draw an empty panel and count as "not plotted".
+            own = variable_frame.own_fields
+            has = [
+                f in own.get(rid, ())
+                for rid, f in zip(melted["record_id"], melted[field_factor], strict=True)
+            ]
+            melted = melted[has].reset_index(drop=True)
+            Log.info(
+                "melted %r: %d row(s) of fields their record does not have left out",
+                variable_frame.name, len(has) - len(melted), layer=LAYER,
             )
         Log.info(
             "melted %r: %d field(s) -> %d row(s), %s, field factor %r",

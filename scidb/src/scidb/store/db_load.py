@@ -8,6 +8,7 @@ annotated as DatabaseManager, so the IDE knows its attributes.
 from typing import TYPE_CHECKING
 
 import json
+from collections import Counter
 import numpy as np
 import pandas as pd
 import time
@@ -24,7 +25,10 @@ from sciduckdb import is_datetime_meta
 from sciduckdb import merge_tz_columns
 from sciduckdb import nest_struct_columns
 from sciduckdb import restore_types
+from sciduckdb import only_own
+from sciduckdb import OWN_FIELDS_COLUMN
 from sciduckdb import storage_column_names
+from sciduckdb import take_own_fields
 from sciduckdb import storage_to_python_cells
 from sciduckdb import storage_to_python_column
 from sciduckdb import unflatten_dict
@@ -709,6 +713,7 @@ class LoadMixin:
             return values
 
         merge_tz_columns(chunk_df, dtype_meta, where=f"load({type_name})")
+        own_fields = take_own_fields(chunk_df)
         mode = dtype_meta.get("mode", "single_column")
         columns_meta = dtype_meta.get("columns", {})
         data_cols = list(columns_meta.keys())
@@ -752,6 +757,8 @@ class LoadMixin:
                 # Already decoded by restore_types; a second decode raised on
                 # every JSON null (Norms_6MWT, 2026-12-23).
                 result = {c: restored[c].iloc[i] for c in columns_meta}
+                if own_fields is not None:
+                    result = only_own(result, own_fields[i])
                 values[rid] = (
                     unflatten_dict(result, dtype_meta["path_map"])
                     if dtype_meta.get("nested")
@@ -899,6 +906,7 @@ class LoadMixin:
         include_rid: bool,
         include_bp: bool,
         stringify_schema: bool,
+        include_own_fields: bool = False,
     ) -> pd.DataFrame:
         """Assemble the output DataFrame from bulk-fetched records and data.
 
@@ -915,6 +923,14 @@ class LoadMixin:
             else variable_class.__name__
         )
 
+        own_fields = take_own_fields(data_df)
+        if own_fields is not None:
+            sets = Counter(own_fields)
+            Log.debug(
+                f"load_all_as_df({variable_class.__name__}): {len(sets)} different set(s) of "
+                f"fields: " + "; ".join(f"{n} record(s) with {list(f)}" for f, n in sets.most_common(5))
+            )
+
         # -- Apply vectorized type restoration to data columns --
         # NULL list elements come back from DuckDB as masked arrays and are
         # restored as NaN by sciduckdb; count them BEFORE restoration so the
@@ -926,6 +942,18 @@ class LoadMixin:
                 if n_null:
                     null_counts[col] = n_null
                 data_df[col] = storage_to_python_column(data_df[col], col_meta)
+        if own_fields is not None:
+            # Restoring makes an empty cell of an array column [NaN]; a field
+            # the record does not have is no value at all.
+            for col in columns_meta:
+                if data_df[col].dtype == object:
+                    data_df[col] = pd.Series(
+                        [
+                            v if col in f else None
+                            for v, f in zip(data_df[col], own_fields, strict=True)
+                        ],
+                        index=data_df.index, dtype=object,
+                    )
         # A struct-valued table column is stored as its field columns: fold
         # them back, over every record's rows at once (the same rebuild the
         # per-record decoder does, sciduckdb.nest_struct_columns).
@@ -1095,6 +1123,10 @@ class LoadMixin:
             if layout == "packed":
                 data_only = data_df.drop(columns=["record_id"], errors="ignore")
                 data_dicts = data_only.to_dict("records")
+                if own_fields is not None:
+                    data_dicts = [
+                        only_own(d, f) for d, f in zip(data_dicts, own_fields, strict=True)
+                    ]
                 data_map = dict(zip(data_df["record_id"], data_dicts, strict=False))
                 meta_df["data"] = meta_df["__record_id"].map(data_map)
                 if not include_rid:
@@ -1102,6 +1134,8 @@ class LoadMixin:
                 return meta_df.reset_index(drop=True)
             else:  # spread
                 data_renamed = data_df.rename(columns={"record_id": "__record_id"})
+                if include_own_fields and own_fields is not None:
+                    data_renamed[OWN_FIELDS_COLUMN] = own_fields
                 # INNER JOIN: excludes orphaned records so they never produce NaN data rows.
                 result = meta_df.merge(data_renamed, on="__record_id", how="inner")
                 if not include_rid:
@@ -1230,6 +1264,7 @@ class LoadMixin:
         version_id: str = "latest",
         where=None,
         branch_params_filter: dict | None = None,
+        include_own_fields: bool = False,
     ) -> pd.DataFrame:
         """Bulk load all records of a variable type into a DataFrame.
 
@@ -1279,6 +1314,11 @@ class LoadMixin:
             Optional Filter for restricting records.
         branch_params_filter :
             Optional branch_params key/value filter dict.
+        include_own_fields :
+            ``"spread"`` only: when the variable's structs differ in their
+            fields, add ``"__fields"``, each record's own field names. The
+            spread frame has a column per field of ANY record, blank where a
+            record has no such field.
 
         Returns
         -------
@@ -1352,6 +1392,7 @@ class LoadMixin:
             include_rid=include_rid,
             include_bp=include_bp,
             stringify_schema=stringify_schema,
+            include_own_fields=include_own_fields,
         )
         t_total = time.perf_counter() - t0
         Log.info(

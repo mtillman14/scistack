@@ -12,6 +12,8 @@ import json
 import time
 from dataclasses import dataclass
 
+from sciduckdb import OWN_FIELDS_COLUMN
+
 from scidb.model.log import Log
 
 #: Columns of one variable whose values are read; the rest are only named.
@@ -42,7 +44,7 @@ def value_changes(duck, variable: str, pairs: "list[tuple[str, str]]") -> "dict[
     types = {
         c: t for c, t in duck.fetchall(
             "SELECT column_name, data_type FROM information_schema.columns WHERE table_name = ? "
-            "AND column_name <> 'record_id' ORDER BY ordinal_position", [table])
+            "AND column_name NOT IN ('record_id', ?) ORDER BY ordinal_position", [table, OWN_FIELDS_COLUMN])
     }
     columns = list(types)
     if not columns:

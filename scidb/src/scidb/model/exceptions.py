@@ -198,7 +198,9 @@ class ColumnSetChangedError(SciStackError):
     """Raised by save_batch when a save's data columns differ from the ones
     the variable already stores.
 
-    A variable's table takes its columns from its first save. A save with
+    For tables and ``to_db`` variables; structs may differ in their fields
+    (docs/claude/variable-column-set.md). The table takes its columns from
+    the first save. A save with
     other columns used to fail as an opaque DuckDB ``Binder Error`` (a new
     column), or, worse, succeed and overwrite the variable's column list so
     the OLD records loaded without their columns (a missing column). This
@@ -224,7 +226,7 @@ class ColumnSetChangedError(SciStackError):
         super().__init__(
             f"{variable} already stores {n_existing} record(s) with a different "
             f"set of data columns than these results: " + " and ".join(parts) + ". "
-            f"A variable keeps the columns of its first save, so nothing was "
+            f"A table variable keeps the columns of its first save, so nothing was "
             f"saved. To fix it, either save this output into a NEW variable "
             f"(for example {variable}_2), or delete {variable}'s existing records "
             f"(in the GUI: Variants popup -> Delete, which also deletes what was "

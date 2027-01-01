@@ -1,17 +1,51 @@
-# A variable keeps the columns of its first save
+# Which columns a variable's table has
 
-*Written 2026-10-01, types and emptied variables added 2026-12-16. Read this before changing how a DataFrame or dict variable's
-table is created or saved into.*
+*Written 2026-10-01; struct records with their own fields added 2026-12-31. Read this before
+changing how a DataFrame or dict variable's table is created, saved into or read raw.*
+
+**In short:** a TABLE variable keeps the columns of its first save. A STRUCT variable
+(MATLAB struct / Python dict) takes any fields, and each record keeps its own.
 
 ## How a variable's columns are fixed
 
 Each variable is one DuckDB table, `<Type>_data`: `record_id` plus one column
 per data column (a DataFrame's columns, or a dict's keys, or `value`). The
 first save creates the table from that save's columns. `_variables.dtype` holds
-the variable's single column list, and loading rebuilds every record's
-DataFrame from it (`_assemble_df_from_records_and_data`). There is no
-per-record column set, which is why one table cannot hold records with
-different columns.
+the variable's column list: for structs the union over its records, which is what
+the column pickers list.
+
+## Struct records with their own fields
+
+PLT003 has RVL, LVL, RHAM and PLT004 has RGM, LGM, RHAM: both save into `RawEMG`, apart or
+in one run, and each loads with its own fields.
+
+- A blank cell cannot mean "not a field of this record", because a saved NaN number is
+  stored as NULL too. So the table gets one hidden column, **`__fields VARCHAR[]`**: the
+  record's own stored columns, in its order. Owner: `sciduckdb/own_fields.py`.
+- It is added the first time records differ (`_add_struct_fields`), with a `DEFAULT` that is
+  the columns stored until then, which fills the old rows. Undo of an older delete gets the
+  default too. `dtype_meta["own_fields"]` says the table has it. No such column = every
+  record has every column.
+- The save logs a WARN naming the new and missing fields, once per new SET of fields
+  (INFO when records with that set exist). That line is the only sign of a field renamed by
+  mistake.
+- Field names that differ only by case are refused: DuckDB would store them in one column.
+
+What reads see:
+
+| reader | a field the record lacks |
+|---|---|
+| `load()`, `load_all_as_df` (packed) | not in the struct |
+| `for_each` input | not in the struct (`run/own_fields.py` folds each record into one struct cell, the nested-struct route, so neither loop changed) |
+| several records to one call | a list of dicts / MATLAB cell array of structs |
+| `as_table=True`, a whole variable inside `Merge`, `layout="spread"` | the column is there, blank |
+| a selected field, `Merge` and `for_columns` included | "no data" for that location |
+| plots | no row (`VariableFrame.own_fields`); exported code drops it (`FactorInfo.partial`) |
+| data checks (`inspect/cells.py`), `verify` | not counted, not compared |
+
+**A new reader of the raw table** (`SELECT *`, `information_schema`) must hide `__fields`
+(`without_own_fields`, `take_own_fields`) and must not count an absent field as blank. Code that
+COPIES rows (trash, rename, bundles) must keep it.
 
 ## What happens when a later save's columns differ
 
@@ -23,8 +57,9 @@ Every save is a `save_batch` (single-vs-batch-save-load.md).
 | situation | result |
 |---|---|
 | same column set | goes on to the type check below |
+| different, stored and new are both structs | columns added, each record keeps its own fields (above) |
 | different, table holds no rows | table and view dropped, rebuilt from this save (INFO log) |
-| different, table holds records | `ColumnSetChangedError`, nothing written |
+| different, a table or `to_db` variable with records | `ColumnSetChangedError`, nothing written |
 
 The error names the columns added and missing and how many records exist. It
 gives the two ways out: save the output into a **new variable**, or **delete
@@ -107,12 +142,15 @@ database: re-run the step.
   `_variables.dtype` overwrite dropped it from the column list, so OLD records
   loaded without it. That was silent data loss on read.
 
-## Not done (user decision 2026-10-01)
+## Not done
 
-Schema evolution (ALTER TABLE ADD COLUMN, a union column list, per-record
-column sets) and a confirm-and-delete popup were both considered and declined.
-The message explains the fix instead.
+On 2026-10-01 the user declined any change of columns. For structs that was replaced on
+2026-12-31 (`decisions.md` D-2026-12-31-2). Still so for **tables**, where a rename (`L_Idx`
+to `A_Idx`) is the likelier cause, and for structs inside a table column. A field is never
+removed from the table, so pickers keep listing it after its last record is deleted.
 
-Tests: `scidb/tests/test_column_set_changed.py`,
+Tests: `scidb/tests/test_struct_own_fields.py`,
+`scistackplotdb/tests/test_struct_own_fields_plots.py`,
+`scidb/tests/test_column_set_changed.py`,
 `scidb/tests/test_struct_field_shapes.py`,
 `scidb/tests/test_dataframe_leading_missing_column.py`.

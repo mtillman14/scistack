@@ -718,6 +718,11 @@ def _preamble(spec, table, roles, shape, categorical_lines: list[str] = ()) -> l
                 f"    var_name={field.name!r},",
                 f"    value_name={spec.y_measure!r},",
                 ")",
+                *(
+                    ["# not every record has every field",
+                     f"df = df[df[{spec.y_measure!r}].notna()].reset_index(drop=True)"]
+                    if field.partial else []
+                ),
                 "",
             ]
         )

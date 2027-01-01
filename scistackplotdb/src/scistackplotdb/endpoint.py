@@ -597,6 +597,11 @@ def generate_plot_type_endpoint(
                 f"        value_name={variable!r},",
                 "    )",
             ]
+            if info.partial:
+                melts.append(
+                    f"    {param} = {param}[{param}[{variable!r}].notna()]"
+                    "  # not every record has every field"
+                )
         extra = f", field_factors={field_names!r}" if field_names else ""
         lines.append(
             f"        {variable!r}: LongTable.from_frame({param}, factors={factors!r}, "

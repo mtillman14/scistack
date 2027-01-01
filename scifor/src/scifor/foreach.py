@@ -2611,7 +2611,9 @@ def _numeric_extent(df: "pd.DataFrame") -> "tuple[float, float] | tuple[None, No
     lo = None
     hi = None
     for col in df.columns:
-        for val in df[col].to_numpy():
+        cells = df[col].to_numpy()
+        # A record kept whole (a struct in one cell) counts field by field.
+        for val in (v for c in cells for v in (c.values() if isinstance(c, Mapping) else (c,))):
             arr = (
                 np.asarray(val, dtype="float64").ravel()
                 if not np.isscalar(val)

@@ -125,6 +125,10 @@ class FactorInfo:
     #: fields of a struct are parallel quantities — 13 muscles overplotted on
     #: one axis is not a figure anyone wanted.
     is_field: bool = False
+    #: A field factor whose records do not all have every field: the rows of a
+    #: field a record does not have are not in the frame, and generated code,
+    #: which melts the frame itself, leaves them out too.
+    partial: bool = False
     label: str | None = None
     #: Where a variant factor came from, when the source can say:
     #: ``{"kind": "code"|"param", "function": ..., "param": ...}``.

@@ -42,6 +42,8 @@ from scicanonicalhash._cells import (
     classify,
 )
 
+from sciduckdb import take_own_fields
+
 from scidb.model.log import Log
 
 
@@ -136,7 +138,9 @@ def cell_profile(
         layout="spread",
         include_rid=True,
         stringify_schema=True,
+        include_own_fields=True,
     )
+    own = take_own_fields(frame)
     data_columns = [c for c in frame.columns if c not in keys and not str(c).startswith("__")]
     profile = CellProfile(variable=name, schema_keys=keys, location=location, n_rows=len(frame))
     if columns:
@@ -146,7 +150,9 @@ def cell_profile(
     locs = frame[key_columns].to_dict("records") if key_columns else [{}] * len(frame)
     for col in data_columns:
         stats = CellStats()
-        for loc, value in zip(locs, frame[col].tolist()):
+        for i, (loc, value) in enumerate(zip(locs, frame[col].tolist())):
+            if own is not None and col not in own[i]:
+                continue  # not a field of this record, so not a blank one
             kind = stats.add(value)
             if kind is not None:
                 _, n, nan = classify(value)
@@ -335,7 +341,9 @@ def record_cells(db, variable, record_ids) -> dict[str, RecordCells]:
         include_rid=True,
         stringify_schema=True,
         version_id="all",
+        include_own_fields=True,
     )
+    own = dict(zip(frame.get(RECORD_ID_COLUMN, ()), take_own_fields(frame) or ()))
     if frame.empty or RECORD_ID_COLUMN not in frame.columns:
         Log.info(f"[cells] record_cells({name}): no stored rows for {len(wanted)} record(s)")
         return {}
@@ -351,6 +359,8 @@ def record_cells(db, variable, record_ids) -> dict[str, RecordCells]:
         }
         rec = RecordCells(record_id=str(rid), location=location, n_rows=len(group))
         for col in data_columns:
+            if col not in own.get(rid, data_columns):
+                continue  # not a field of this record
             values = group[col].tolist()
             stats = CellStats()
             for v in values:

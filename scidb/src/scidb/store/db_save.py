@@ -26,7 +26,12 @@ from sciduckdb import merged_column_meta
 from sciduckdb import row_length
 from sciduckdb import storage_column_types
 from sciduckdb import stored_cells
+from sciduckdb import has_own_fields
+from sciduckdb import names_differing_by_case
+from sciduckdb import OWN_FIELDS_COLUMN
+from sciduckdb import OWN_FIELDS_TYPE
 from sciduckdb import stored_tz_companions
+from sciduckdb import without_own_fields
 from sciduckdb import tz_companions
 from sciduckdb import user_column_types
 from sciduckdb import widened_type
@@ -96,7 +101,10 @@ class SaveMixin:
         variable's existing table". Call it before the create-if-missing
         block of every save path.
 
-        Same columns: nothing to do. Different columns:
+        Same columns: nothing to do. Structs whose fields differ from the
+        stored structs': fine, each record keeps its own fields (user decision
+        2026-12-31); a WARN names them, and ``_reconcile_column_types`` adds
+        the new columns. Anything else with different columns:
         - the table holds no rows (every record was deleted): drop it and its
           view, so the caller's create-if-missing builds it with the new
           columns. Nothing is lost, and it is what makes "delete the old
@@ -112,11 +120,21 @@ class SaveMixin:
         here: when this save turns a still-empty column into a datetime one,
         ``_reconcile_column_types`` adds the companion.
         """
-        if not self._duck.table_exists(table_name):
-            return
+        type_name = variable_class.__name__
         stored_types = self.stored_data_column_types(table_name)
         existing = list(stored_types)
-        new = [str(c) for c in columns]
+        new = without_own_fields(str(c) for c in columns)
+        structs = (dtype_meta or {}).get("mode") == "multi_column"
+        if structs and (same := names_differing_by_case([*existing, *new])):
+            err = ValueError(
+                f"{type_name}: field names that differ only by case "
+                f"{[f'{a} / {b}' for a, b in same]}. The database takes them for one "
+                f"column, so nothing was saved. Give the field one spelling in every record."
+            )
+            Log.error(f"[save] {err}")
+            raise err
+        if not existing:
+            return
         if set(existing) == set(new):
             return
         # This save's companions and the stored ones: a datetime column
@@ -138,7 +156,6 @@ class SaveMixin:
         n_existing = self._duck.fetchall(
             f'SELECT COUNT(DISTINCT record_id) FROM "{table_name}"'
         )[0][0]
-        type_name = variable_class.__name__
         if n_existing == 0:
             Log.info(
                 f"[save] {type_name}: its table is empty, so it is rebuilt with "
@@ -148,6 +165,23 @@ class SaveMixin:
                 f'DROP VIEW IF EXISTS "{variable_class.view_name()}"'
             )
             self._duck.execute(f'DROP TABLE "{table_name}"')
+            return
+
+        if structs and (self.get_dtype_meta(type_name) or {}).get("mode") == "multi_column":
+            added, removed = ([c for c in cs if c not in companions] for cs in (added, removed))
+            # A set of fields some stored record already has is nothing new.
+            known = not added and has_own_fields(self.get_dtype_meta(type_name)) and any(
+                set(fields) == set(new) - companions
+                for (fields,) in self._duck.fetchall(
+                    f'SELECT DISTINCT "{OWN_FIELDS_COLUMN}" FROM "{table_name}"'
+                )
+            )
+            (Log.info if known else Log.warn)(
+                f"[save] {type_name}: fields differ between records: {len(added)} new "
+                f"{added}, {len(removed)} not in this save {removed}. Each record keeps its "
+                f"own fields; the {n_existing} stored record(s) are unchanged. If a field was "
+                f"renamed by mistake, fix the function and run again."
+            )
             return
 
         err = ColumnSetChangedError(type_name, added, removed, n_existing)
@@ -164,7 +198,7 @@ class SaveMixin:
         table_name = variable_class.table_name()
         view_name = variable_class.view_name()
         self._duck.execute(
-            variable_view_sql(view_name, table_name, self.dataset_schema_keys)
+            variable_view_sql(self._duck, view_name, table_name, self.dataset_schema_keys)
         )
         from scidb.store.key_names import same_name_pairs
 
@@ -221,7 +255,8 @@ class SaveMixin:
 
     def stored_data_column_types(self: "DatabaseManager", table_name: str) -> dict[str, str]:
         """``{column: DuckDB type}`` of a variable's ``<Type>_data`` table, in
-        stored order (``record_id`` excluded); ``{}`` when it does not exist.
+        stored order (``record_id`` and the hidden own-fields column excluded);
+        ``{}`` when it does not exist.
         The one reader of the stored columns (``stored_data_columns`` is its
         key view)."""
         if not self._duck.table_exists(table_name):
@@ -230,9 +265,9 @@ class SaveMixin:
             row[0]: row[1]
             for row in self._duck.fetchall(
                 "SELECT column_name, data_type FROM information_schema.columns "
-                "WHERE table_name = ? AND column_name <> 'record_id' "
+                "WHERE table_name = ? AND column_name NOT IN ('record_id', ?) "
                 "ORDER BY ordinal_position",
-                [table_name],
+                [table_name, OWN_FIELDS_COLUMN],
             )
         }
 
@@ -344,7 +379,8 @@ class SaveMixin:
             return data_col_types, dtype_meta
         t0 = time.perf_counter()
         type_name = variable_class.__name__
-        stored_metas = (self.get_dtype_meta(type_name) or {}).get("columns", {})
+        stored_meta = self.get_dtype_meta(type_name) or {}
+        stored_metas = stored_meta.get("columns", {})
         in_metas = dict(dtype_meta.get("columns", {}))
         # Datetime zone companions follow their column (sciduckdb.datetimes):
         # judged through it, and re-derived from the merged metadata below.
@@ -492,6 +528,14 @@ class SaveMixin:
 
         merged_meta = dict(dtype_meta)
         merged_meta["columns"] = new_metas
+        if dtype_meta.get("mode") == "multi_column" and (
+            has_own_fields(stored_meta) or has_own_fields(dtype_meta)
+            or new_metas.keys() != stored_metas.keys()
+        ):
+            new_types, merged_meta = self._add_struct_fields(
+                table_name, variable_class, stored_types, stored_meta, new_types, merged_meta
+            )
+            stored_types = self.stored_data_column_types(table_name)
         # A column that just became a datetime one (it was empty in every
         # stored record) gets its zone companion now; every other datetime
         # column has had one since its first save.
@@ -518,6 +562,64 @@ class SaveMixin:
             f"{len(missing_tz)} zone column(s) added"
         )
         return storage_column_types(new_types, merged_meta), merged_meta
+
+    def _add_struct_fields(
+        self: "DatabaseManager",
+        table_name: str,
+        variable_class: type[BaseVariable],
+        stored_types: dict,
+        stored_meta: dict,
+        types: dict,
+        meta: dict,
+    ) -> tuple[dict, dict]:
+        """Make a struct variable's table hold records whose fields differ:
+        add this save's new fields as columns, and the hidden column listing
+        each record's own fields (``sciduckdb.own_fields``). The rows already
+        stored get the columns they were saved with as that list (the DEFAULT),
+        so they load as before. ``_check_column_set`` has allowed it.
+
+        Returns the ``(types, meta)`` of the union: stored fields first, in
+        stored order, so a field this save lacks keeps its type and metadata.
+        """
+        t0 = time.perf_counter()
+        type_name = variable_class.__name__
+        stored_metas = stored_meta.get("columns", {})
+        stored_user = user_column_types(stored_types, stored_meta)
+        order = [*stored_metas, *(c for c in meta["columns"] if c not in stored_metas)]
+        union = {
+            **meta,
+            "own_fields": True,
+            "columns": {c: meta["columns"].get(c) or stored_metas[c] for c in order},
+        }
+        if meta.get("nested") or stored_meta.get("nested"):
+            union["nested"] = True
+            union["path_map"] = {
+                c: (meta.get("path_map") or {}).get(c)
+                or (stored_meta.get("path_map") or {}).get(c)
+                or [c]
+                for c in order
+            }
+        union_types = {c: types.get(c) or stored_user[c] for c in order}
+
+        added = {c: union_types[c] for c in order if c not in stored_types}
+        add_list = not has_own_fields(stored_meta)
+        if added or add_list:
+            self._duck.execute(f'DROP VIEW IF EXISTS "{variable_class.view_name()}"')
+            for col, ddb_type in added.items():
+                self._duck.execute(f'ALTER TABLE "{table_name}" ADD COLUMN "{col}" {ddb_type}')
+            if add_list:
+                names = ", ".join("'" + c.replace("'", "''") + "'" for c in stored_metas)
+                self._duck.execute(
+                    f'ALTER TABLE "{table_name}" ADD COLUMN "{OWN_FIELDS_COLUMN}" '
+                    f"{OWN_FIELDS_TYPE} DEFAULT [{names}]"
+                )
+            self._create_variable_view(variable_class)
+            Log.info(
+                f"[save] {type_name}: added field column(s) {added}"
+                + (", and the list of each record's own fields" if add_list else "")
+                + f" in {time.perf_counter() - t0:.3f}s"
+            )
+        return union_types, union
 
     def _ensure_columnar_table(
         self: "DatabaseManager",
@@ -851,15 +953,21 @@ class SaveMixin:
         return record_id
 
 
-def variable_view_sql(view_name: str, table_name: str, schema_keys) -> str:
+def variable_view_sql(duck, view_name: str, table_name: str, schema_keys) -> str:
     """THE statement that creates a variable's view (its data table joined
     with ``_record`` and ``_schema``). Owned here; ``change_schema_keys``
-    re-creates every view with it after the schema key columns change."""
+    re-creates every view with it after the schema key columns change. The
+    hidden own-fields column is left out."""
+    hidden = duck.fetchone(
+        "SELECT 1 FROM information_schema.columns WHERE table_name = ? AND column_name = ?",
+        [table_name, OWN_FIELDS_COLUMN],
+    )
+    data_cols = f't.* EXCLUDE ("{OWN_FIELDS_COLUMN}")' if hidden else "t.*"
     schema_cols = ", ".join(f's."{col}"' for col in schema_keys)
     return f"""
             CREATE OR REPLACE VIEW "{view_name}" AS
             SELECT
-                t.*,
+                {data_cols},
                 {schema_cols},
                 {excluded_sql('r')} AS excluded
             FROM "{table_name}" t

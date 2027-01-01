@@ -41,6 +41,8 @@ from scicanonicalhash import (
     zone_label,
 )
 
+from .own_fields import OWN_FIELDS_COLUMN, OWN_FIELDS_TYPE, has_own_fields
+
 logger = logging.getLogger(__name__)
 
 TZ_SUFFIX = "__tz"
@@ -127,6 +129,14 @@ def storage_column_types(col_types: dict, dtype_meta: dict) -> dict:
         out[col] = ddb_type
         if col in dt_cols:
             out[tz_column_name(col)] = ZONE_TYPE
+    if has_own_fields(dtype_meta):
+        if OWN_FIELDS_COLUMN in data_cols:
+            raise ValueError(
+                f"a field cannot be named {OWN_FIELDS_COLUMN!r}: scistack stores "
+                f"each record's own field names there. Rename it before saving."
+            )
+        out.pop(OWN_FIELDS_COLUMN, None)
+        out[OWN_FIELDS_COLUMN] = OWN_FIELDS_TYPE  # always last
     return out
 
 
@@ -139,16 +149,18 @@ def is_tz_column_of(name: Any, col_types: dict, dtype_meta: dict) -> bool:
 
 
 def user_column_types(col_types: dict, dtype_meta: dict) -> dict:
-    """The inverse of ``storage_column_types``: companions dropped."""
+    """The inverse of ``storage_column_types``: companions (and the hidden
+    own-fields column) dropped."""
     return {
         c: t for c, t in col_types.items()
         if not is_tz_column_of(c, col_types, dtype_meta)
+        and not (c == OWN_FIELDS_COLUMN and has_own_fields(dtype_meta))
     }
 
 
 def storage_column_names(dtype_meta: dict) -> list[str]:
-    """The stored columns a reader selects for a variable: its data columns
-    plus every datetime column's companion."""
+    """The stored columns a reader selects for a variable: its data columns,
+    every datetime column's companion, and the own-fields column if it has one."""
     cols = (dtype_meta or {}).get("columns", {}) or {}
     return list(storage_column_types({c: "" for c in cols}, dtype_meta))
 

@@ -28,6 +28,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import pandas as pd
+from sciduckdb import OWN_FIELDS_COLUMN
 
 from scidb.model.log import Log
 from scidb.store.key_names import same_name_pairs
@@ -175,13 +176,13 @@ class RecordStore:
 
     def stored_column_types(self, type_name: str) -> "dict[str, str]":
         """``{column: DuckDB type}`` of the variable's data table as stored
-        (datetime zone companions included, ``record_id`` not), in ordinal
-        order."""
+        (datetime zone companions included; ``record_id`` and the hidden
+        own-fields column not), in ordinal order."""
         rows = self._duck.fetchall(
             "SELECT column_name, data_type FROM information_schema.columns "
-            "WHERE table_name = ? AND column_name != 'record_id' "
+            "WHERE table_name = ? AND column_name NOT IN ('record_id', ?) "
             "ORDER BY ordinal_position",
-            [self.table_name(type_name)],
+            [self.table_name(type_name), OWN_FIELDS_COLUMN],
         )
         return {row[0]: str(row[1] or "") for row in rows}
 
@@ -411,6 +412,9 @@ class RecordStore:
         }
         arrow_data = {"record_id": pa.array(rows.record_ids, type=pa.string())}
         for col_name, np_list in (rows.arrow_columns or {}).items():
+            if col_name == OWN_FIELDS_COLUMN:
+                arrow_data[col_name] = pa.array(np_list, type=pa.list_(pa.string()))
+                continue
             col_meta = rows.dtype_meta["columns"][col_name]
             numpy_dtype = col_meta.get("numpy_dtype", "float64")
             arrow_inner = numpy_to_arrow.get(numpy_dtype, pa.float64())

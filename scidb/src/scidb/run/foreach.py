@@ -88,7 +88,6 @@ from scidb.run.pipeline import Pipeline as _Pipeline
 from scidb.run.pipeline import Step, active_pipeline
 from scidb.provenance.save import GraphRecord as _GraphRecord
 from scidb.model.keep import settle_keeps
-from scidb.run.keep_input import NOTHING_KEPT
 from scidb.model.variant import Variant
 
 # Moved into sibling modules (grug follow-up); imported back for this module
@@ -1262,7 +1261,7 @@ def _for_each_execute(
             frame = frame[frame[RECORD_ID_COLUMN].astype(str).isin([str(r) for r in rids])]
         if frame.empty and param in (state.kept_inputs or ()):
             # Said here because an `as_table` input may otherwise be empty.
-            raise NoDataError(NOTHING_KEPT)
+            raise NoDataError(state.kept_inputs[param])
         return frame.drop(columns=[RECORD_ID_COLUMN])
 
     # Delegate the core loop to scifor

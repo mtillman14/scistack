@@ -330,7 +330,7 @@ def _views_dropped(duck, new_keys: Sequence[str]):
     t0 = time.perf_counter()
     for view, table in views:
         if duck.table_exists(table):
-            duck.execute(variable_view_sql(view, table, list(new_keys)))
+            duck.execute(variable_view_sql(duck, view, table, list(new_keys)))
     Log.info(
         f"[schema_keys_change] re-created {len(views)} variable view(s) "
         f"({(time.perf_counter() - t0) * 1000:.0f} ms)"

@@ -28,6 +28,7 @@ from scidb.model.variant import match_bare_name
 from scidb.project.entities import declared_spelling
 from scidb.run import glue as _glue
 from scidb.run import keep_input
+from scidb.run import own_fields
 from scidb.run.bindings import COMBO_KEY
 from scidb.run.bindings import EMPTY_SIGNATURE
 from scidb.run.bindings import InputKind
@@ -1499,13 +1500,15 @@ def _load_all_inputs(
     ``__record_id`` / ``__branch_params``), narrow them to ``locations``, resolve
     mapping inputs, and fuse deferred glue onto the loaded tables.
 
-    Returns ``(loaded_inputs, mapping_inputs, glue_fusion, selection_axes)``.
+    Returns ``(loaded_inputs, mapping_inputs, glue_fusion, selection_axes,
+    own_field_names)``; the last is ``scidb.run.own_fields.take``'s.
     """
     # Step 10: Load all inputs into DataFrames (with __record_id and __branch_params)
     Log.debug(f"loading {len(inputs)} input(s) into DataFrames")
     excluded_rows: list = []
     with blame_on("load"):
         converted = _convert_inputs(inputs, db, where)
+        own_field_names = own_fields.take(converted)
     unnarrowed = _drop_excluded_rows(fn_name, inputs, converted, db, level, excluded_rows)
     if narrowing is not None:
         # Two inputs saved at one excluded trial leave it out once.
@@ -1557,7 +1560,7 @@ def _load_all_inputs(
             mapping_inputs = _mapping_inputs_after_glue(
                 mapping_inputs, columns_before, loaded_inputs
             )
-    return loaded_inputs, mapping_inputs, glue_fusion, selection_axes
+    return loaded_inputs, mapping_inputs, glue_fusion, selection_axes, own_field_names
 
 
 def _track_variants(loaded_inputs: dict):
@@ -3152,7 +3155,7 @@ def _for_each_prepare(
     )
 
     # Bulk-load every input (+ glue fusion on the loaded tables).
-    loaded_inputs, mapping_inputs, glue_fusion, selection_axes = _load_all_inputs(
+    loaded_inputs, mapping_inputs, glue_fusion, selection_axes, own_field_names = _load_all_inputs(
         fn_name,
         to_load,
         db,
@@ -3245,8 +3248,17 @@ def _for_each_prepare(
     )
     # Derived-key filters: after the bindings, so every record a call read is
     # its lineage whatever the filter kept, and only when something will run.
+    no_record_reasons = dict.fromkeys(fields, keep_input.NOTHING_KEPT)
     if full_combos:
-        keep_input.apply_keeps(fn_name, inputs, loaded_inputs, fields, resolved_db or db or database_or_none())
+        keep_input.apply_keeps(
+            fn_name, inputs, loaded_inputs, fields, resolved_db or db or database_or_none(),
+            own_field_names,
+        )
+        # After the filters, for the same reason: each struct record's own fields.
+        no_record_reasons.update(own_fields.apply(
+            fn_name, loaded_inputs, own_field_names, mapping_inputs, as_table,
+            {p: type_name(inputs[p]) for p in own_field_names},
+        ))
 
     narrowing.prepared = len(full_combos) + _skip_computed_count
     narrowing.log_keys(fn_name)
@@ -3270,7 +3282,7 @@ def _for_each_prepare(
         skip_computed_count=_skip_computed_count,
         skipped_combos=_skipped_combos or None,
         mapping_inputs=mapping_inputs or None,
-        kept_inputs=set(fields) or None,
+        kept_inputs=no_record_reasons or None,
         inputs=inputs,
         # The TABLE-headed set: a Parameter-fed chain has already run (before
         # fan-out), so it must not be handed to MATLAB's loop to run again;

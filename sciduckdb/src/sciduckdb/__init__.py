@@ -67,6 +67,15 @@ from .datetimes import (
     tz_companions,
     user_column_types,
 )
+from .own_fields import (
+    OWN_FIELDS_COLUMN,
+    OWN_FIELDS_TYPE,
+    has_own_fields,
+    names_differing_by_case,
+    only_own,
+    take_own_fields,
+    without_own_fields,
+)
 
 __all__ = [
     "append_log",
@@ -124,5 +133,12 @@ __all__ = [
     "tz_column_name",
     "tz_companions",
     "user_column_types",
+    "OWN_FIELDS_COLUMN",
+    "OWN_FIELDS_TYPE",
+    "has_own_fields",
+    "names_differing_by_case",
+    "only_own",
+    "take_own_fields",
+    "without_own_fields",
     "RowListTypeError",
 ]

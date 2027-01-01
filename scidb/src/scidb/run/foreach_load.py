@@ -8,6 +8,7 @@ import json
 import scifor as _scifor
 import time
 from pathlib import Path as _Path
+from scidb.run import own_fields
 from scidb.run.pictures import note_picture
 from scidb.model.across_variants import AcrossVariants
 from scidb.model.exceptions import DatabaseNotConfiguredError
@@ -622,6 +623,9 @@ def _load_input(
                 use_default=use_default,
                 keep_branch_params=True,
             )
+            loaded = own_fields.drop_without_selected(
+                loaded, f"Merge constituent {getattr(sub_spec, '__name__', sub_spec)}"
+            )
             # Keep which records this constituent holds, and their variants,
             # BEFORE the strip below: the lineage edges of the Merge-fed call and
             # its per-combination variant check (scidb.run.merge_lineage).
@@ -734,6 +738,7 @@ def _load_input(
                 where,
                 branch_params_filter=branch_params_filter,
                 use_default=use_default,
+                include_own_fields=True,
             )
             loaded_df = _keyed_if_no_records(
                 loaded_df, db if db is not None else database_or_none(),
@@ -778,6 +783,7 @@ def _load_input(
                     where,
                     branch_params_filter=branch_params_filter,
                     use_default=use_default,
+                    include_own_fields=True,
                 )
                 loaded_df = _keyed_if_no_records(
                     loaded_df, _check_db,

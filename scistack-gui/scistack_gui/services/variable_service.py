@@ -501,12 +501,7 @@ def get_variable_plot_data(variable_name: str, db: DatabaseManager) -> dict:
         return {**empty, "reason": "unknown variable"}
 
     data_table = f"{variable_name}_data"
-    cols = db._duck.fetchall(
-        "SELECT column_name FROM information_schema.columns "
-        "WHERE table_name = ? AND column_name != 'record_id' "
-        "ORDER BY ordinal_position",
-        [data_table],
-    )
+    cols = [(c,) for c in db.stored_data_columns(data_table)]
     if len(cols) != 1:
         logger.info(
             "get_variable_plot_data(%s): not eligible, %d data column(s) in %s: %s",

@@ -29,6 +29,7 @@ from .datetimes import (
     storage_column_types,
     tz_column_name,
 )
+from .own_fields import has_own_fields
 
 logger = logging.getLogger("sciduck")
 
@@ -1254,22 +1255,25 @@ def infer_data_columns(
 
     # Dict mode: each key → its own DuckDB column (nested dicts are flattened)
     if isinstance(sample_value, dict):
-        has_nested = any(isinstance(v, dict) for v in sample_value.values())
-        if has_nested:
-            flat, path_map = _flatten_dict(sample_value)
-        else:
-            flat = sample_value
-            path_map = {k: [k] for k in sample_value}
+        # The columns are the union of the records' fields, first seen first;
+        # a field is typed from the records that have it.
+        structs = [v for v in (sample_value, *more_values) if isinstance(v, dict)]
+        has_nested = any(isinstance(f, dict) for v in structs for f in v.values())
+        path_map: dict = {}
+        for struct in structs:
+            for col, path in _flatten_dict(struct)[1].items():
+                path_map.setdefault(col, path)
         col_types = {}
         meta = {"mode": "multi_column", "columns": {}}
         if has_nested:
             meta["nested"] = True
             meta["path_map"] = path_map
-        # Records with other fields do not take part: they are skipped.
-        records = [_record_fields(v) for v in (sample_value, *more_values) if isinstance(v, dict)]
-        records = [f for f in records if f.keys() == flat.keys()]
-        cells = {col: [f[col] for f in records] for col in flat}
-        for col_name in flat:
+        # An empty struct has nothing to store and is skipped.
+        records = [f for f in map(_record_fields, structs) if f]
+        if any(f.keys() != path_map.keys() for f in records):
+            meta["own_fields"] = True
+        cells = {col: [f[col] for f in records if col in f] for col in path_map}
+        for col_name in path_map:
             col_types[col_name], meta["columns"][col_name] = join_record_columns(
                 cells[col_name], col_name, where
             )
@@ -1534,13 +1538,13 @@ def _cell_mismatch(value: Any, col_type: str, col_meta: dict) -> str | None:
 def record_schema_mismatch(value: Any, col_types: dict, dtype_meta: dict) -> str | None:
     """Return a human-readable reason a record can't join the batch, or None.
 
-    A record "fits" when it has exactly the batch's columns and each value can
-    be stored in its column (``column_type_change``: as it is, or wrapped; a
-    blank fits any). Used by save_batch to skip (with a warning) records that
-    would otherwise abort the atomic batch insert:
+    A record "fits" when each value can be stored in its column
+    (``column_type_change``: as it is, or wrapped; a blank fits any). A struct
+    may lack some of the batch's fields: it stores the ones it has (own_fields).
+    Used by save_batch to skip (with a warning) records that would otherwise
+    abort the atomic batch insert:
 
-      * empty/partial dicts  -> missing keys
-      * unexpected dict keys -> extra keys
+      * an empty dict        -> nothing to store
       * a string where the column is numeric, a vector whose length is not
         the matrices' column count -> type mismatch
     """
@@ -1551,7 +1555,9 @@ def record_schema_mismatch(value: Any, col_types: dict, dtype_meta: dict) -> str
         fields = {next(iter(metas)): value}
     else:
         return f"key set differs from batch schema: a {type(value).__name__} value"
-    if metas.keys() != fields.keys():
+    if not fields:
+        return f"the struct has no fields (missing keys {sorted(metas)})"
+    if metas.keys() != fields.keys() and not has_own_fields(dtype_meta):
         missing = sorted(metas.keys() - fields.keys())
         extra = sorted(fields.keys() - metas.keys())
         parts = []
@@ -1561,6 +1567,8 @@ def record_schema_mismatch(value: Any, col_types: dict, dtype_meta: dict) -> str
             parts.append(f"unexpected keys {extra}")
         return "; ".join(parts)
     for col, meta in metas.items():
+        if col not in fields:
+            continue
         reason = _cell_mismatch(fields[col], col_types[col], meta)
         if reason:
             return f"column '{col}' shape/type mismatch: {reason}"
@@ -1739,7 +1747,15 @@ def value_to_storage_row(value: Any, dtype_meta: dict) -> list:
             flat, _ = _flatten_dict(value)
         else:
             flat = value
-        return [v for col in col_metas for v in cell(flat[col], col_metas[col])]
+        out = []
+        for col, col_meta in col_metas.items():
+            if col in flat:
+                out += cell(flat[col], col_meta)
+            else:  # not a field of this record
+                out += [None, None] if is_datetime_meta(col_meta) else [None]
+        if has_own_fields(dtype_meta):
+            out.append(list(flat))
+        return out
     else:
         # Single column — get the one key (could be "value" or a named column)
         col_name = next(iter(col_metas))

@@ -530,16 +530,32 @@ function E = row_extents(tbl)
             E(:, c, 2) = max(v, [], 2, 'omitnan');
         elseif iscell(col) && numel(col) == n
             for r = 1:n
-                x = col{r};
-                if (isnumeric(x) || islogical(x)) && ~isempty(x)
-                    x = double(x(:));
-                    x = x(isfinite(x));
-                    if ~isempty(x)
-                        E(r, c, 1) = min(x);
-                        E(r, c, 2) = max(x);
-                    end
-                end
+                E(r, c, :) = cell_extent(col{r});
             end
+        elseif isstruct(col) && numel(col) == n
+            for r = 1:n
+                E(r, c, :) = cell_extent(col(r));
+            end
+        end
+    end
+end
+
+
+function e = cell_extent(x)
+%CELL_EXTENT  The finite [min max] of one cell, [NaN NaN] when it holds no
+%   number. A record kept whole (a struct) counts field by field.
+    e = [NaN NaN];
+    if isstruct(x) && isscalar(x)
+        parts = cellfun(@cell_extent, struct2cell(x), 'UniformOutput', false);
+        if ~isempty(parts)
+            all_parts = vertcat(parts{:});
+            e = [min(all_parts(:, 1), [], 'omitnan'), max(all_parts(:, 2), [], 'omitnan')];
+        end
+    elseif (isnumeric(x) || islogical(x)) && ~isempty(x)
+        x = double(x(:));
+        x = x(isfinite(x));
+        if ~isempty(x)
+            e = [min(x), max(x)];
         end
     end
 end

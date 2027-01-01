@@ -420,15 +420,14 @@ class TestOddByDataKind:
 
 
 class TestSaveSkips:
-    """A computed result the save drops (a dict missing a key the rest of the
-    batch has) is a problem in the report and makes the run "Partly failed"
+    """A computed result the save drops (a dict with no fields at all) is a problem in the report and makes the run "Partly failed"
     (user decision 2026-12-02), not only a WARN in the log."""
 
-    def test_a_dict_missing_a_key_is_reported_and_the_run_is_partial(self, db):
+    def test_an_empty_dict_is_reported_and_the_run_is_partial(self, db):
         def rep_fields(signal):
             arr = np.asarray(signal)
             if len(arr) == 4:  # S02/1 only
-                return {"a": arr}
+                return {}
             return {"a": arr, "b": arr + 1}
 
         for_each(rep_fields, {"signal": RepRaw}, [RepPeak], **_grid())

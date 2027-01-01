@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pandas as pd
-from sciduckdb import stored_tz_companions
+from sciduckdb import OWN_FIELDS_COLUMN, stored_tz_companions, take_own_fields
 
 from scidb.model.exceptions import AmbiguousVersionError, NotFoundError
 from scidb.model.log import Log
@@ -567,7 +567,7 @@ class Inspector:
         # A datetime column's __tz zone companion is storage, not a data
         # column (owner sciduckdb.datetimes).
         zone_cols = stored_tz_companions({r[0]: r[1] for r in col_rows})
-        col_rows = [r for r in col_rows if r[0] not in zone_cols]
+        col_rows = [r for r in col_rows if r[0] not in zone_cols and r[0] != OWN_FIELDS_COLUMN]
 
         key_set = self._key_set_sql("s")
         level_rows = self._duck.fetchall(
@@ -1572,7 +1572,9 @@ class Inspector:
             return {}
         if "record_id" not in data.columns:
             return {}
+        own_fields = take_own_fields(data)
         data_cols = [c for c in data.columns if c not in ("record_id", "schema_id")]
+        own_of = dict(zip(data["record_id"], own_fields, strict=True)) if own_fields else {}
 
         def clip(text: str) -> str:
             return text if len(text) <= preview_len else text[:preview_len] + "…"
@@ -1580,7 +1582,7 @@ class Inspector:
         previews: dict[str, str] = {}
         for rid, group in data.groupby("record_id"):
             if len(group) == 1:
-                pairs = ", ".join(f"{c}={group.iloc[0][c]}" for c in data_cols)
+                pairs = ", ".join(f"{c}={group.iloc[0][c]}" for c in own_of.get(rid, data_cols))
                 previews[str(rid)] = clip(pairs)
             else:
                 previews[str(rid)] = clip(

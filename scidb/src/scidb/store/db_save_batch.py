@@ -24,8 +24,11 @@ from scidb.store.db_helpers import _pyarrow_available
 from scidb.store.record_store import BatchRows
 from scidb.store.schema_values import schema_str
 from sciduckdb import bulk_df_to_storage_rows
+from sciduckdb import has_own_fields
 from sciduckdb import infer_data_columns
+from sciduckdb import OWN_FIELDS_COLUMN
 from sciduckdb import record_schema_mismatch
+from sciduckdb import stored_cells
 from sciduckdb import trimmed_names
 from sciduckdb import value_to_storage_row
 from scifor.outputs import is_empty_table
@@ -225,13 +228,15 @@ class BatchSaveMixin:
         """
         if not data_items:
             return []
-        rows = self._plan_batch_rows(variable_class, data_items)
-        if not rows.writable:
-            out = rows.aligned_record_ids()
-        else:
-            self.record_store.write_batch_rows(rows)
+        # One transaction: columns the plan adds to the table are undone with
+        # the rows when the save fails (re-entrant inside a for_each save).
+        with self._duck.transaction(f"save_batch({variable_class.__name__})"):
+            rows = self._plan_batch_rows(variable_class, data_items)
+            if rows.writable:
+                self.record_store.write_batch_rows(rows)
+        if rows.writable:
             self._log_batch_timings(rows, profile)
-            out = rows.aligned_record_ids()
+        out = rows.aligned_record_ids()
         if as_saved is not None:
             as_saved.extend(rows.named_values)
         if skipped is not None:
@@ -328,6 +333,8 @@ class BatchSaveMixin:
         data_items = self._validate_batch_items(rows, data_items)
         if not data_items:
             return rows
+        if has_own_fields(rows.dtype_meta):
+            self._describe_own_fields(rows, data_items)
 
         # Two different records of one variant at one location: refuse the
         # save before anything (table, schema ids, rows) is written.
@@ -394,7 +401,7 @@ class BatchSaveMixin:
         """The items that fit the batch's columns; the rest are skipped.
 
         A single record whose value doesn't fit the batch's columns (empty
-        dict, missing/extra keys, text where the column is numeric, etc.) would abort the atomic batch insert and lose ALL saves
+        dict, text where the column is numeric, etc.) would abort the atomic batch insert and lose ALL saves
         in the batch. Skip such records with a clear per-record warning and
         persist the rest. ``rows.valid_orig_idx`` maps each kept item back to
         its slot in the caller's list, so the returned record ids stay
@@ -462,6 +469,28 @@ class BatchSaveMixin:
                 f"incompatible with the batch schema; nothing saved."
             )
         return valid_items
+
+    def _describe_own_fields(self: "DatabaseManager", rows: "BatchRows", data_items: list) -> None:
+        """Say which fields the batch's structs do not share. When records
+        were skipped, the columns are taken again from the ones left: a field
+        only a skipped record had is no column."""
+        type_name = rows.variable_class.__name__
+        if rows.skipped:
+            values = [d for d, _ in data_items]
+            rows.data_col_types, rows.dtype_meta = infer_data_columns(
+                values[0], more_values=values[1:], variable=type_name
+            )
+            if not has_own_fields(rows.dtype_meta):
+                return
+        having = dict.fromkeys(rows.dtype_meta["columns"], 0)
+        for data, _ in data_items:
+            for field in stored_cells(data, rows.dtype_meta).columns:
+                having[field] = having.get(field, 0) + 1
+        partial = {f: n for f, n in having.items() if n < len(data_items)}
+        Log.warn(
+            f"[save] {type_name}: fields differ between the {len(data_items)} record(s) of this "
+            f"save; each record keeps its own. Records that have it, per field not in all: {partial}"
+        )
 
     def _prepare_batch_table(self: "DatabaseManager", rows: "BatchRows", data_items: list, first_data: Any) -> None:
         """Check the batch against the variable's stored columns (a variable
@@ -552,13 +581,15 @@ class BatchSaveMixin:
         # falls through to the generic value_to_storage_row path.
         if not rows.is_dataframe and rows.dtype_meta.get("mode") == "multi_column":
             col_metas = rows.dtype_meta.get("columns", {})
+            own_fields = has_own_fields(rows.dtype_meta) and not rows.dtype_meta.get("nested")
             if _pyarrow_available() and all(
                 m.get("python_type") == "ndarray" and m.get("ndim", 1) == 1
                 for m in col_metas.values()
             ) and all(
                 # Anything else (a lone number, a blank, a nested struct) is
                 # converted by value_to_storage_row.
-                isinstance(d.get(c), np.ndarray) and d[c].ndim == 1
+                (isinstance(d.get(c), np.ndarray) and d[c].ndim == 1)
+                or (own_fields and c not in d)  # not a field of this record
                 for d, _ in data_items for c in col_metas
             ):
                 rows.arrow_columns = {col: [] for col in rows.data_col_types}
@@ -600,7 +631,9 @@ class BatchSaveMixin:
             _t = time.perf_counter()
             if rows.arrow_columns is not None:
                 for col in rows.data_col_types:
-                    rows.arrow_columns[col].append(data_val[col])
+                    rows.arrow_columns[col].append(
+                        list(data_val) if col == OWN_FIELDS_COLUMN else data_val.get(col)
+                    )
             elif rows.is_custom:
                 rows.custom_frames.append((record_id, data_val))
             elif rows.is_dataframe:

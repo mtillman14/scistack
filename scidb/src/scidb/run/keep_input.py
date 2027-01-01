@@ -329,13 +329,19 @@ def _blanked(column: pd.Series, keep: np.ndarray) -> pd.Series:
     return out
 
 
-def filter_frame(keep: Keep, frame: pd.DataFrame, columns: list[str], context: str, db):
+def filter_frame(keep: Keep, frame: pd.DataFrame, columns: list[str], context: str, db, own=None):
     """``(kept frame, field names, [kept row, field] mask)``: *frame* with the
     fields *keep* leaves out blanked and the rows with nothing left dropped.
-    A copy. What a run does, and what the data preview shows."""
+    A copy. What a run does, and what the data preview shows. ``own``:
+    ``{record id: its own fields}`` (scidb.run.own_fields); a field a record
+    does not have keeps no record."""
     whole = columns[0] if _holds_dicts(frame, columns) else None
     names = list(dict.fromkeys(k for cell in frame[whole] for k in cell)) if whole else [str(c) for c in columns]
     match = _matches(keep, frame, names, context, db)
+    if own:
+        match = match & np.array(
+            [[n in own.get(str(r), ()) for n in names] for r in frame[RECORD_ID_COLUMN]], dtype=bool
+        ).reshape(match.shape)
     left = match.any(axis=1)
     kept = frame[left].copy()
     match = match[left]
@@ -352,7 +358,10 @@ def filter_frame(keep: Keep, frame: pd.DataFrame, columns: list[str], context: s
     return kept, names, match
 
 
-def apply_keeps(fn_name: str, inputs: dict, loaded_inputs: dict, fields: "dict[str, list[str]]", db) -> None:
+def apply_keeps(
+    fn_name: str, inputs: dict, loaded_inputs: dict, fields: "dict[str, list[str]]", db,
+    own_fields: "dict[str, dict] | None" = None,
+) -> None:
     """Filter each input in *fields* (:func:`fields_of`) in *loaded_inputs*,
     in place. The frames themselves are replaced, not changed."""
     for param, columns in fields.items():
@@ -361,7 +370,9 @@ def apply_keeps(fn_name: str, inputs: dict, loaded_inputs: dict, fields: "dict[s
         if frame.empty:
             continue
         started = time.perf_counter()
-        kept, names, match = filter_frame(keep, frame, columns, f"{fn_name}.{param}", db)
+        kept, names, match = filter_frame(
+            keep, frame, columns, f"{fn_name}.{param}", db, (own_fields or {}).get(param)
+        )
         if owner is None:
             loaded_inputs[param] = kept
         else:

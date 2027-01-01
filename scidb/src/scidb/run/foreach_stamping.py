@@ -342,6 +342,7 @@ def _load_var_type_as_spread(
     where: Any | None,
     branch_params_filter: dict | None = None,
     use_default: bool = False,
+    include_own_fields: bool = False,
 ) -> "pd.DataFrame":
     """Bulk load all records for a variable type into a spread DataFrame.
 
@@ -349,6 +350,8 @@ def _load_var_type_as_spread(
     named (``variant_pins.default_load_args``). It is False here and True only
     from ``_load_input``, so the for_each INPUT path gets the default and
     internal callers (``for_columns`` column discovery) see every variant.
+
+    ``include_own_fields``: see ``load_all_as_df`` (``scidb.run.own_fields``).
 
     Routes to ``db.load_all_as_df`` (the fast bulk engine) when a database is
     available.  Falls back to the iterator-based slow path for types that the
@@ -409,6 +412,7 @@ def _load_var_type_as_spread(
             include_bp=True,
             stringify_schema=True,
             version_id="all" if has_code_pin else "latest",
+            **({"include_own_fields": True} if include_own_fields else {}),
             **where_kw,
             **bp_kw,
         )

@@ -22,7 +22,14 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
-from sciduckdb import merge_tz_columns, stored_tz_companions, tz_column_name
+from sciduckdb import (
+    OWN_FIELDS_COLUMN,
+    has_own_fields,
+    merge_tz_columns,
+    stored_tz_companions,
+    take_own_fields,
+    tz_column_name,
+)
 from scistacklog import Log
 from scistackplot import CODE_FACTOR_PREFIX, RUN_FACTOR_PREFIX
 from scistackplot.text.framesize import format_extent, frame_extent
@@ -98,6 +105,10 @@ class VariableFrame:
     #: Name of the per-row "this is my location's newest code version" flag, or
     #: None when the variable holds only one version. See :data:`LATEST_COLUMN`.
     latest_column: str | None = None
+    #: ``{record_id: its own fields}`` when the variable's structs differ in
+    #: their fields (``sciduckdb.own_fields``), else None. A cell of a field
+    #: its record does not have is not a value that is missing.
+    own_fields: "dict[str, tuple[str, ...]] | None" = None
 
     @property
     def value_column(self) -> str:
@@ -475,7 +486,15 @@ def load_variable(
         # timed out. The "loaded" line below says `ndarray` or `boxed` so a
         # regression to per-sample boxing is visible in the log, not inferred.
         with timer.phase("fetch"):
-            frame = db.record_store.long_frame(variable, [*columns, *zone_select])
+            hidden = (
+                [OWN_FIELDS_COLUMN]
+                if columns and has_own_fields(db.get_dtype_meta(variable)) else []
+            )
+            frame = db.record_store.long_frame(variable, [*columns, *zone_select, *hidden])
+            fields = take_own_fields(frame)
+            own_fields = None if fields is None else dict(
+                zip(frame["record_id"], fields, strict=True)
+            )
         if zone_meta["columns"]:
             with timer.phase("datetime_zones"):
                 merge_tz_columns(frame, zone_meta, where=f"load_variable({variable})")
@@ -542,6 +561,7 @@ def load_variable(
             variant_columns=variant_columns,
             variant_axes=variant_axes,
             latest_column=latest_column,
+            own_fields=own_fields,
         )
 
 

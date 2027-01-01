@@ -3,6 +3,7 @@
 from typing import TYPE_CHECKING
 
 import pandas as pd
+from sciduckdb import OWN_FIELDS_COLUMN
 
 if TYPE_CHECKING:
     from scidb.store.database import DatabaseManager
@@ -61,10 +62,10 @@ class QueryInterface:
             """
             SELECT column_name, data_type
             FROM information_schema.columns
-            WHERE table_name = ?
+            WHERE table_name = ? AND column_name <> ?
             ORDER BY ordinal_position
             """,
-            [table_name],
+            [table_name, OWN_FIELDS_COLUMN],
         )
 
         return pd.DataFrame(

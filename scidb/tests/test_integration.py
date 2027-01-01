@@ -768,7 +768,9 @@ class TestSaveBatchSchemaValidation:
         with pytest.raises(NotFoundError):
             EmgValue.load(subject=1, trial=2)
 
-    def test_skips_partial_keys_record(self, db):
+    def test_a_struct_with_fewer_fields_is_saved_with_its_own(self, db):
+        """Until 2026-12-31 this record was skipped with a warning."""
+
         class EmgValue2(BaseVariable):
             schema_version = 1
 
@@ -786,15 +788,14 @@ class TestSaveBatchSchemaValidation:
         }  # missing LHAM
         data_items = [
             (full, {"subject": 1, "trial": 1}),
-            (partial, {"subject": 1, "trial": 2}),  # missing a key -> skip
+            (partial, {"subject": 1, "trial": 2}),  # missing a key -> its own fields
             (full, {"subject": 1, "trial": 3}),
         ]
         record_ids = db.save_batch(EmgValue2, data_items)
 
-        assert [isinstance(r, str) for r in record_ids] == [True, False, True]
+        assert [isinstance(r, str) for r in record_ids] == [True, True, True]
         assert EmgValue2.load(subject=1, trial=1).data.keys() == full.keys()
-        with pytest.raises(NotFoundError):
-            EmgValue2.load(subject=1, trial=2)
+        assert EmgValue2.load(subject=1, trial=2).data.keys() == partial.keys()
 
     def test_a_number_among_vectors_is_saved_as_a_vector(self, db):
         """MATLAB hands a vector of length 1 over as a number. Until 2026-12-22

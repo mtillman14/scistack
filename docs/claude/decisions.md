@@ -8,6 +8,19 @@ by adding a new entry that supersedes it, not by editing the old one.
 
 ---
 
+## D-2026-12-31-2 — A struct record keeps its own fields; tables keep their columns
+
+**Context.** Participants are recorded with different EMG muscles. `RawEMG` refused the second
+one (`ColumnSetChangedError`), or in one run skipped it with only a warning. The 2026-10-01
+decision had declined any change of a variable's columns.
+**Decision (user, `.claude/plan-struct-own-fields.md`).** Structs only: the record is saved with
+a logged warning (D1, D2). Selecting a field a record lacks is "no data" there, never fewer
+columns than asked for (D3). A hidden `__fields` list per record says which fields are its own;
+storing NaN as NaN instead was rejected (SQL averages, and no NaN for text or integers).
+**Consequences.** Replaces the 2026-10-01 decision for structs. A field renamed by mistake
+now saves, with the warning. Readers of a raw data table must hide `__fields`:
+`variable-column-set.md`.
+
 ## D-2026-12-31-1 — A tab is a pipeline; closing it removes nothing; the code still says "hypothesis"
 
 **Context.** Each tab once stood for one research hypothesis, with a question, a

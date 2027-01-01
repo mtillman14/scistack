@@ -29,16 +29,17 @@ This note is about **`multi_column`** — e.g. a Delsys EMG record
 
 ---
 
-## 2. Names come from the first record, types from every record
+## 2. Names and types come from every record
 
-The column NAMES come from the first usable record. The TYPES are judged over
-every record of the save that has those names (`join_record_columns`, then
+The column NAMES are the union over the records of the save. The TYPES are judged over
+every record that has the field (`join_record_columns`, then
 `_match_neighbours` across the fields of one struct): 3 then 2.7 is `DOUBLE`, a
 number beside a vector in the same field is `DOUBLE[]`, a 1x2 beside an Nx2 is
 `DOUBLE[][]`. Until 2026-12-22 the first record decided the types too, and the
 others were skipped or rounded to it. Rules: `struct-columns.md`.
 
-- A record missing a key, or with an extra one, does not fit (section 3).
+- A record may lack a key or have an extra one; it keeps its own fields
+  (`variable-column-set.md`).
 - The batch insert is **atomic**: one bad record used to abort all of it (the
   original Delsys bug: two empty EMG files -> `KeyError('RHAM')` -> 0 of 268
   saved), hence the skip below.
@@ -57,8 +58,7 @@ Before the heavy save loop, `save_batch` validates each record against the
 reference schema via `record_schema_mismatch(ref_col_types, rec_col_types)`.
 A record is **skipped (not saved, not fatal)** when it would break the insert:
 
-- **empty / partial dict** → missing keys
-- **unexpected keys** → extra keys
+- **empty dict** → it has no fields
 - **type mismatch** → a string where the column is numeric, or a vector whose
   length is not the column count of the save's matrices. A number in a vector
   column, a fitting vector in a matrix column and a blank are saved.
@@ -129,7 +129,7 @@ array: the column is `DOUBLE[]` and it loads as `[1.0]`.
 ## 5. Tests
 
 `scidb/tests/test_integration.py`:
-- `TestSaveBatchSchemaValidation` — empty dict, partial keys, shape mismatch,
+- `TestSaveBatchSchemaValidation` — empty dict, fewer fields, shape mismatch,
   leading-empty reference, all-empty (all `None`).
 - `scidb/tests/test_struct_field_shapes.py`: mixed shapes in one save and in two.
 - `TestSaveBatchSingleElementArrayDict` — length-1 float/int array dict values
