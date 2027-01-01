@@ -13,7 +13,7 @@ from scidb.provenance import run_outcomes as ro
 from scidb.provenance.run_report import run_report
 from scidb.provenance.run_summary import run_summaries
 from scidb.store.exclusions import exclude_schema, include_schema
-from scidb.store.key_roles import CROSSED, RAGGED, set_key_role
+from scidb.store.key_roles import CROSSED, RAGGED, set_key_role, set_key_roles
 from scifor import PathInput
 
 
@@ -73,6 +73,12 @@ def _seed(cls=RoRaw, places=(("1", "1"), ("1", "2"), ("1", "3"), ("2", "1"))):
         cls.save(np.arange(3.0) + int(s) * 10 + int(t), subject=s, trial=t)
 
 
+def _trials_per_subject(db):
+    """A trial one variable has is expected in the others of that subject.
+    Ragged, a step is expected only where every input has data."""
+    set_key_roles(db, planning=["subject"])
+
+
 def _outcomes(db, fn):
     summary = run_summaries(db._duck, fn.__name__, limit=1)[0]
     out = run_report(db, summary.run_id).to_dict()["outcomes"]
@@ -118,6 +124,7 @@ def test_a_failure_says_whose_it_is(db):
 
 
 def test_an_input_with_no_data_is_named(db):
+    _trials_per_subject(db)
     _seed()
     _seed(RoExtra, (("1", "1"), ("1", "2")))
     _go(ro_two, {"signal": RoRaw, "extra": RoExtra})
@@ -128,6 +135,7 @@ def test_an_input_with_no_data_is_named(db):
 
 def test_values_the_call_names_count_only_places_that_exist(db):
     """subject 1..2 x trial 1..3 names 6 places; subject 2 has one trial."""
+    _trials_per_subject(db)
     _seed()
     _seed(RoExtra, (("1", "1"),))
     _go(ro_two, {"signal": RoRaw, "extra": RoExtra}, subject=["1", "2"], trial=["1", "2", "3"])
@@ -354,6 +362,7 @@ def test_an_exclusion_applies_to_values_the_call_names(db):
 
 def test_excluded_and_missing_count_only_places_that_exist(db):
     """Subject 2 has one trial; the call names three."""
+    _trials_per_subject(db)
     _excluded_two(db)
     _seed(RoExtra, (("1", "1"),))
     _go(ro_two, {"signal": RoRaw, "extra": RoExtra}, subject=["1", "2", "9"], trial=["1", "2", "3", "4"])
